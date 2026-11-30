@@ -9,7 +9,7 @@
   const renderer = CT.createRenderer(canvas);
   let game = null;
   let paused = false;
-  let humanChar = 'octopus';
+  let humanChar = 'philosopher';
   // the character picked on the menu is kept between visits ('ct.char')
   try { const v = localStorage.getItem('ct.char'); if (CT.CHARACTERS[v]) humanChar = v; } catch (e) { /* storage is optional */ }
   // Your online profile: { name, pic } (see CT.Net.cleanProfile), kept on
