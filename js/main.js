@@ -10,6 +10,8 @@
   let game = null;
   let paused = false;
   let humanChar = 'octopus';
+  // the character picked on the menu is kept between visits ('ct.char')
+  try { const v = localStorage.getItem('ct.char'); if (CT.CHARACTERS[v]) humanChar = v; } catch (e) { /* storage is optional */ }
   // Your online profile: { name, pic } (see CT.Net.cleanProfile), kept on
   // this phone and sent to the other player when an online match connects.
   let profile = { name: '', pic: '' };
@@ -828,6 +830,8 @@
     tut = null;
     savedLevel = s.level;
     canSave = true;
+    // you're who you were in the saved match, so Rematch keeps it too
+    pickChar(s.p0);
     beginMatch({ p0: s.p0, p1: s.p1, control: ['human', 'cpu'], autoMove: [autoMove, false], ...CT.levelOpts(s.level),
       resume: s.game, trackerState: s.tracker, mode: s.level });
   }
@@ -1917,7 +1921,9 @@
   }
 
   function pickChar(id) {
+    if (!CT.CHARACTERS[id]) return;
     humanChar = id;
+    try { localStorage.setItem('ct.char', id); } catch (e) { /* storage is optional */ }
     document.querySelectorAll('.pick').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.char === id)));
   }
 
@@ -2388,7 +2394,7 @@
     padStatus();
     window.addEventListener('pagehide', () => { if (net) retireMatch('me'); leaveOnline(true); unlinkPad(); leavePad(); });
     document.addEventListener('focusout', () => setTimeout(reloadIfNewBuild, 0));
-    pickChar('octopus');
+    pickChar(humanChar);
     showMenu();
     setZen(zen);
     setFull(fullOn);
