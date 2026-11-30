@@ -13,7 +13,7 @@ open `index.html` through any static web server (for example `python3 -m http.se
 | `js/match.js` | Scoring: one set, 7-point tiebreak at 6-6 |
 | `js/game.js` | Match engine: serving, hitting, timing, line calls, stamina, CPU |
 | `js/achievements.js` | Achievements and stats: what counts, the per-match tracker, the record saved in localStorage |
-| `js/render.js` | Perspective camera (chase or first person) and neon arena. A phone that can't keep up steps down a quality level (`watchFrameRate`): frames slower than ~40 fps while drawing one takes most of a 60 fps frame, or slower than ~22 fps. A steady 30 fps that draws quickly (an iPhone in Low Power Mode) keeps the full look |
+| `js/render.js` | Perspective camera (chase or first person) and neon arena. Auto graphics tests the phone before play (`watchFrameRate`): in the 3D themes the loading sky stays up a second or three while the finished view is timed under it, stepping down a level while it runs under ~45 fps; the flat theme tests behind the menu. A step down that doesn't speed things up (an iPhone in Low Power Mode at 30 fps) is undone. The level is remembered per look and screen for 14 days (`ct.autoGfx`; `?gfxtest` retests). After that it only steps down if play runs under ~36 fps for 3 s, and in a match only between points |
 | `js/vr.js` | Cardboard VR: head tracking from the motion sensor, and the one-button auto shots |
 | `js/input.js` | What a finger path means (`swipeToInput`: aim, pace, spin, lob), and the checks the host runs on everything an online guest sends |
 | `js/main.js` | Touch input, HUD, sound effects (realistic hits and bounces in zen mode), frame loop, tutorial lessons |
