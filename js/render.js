@@ -384,15 +384,59 @@
   // Pick the graphics level (0 smooth, 1 balanced, 2 sharp, 'max') or 'auto'.
   // Max is Sharp drawn at the screen's full resolution (crisp, anti-aliased
   // edges, about 3x the pixels on a 2.6x phone); Auto never picks it.
-  // Auto starts at AUTO_START and steps down while the phone can't keep up.
+  // Auto works its level out before play (autoBegin, watchFrameRate).
   // In VR the VR graphics setting applies instead, and this one comes back
   // after it. Call resizeRenderer after.
   function setQuality(r, level) {
     r.auto = level === 'auto';
     r.max = level === 'max';
-    const q = r.auto ? AUTO_START : r.max ? 2 : level;
+    r.calib = null; r.want = null;
+    if (r.auto) { autoBegin(r); return; }
+    const q = r.max ? 2 : level;
     if (r.vr) r.qualityWas = q; else r.quality = q;
     r.frames.length = 0; r.tried = []; r.trial = null;
+  }
+
+  // Auto graphics used to find its level by stepping down in the middle of
+  // play, and every step was a visible stutter (Rahul, 2026-11-30). Now it
+  // tests before play: in the 3D themes the rooftop's loading sky stays up
+  // for a second or three once everything has loaded, while the finished
+  // view is drawn under it at each level in turn; the flat theme tests the
+  // same way behind the menu. The level it settles on is remembered for
+  // this look and screen (ct.autoGfx) for AUTO_DAYS, so later loads start
+  // at it and skip the test. After that it only steps down when play runs
+  // clearly slow for a few seconds, and in a match only between points.
+  // ?gfxtest ignores the remembered level.
+  const AUTO_KEY = 'ct.autoGfx', AUTO_DAYS = 14;
+  const AUTO_RETEST = /[?&]gfxtest\b/.test(location.search);
+  function autoSlot(r) {
+    const s = window.screen || {}, a = s.width || 0, b = s.height || 0;
+    return `${r.want3d ? (r.wet ? 'rain' : '3d') : 'flat'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
+  }
+  function autoSaved(r) {
+    if (AUTO_RETEST) return null;
+    try {
+      const v = (JSON.parse(localStorage.getItem(AUTO_KEY)) || {})[autoSlot(r)];
+      if (v && [0, 1, 2].includes(v.q) && Date.now() - v.at < AUTO_DAYS * 864e5) return v.q;
+    } catch (e) { /* storage is optional */ }
+    return null;
+  }
+  function autoSave(r, q = r.quality) {
+    try {
+      const all = JSON.parse(localStorage.getItem(AUTO_KEY)) || {};
+      all[autoSlot(r)] = { q, at: Date.now() };
+      localStorage.setItem(AUTO_KEY, JSON.stringify(all));
+    } catch (e) { /* storage is optional */ }
+  }
+  // (Re)start Auto for the look now chosen: the remembered level, or a test
+  // starting from AUTO_START.
+  function autoBegin(r) {
+    const saved = autoSaved(r);
+    const q = saved == null ? AUTO_START : saved;
+    if (r.vr) r.qualityWas = q; else r.quality = q;
+    r.frames.length = 0; r.tried = []; r.trial = null; r.want = null;
+    r.autoSlot = autoSlot(r);
+    r.calib = saved == null ? { skip: CAL_SKIP, from: null, gap: 0, t0: 0, from0: 0, w0: 0, n: 0 } : null;
   }
 
   // Theme: 'cyberpunk' is the flat neon view drawn here; 'concrete' is the
@@ -401,6 +445,12 @@
   function setTheme(r, theme) {
     r.want3d = theme === 'concrete' || theme === 'rain';
     r.wet = theme === 'rain';
+    // each look has its own Auto level (the 3D ones cost far more to draw)
+    if (r.auto && r.autoSlot !== autoSlot(r)) {
+      const was = r.quality;
+      autoBegin(r);
+      if (r.quality !== was && r.args && !r.vr) resize(r, ...r.args);
+    }
     if (r.want3d) load3d(r);
   }
 
@@ -463,40 +513,97 @@
   // fewer pixels, no lamp pools, no glow blur on the players.
   const DPR_CAP = [1, 1.25, 1.5];
 
-  // Auto graphics: drop a quality level when the phone can't keep up.
-  // Frames average slower than ~40 fps while drawing one takes most of a
-  // 60 fps frame (`work`, seconds), or slower than ~22 fps whatever the
-  // reason: step down for good.
+  // Auto graphics' test (r.calib, before play; see autoBegin): skip
+  // CAL_SKIP frames after each change (shaders and buffers being built),
+  // then time CAL_N. Slower than CAL_SLOW (~45 fps) steps a level down and
+  // times again. If a step down didn't speed things up, the screen itself
+  // is what's slow (an iPhone in Low Power Mode shows 30 frames a second),
+  // so the level above comes back. A test that can't finish in CAL_MAX
+  // seconds keeps what it has, without remembering it.
   //
-  // `work` only times our drawing calls. Chrome on Android just records
-  // them, and its GPU does the real drawing (the glow blur most of all)
-  // afterwards, so a struggling phone there looks quick. So frames slower
-  // than ~45 fps with quick drawing get a trial step down: if the frame
-  // rate then rises, the lighter look stays; if not, the screen itself is
-  // what's slow (an iPhone in Low Power Mode shows 30 frames a second),
-  // and the full look comes back and isn't tried again.
-  function watchFrameRate(r, dt, work) {
-    if (!r.auto || !dt || dt >= 0.1 || r.vr) return;   // skip pauses and tab switches
+  // (Frame times, not drawing times, decide: Chrome on Android just records
+  // our drawing calls, and its GPU does the real drawing afterwards, so a
+  // struggling phone there looks quick if you only time the calls.)
+  const CAL_SKIP = 20, CAL_N = 40, CAL_SLOW = 0.022, CAL_MAX = 8;
+  // After the test, frames are averaged over WATCH_N (3 s): slower than ~22
+  // fps, or ~33 fps while drawing takes most of a frame, steps down for
+  // good; slower than ~36 fps gets a trial step down that's kept only if
+  // the frame rate rises. In a match a step waits for the point to end.
+  const WATCH_N = 180;
+
+  function autoStep(r, q) {
+    r.quality = q;
+    r.frames.length = 0;
+    if (r.args) resize(r, ...r.args);
+  }
+
+  function autoSettle(r) {
+    r.calib = null;
+    autoSave(r);
+  }
+
+  function watchFrameRate(r, dt, work, g) {
+    if (!r.auto || !dt || r.vr) return;
+    const c = r.calib;
+    if (c) {
+      // the 3D view times only once it has all loaded (until then the plain
+      // loading sky is what's drawn)
+      if (r.want3d && !r.threeFailed && !(r.three && r.three.ready && r.three.loaded())) return;
+      if (document.hidden) return;
+      const now = performance.now() / 1000;
+      // a frame over a second long is the browser building shaders or
+      // buffers, not drawing: it doesn't count, nor towards CAL_MAX
+      const long = c.last ? now - c.last : 0;
+      c.last = now;
+      if (!c.t0) { c.t0 = now; return; }
+      if (long > 1) { c.t0 += long; if (c.skip < 0) { c.w0 = now; c.n = 0; } return; }
+      if (now - c.t0 > CAL_MAX) { r.calib = null; return; }
+      // Frames are timed by the clock between their ends (not the capped dt),
+      // and skipping and timing stop early after 0.4 s and 1 s, so a very
+      // slow phone, a few frames a second, still gets through every level.
+      if (!c.from0) c.from0 = now;
+      if (c.skip > 0 && now - c.from0 < 0.4) { c.skip--; return; }
+      if (c.skip >= 0) { c.skip = -1; c.w0 = now; c.n = 0; return; }   // the timing starts at the end of this frame
+      c.n++;
+      if (c.n < CAL_N && !(c.n >= 2 && now - c.w0 > 1)) return;
+      const gap = (now - c.w0) / c.n;
+      if (c.from != null && gap > c.gap * 0.85) { autoStep(r, c.from); autoSettle(r); return; }
+      if (gap > CAL_SLOW && r.quality > 0) {
+        c.from = r.quality; c.gap = gap; c.skip = CAL_SKIP; c.from0 = 0;
+        autoStep(r, r.quality - 1);
+        return;
+      }
+      autoSettle(r);
+      return;
+    }
+    if (dt >= 0.1) return;   // skip pauses and tab switches
+    // a step waits for the point to end in a match (not the menu's rally)
+    const rally = g && g.phase === 'rally' && g.control && g.control.some((k) => k !== 'cpu');
+    if (r.want != null) {
+      if (rally) return;
+      autoStep(r, r.want);
+      r.want = null;
+      return;
+    }
     if (r.quality === 0 && !r.trial) return;
     r.frames.push([dt, work]);
-    if (r.frames.length < 90) return;
+    if (r.frames.length < WATCH_N) return;
     const avg = (i) => r.frames.reduce((a, f) => a + f[i], 0) / r.frames.length;
     const gap = avg(0), busy = avg(1);
     r.frames.length = 0;
+    const go = (q) => { if (rally) r.want = q; else autoStep(r, q); };
     const t = r.trial;
     if (t) {
       r.trial = null;
-      if (gap < t.gap * 0.85) return;   // it helped: keep the lighter look
+      if (gap < t.gap * 0.85) { autoSave(r, t.from - 1); return; }   // it helped: keep the lighter look
       r.tried.push(t.from);
-      r.quality = t.from;
-      resize(r, ...r.args);
+      go(t.from);
       return;
     }
-    if ((gap > 0.025 && busy > 0.012) || gap > 0.045) { r.quality--; resize(r, ...r.args); return; }
-    if (gap > 0.022 && !r.tried.includes(r.quality)) {
+    if ((gap > 0.03 && busy > 0.012) || gap > 0.045) { const q = r.quality - 1; go(q); autoSave(r, q); return; }
+    if (gap > 0.028 && !r.tried.includes(r.quality)) {
       r.trial = { from: r.quality, gap };
-      r.quality--;
-      resize(r, ...r.args);
+      go(r.quality - 1);
     }
   }
 
@@ -1902,6 +2009,15 @@
     show3d(r, !!d3);
     let out = ctx;
     if (r.vr) drawStereo(ctx, r, g, human, info, land);
+    else if (d3 && r.calib) {
+      // Auto graphics is testing the finished 3D view (watchFrameRate): it
+      // is drawn as in play, with the loading sky over it on the guides'
+      // canvas, so its cost is timed but it isn't seen until the level is set
+      d3.draw(r, g, human, now);
+      out = r.ov.getContext('2d');
+      out.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
+      drawLoading(out, r, now);
+    }
     else if (loading3d(r)) {
       // the 3D theme is still loading: a plain night sky, not the flat theme
       // or the 3D view's stand-in scenery (render3d.js `complete`); the 3D
@@ -1921,13 +2037,13 @@
       drawOverlay(out, r, g, human, info, land);
     } else drawScene(ctx, r, g, human, info, land);
     if (SHOW_FPS) drawFps(out, r, dt, d3 || (r.vr && r.want3d && r.three && r.three.ready ? r.three : null));
-    watchFrameRate(r, dt, (performance.now() - now) / 1000);
+    watchFrameRate(r, dt, (performance.now() - now) / 1000, g);
   }
 
   // true while the loading sky covers the court (main.js holds the match
   // and ignores touches meanwhile, as nothing of it can be seen)
   function loading3d(r) {
-    return !r.vr && !!r.want3d && !r.threeFailed && !(r.three && r.three.ready && r.three.loaded());
+    return !r.vr && !!r.want3d && !r.threeFailed && !(r.three && r.three.ready && r.three.loaded() && !r.calib);
   }
 
   // what shows while the 3D theme loads: the night sky's colours and a thin
@@ -1945,7 +2061,7 @@
     ctx.fillStyle = '#7ef9ff'; ctx.fillRect(x, hz, bw * Math.min(1, shown), 2);
     ctx.font = '600 11px Tektur, sans-serif'; ctx.textAlign = 'center';
     ctx.fillStyle = `rgba(200,220,255,${0.45 + 0.2 * Math.sin(now / 300)})`;
-    ctx.fillText('LOADING THE ROOFTOP', W / 2, hz - 10);
+    ctx.fillText(r.calib && p >= 1 ? 'TUNING THE GRAPHICS' : 'LOADING THE ROOFTOP', W / 2, hz - 10);
   }
 
   // ?fps: frames a second (averaged over the last second) in the corner
