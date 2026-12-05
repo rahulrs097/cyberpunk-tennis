@@ -71,7 +71,7 @@ async function freshFirst(req) {
   const key = nav ? new URL('./', self.registration.scope).href : req;
   try {
     const res = await fetch(req, { cache: 'no-cache' });
-    if (res.ok && (nav || SHELL_URLS.has(stripSearch(req.url)) || LAZY.test(new URL(req.url).pathname))) await cache.put(key, res.clone());
+    if (res.ok && (nav || SHELL_URLS.has(stripSearch(req.url)) || LAZY.test(new URL(req.url).pathname) || isAd(req.url))) await cache.put(key, res.clone());
     return res;
   } catch (err) {
     const hit = await cache.match(key, { ignoreSearch: true });
@@ -89,6 +89,10 @@ async function cachedFirst(req) {
   return res;
 }
 
+// the billboard's ads (ads/list.json and its pictures), kept once seen so
+// they still show offline
+function isAd(u) { return new URL(u).pathname.startsWith(new URL('ads/', self.registration.scope).pathname); }
+
 // A new build is live (the page asks: main.js checkBuild). Fetch every file
 // afresh into the cache, the page's own and the 3D files this phone has
 // used (so 3D still matches the rest offline), telling the page how far it
@@ -104,7 +108,7 @@ async function update(client) {
   try {
     const cache = await caches.open(VERSION);
     const old = await cache.keys();
-    const urls = [...SHELL_URLS, ...old.map((r) => r.url).filter((u) => LAZY.test(new URL(u).pathname))];
+    const urls = [...SHELL_URLS, ...old.map((r) => r.url).filter((u) => LAZY.test(new URL(u).pathname) || isAd(u))];
     // each file weighed by its old copy's size (a guess where there is none)
     // so the bar moves with the bytes: the 3D textures dwarf the scripts
     const weight = await Promise.all(urls.map(async (u) => {

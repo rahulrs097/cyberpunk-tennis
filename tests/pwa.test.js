@@ -37,6 +37,12 @@ test('the manifest makes the game installable', () => {
   for (const i of m.icons) assert.ok(shell().includes(i.src), `${i.src} is not in sw.js SHELL`);
 });
 
+test('the privacy policy the Play Store listing links to is there and loads nothing from elsewhere', () => {
+  const html = read('privacy.html');
+  assert.match(html, /<title>Privacy policy/);
+  assert.ok(!/<(?:script|link rel="stylesheet")[^>]+https?:/.test(html), 'privacy.html loads something from another site');
+});
+
 test('a new build is downloaded before the reload, with a loader on the menu', () => {
   const sw = read('sw.js'), main = read('js/main.js'), html = read('index.html');
   assert.match(sw, /addEventListener\('message'[\s\S]*t === 'update'/, 'sw.js answers the page\'s update message');
