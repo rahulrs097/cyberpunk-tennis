@@ -4,6 +4,8 @@
 // host's phone; this only forwards.
 //
 // GET /version answers { v: <this deployment's id> }.
+// GET /where answers { colo: <the Cloudflare data centre that took the
+// request> }, for the ?ping readout.
 //
 // Clients connect to wss://<worker>/room/<CODE>?role=host|guest&id=<phone>,
 // where id is a random id each phone keeps.
@@ -20,6 +22,9 @@
 const QUEUE = '~quick';
 // the room-code letters (no I or O), as in js/net.js
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+// most messages one socket may send in a second, and how many seconds in a
+// row it may go over before it is closed
+const RATE = 120, RATE_STRIKES = 3;
 
 export default {
   async fetch(request, env) {
@@ -28,6 +33,9 @@ export default {
     if (url.pathname === '/version') {
       const v = env.CF_VERSION_METADATA ? env.CF_VERSION_METADATA.id : '';
       return new Response(JSON.stringify({ v }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+    }
+    if (url.pathname === '/where') {
+      return new Response(JSON.stringify({ colo: (request.cf && request.cf.colo) || '' }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
     }
     const quick = url.pathname === '/quick';
     const m = url.pathname.match(/^\/room\/([A-Z]{4})$/);
@@ -44,6 +52,7 @@ export default {
 export class Room {
   constructor(state) {
     this.state = state;
+    this.rates = new WeakMap();   // ws -> { t, n, over }: messages this second
   }
 
   async fetch(request) {
@@ -96,6 +105,17 @@ export class Room {
     if (typeof message !== 'string' || message.length > 16384) return;
     const role = this.state.getTags(ws)[0];
     if (role === 'seek') return;   // nothing to pass on in the queue
+    // A match sends about 25 messages a second each way. A socket sending
+    // far more is dropped down to the limit, and closed if it keeps at it.
+    const now = Date.now();
+    let r = this.rates.get(ws);
+    if (!r || now - r.t >= 1000) { r = { t: now, n: 0, over: r && r.n > RATE ? r.over + 1 : 0 }; this.rates.set(ws, r); }
+    if (++r.n > RATE) {
+      if (r.over >= RATE_STRIKES) { try { ws.close(4008, 'too many messages'); } catch (e) { /* already closed */ } }
+      return;
+    }
+    // the ?ping readout timing the trip to this room and back
+    if (message.startsWith('{"t":"echo"')) { try { ws.send(message); } catch (e) { /* gone */ } return; }
     const other = role === 'host' ? 'guest' : 'host';
     for (const peer of this.state.getWebSockets(other)) {
       try { peer.send(message); } catch (e) { /* peer gone */ }

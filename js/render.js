@@ -5,6 +5,8 @@
 // first-person view is drawn twice, once per eye, and turns with your head.
 (function () {
   const CT = (window.CT = window.CT || {});
+  let CALM = false;
+  try { CALM = !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { /* no media queries */ }
   const { COURT } = CT;
 
   const PAL = {
@@ -31,10 +33,13 @@
     // while the ball can still come to you the head turns at most this far
     // off straight ahead, so swipes keep aiming down the court; once it's
     // past you the head is free to turn right round after it
-    maxTurn: 0.6, pastFrom: -0.3, minPitch: -0.35, ballPitch: 0.7, maxSpin: 4 };
+    maxTurn: 0.6, pastFrom: -0.3, minPitch: -0.35, ballPitch: 0.7, maxSpin: 4,
+    // a ball above smashFrom metres and closer than smashNear metres ahead
+    // (fading in over the 0.6 m and 2 m before) doesn't turn the head
+    smashFrom: 2.0, smashNear: 4 };
 
   function createRenderer(canvas) {
-    return {
+    const r = {
       canvas, ctx: canvas.getContext('2d', { alpha: false }),   // opaque: the sky covers every pixel, and the browser can skip blending the canvas
       view: 'chase',   // 'chase' or 'first'
       vr: null,        // Cardboard VR: { yaw, pitch, roll (the head), fov (degrees across one eye), lens (mm between the lenses), gfx, charge, prompt, sub }
@@ -42,12 +47,29 @@
       W: 0, H: 0, dpr: 1, top: 92, bottom: 24, hudBottom: 0,
       sky: document.createElement('canvas'),
       glow: {},
-      // phones with few cores or little memory start one level down
-      quality: (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 3 ? 1 : 2,
+      quality: AUTO_START,
+      auto: true,      // false once the player picks a Graphics level (setQuality)
       frames: [],
+      tried: [],       // quality levels whose trial step down didn't help (watchFrameRate)
+      trial: null,
       lastT: 0,
       anim: [],
     };
+    // Chrome can wipe a canvas the graphics chip held while another app had
+    // the screen; the screen canvas is redrawn every frame anyway, but what
+    // is painted once and kept (sky, glows, billboard) is painted again
+    canvas.addEventListener('contextrestored', () => refresh(r));
+    return r;
+  }
+
+  // Back from another app (or after a lost canvas): paint again everything
+  // that is painted once and kept, here and in the 3D view.
+  function refresh(r) {
+    r.glow = {};
+    if (r.boardTex) r.boardTex.key = undefined;
+    if (r.boardPhotoTex) r.boardPhotoTex.key = undefined;
+    if (r.W) buildSky(r);
+    if (r.three && r.three.refresh) r.three.refresh();
   }
 
   // ---------------- camera maths ----------------
@@ -113,23 +135,45 @@
   }
 
   // Same, added to the current path (to fill many shapes in one go).
-  function addPoly(ctx, r, pts) {
-    const c = r.cam;
-    const v = pts.map((p) => toCam(c, p[0], p[1], p[2] || 0));
-    const out = [];
-    for (let i = 0; i < v.length; i++) {
-      const a = v[i], b = v[(i + 1) % v.length];
-      const ain = a.z >= NEAR, bin = b.z >= NEAR;
-      if (ain) out.push(a);
+  // The court's lines alone are a few hundred of these a frame, so the
+  // corners go through fixed scratch arrays rather than new objects.
+  const polyX = [], polyY = [], polyZ = [], outX = [], outY = [];
+  function camPoint(c, i, x, y, z) {
+    const dx = x - c.x, dy = y - c.y, dz = z - c.z;
+    polyX[i] = dx * c.R.x + dy * c.R.y;
+    polyY[i] = dx * c.U.x + dy * c.U.y + dz * c.U.z;
+    polyZ[i] = dx * c.F.x + dy * c.F.y + dz * c.F.z;
+  }
+  // clip the n scratch corners against the near plane and add them to the path
+  function clipToPath(ctx, c, n) {
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      const k = i + 1 === n ? 0 : i + 1;
+      const az = polyZ[i], bz = polyZ[k];
+      const ain = az >= NEAR, bin = bz >= NEAR;
+      if (ain) { const s = c.f / az; outX[m] = c.cx + polyX[i] * s; outY[m++] = c.cy - polyY[i] * s; }
       if (ain !== bin) {
-        const t = (NEAR - a.z) / (b.z - a.z);
-        out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: NEAR });
+        const t = (NEAR - az) / (bz - az), s = c.f / NEAR;
+        outX[m] = c.cx + (polyX[i] + (polyX[k] - polyX[i]) * t) * s;
+        outY[m++] = c.cy - (polyY[i] + (polyY[k] - polyY[i]) * t) * s;
       }
     }
-    if (out.length < 3) return false;
-    out.forEach((p, i) => { const s = fromCamToScreen(c, p); i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y); });
+    if (m < 3) return false;
+    ctx.moveTo(outX[0], outY[0]);
+    for (let i = 1; i < m; i++) ctx.lineTo(outX[i], outY[i]);
     ctx.closePath();
     return true;
+  }
+  function addPoly(ctx, r, pts) {
+    const c = r.cam, n = pts.length;
+    for (let i = 0; i < n; i++) { const p = pts[i]; camPoint(c, i, p[0], p[1], p[2] || 0); }
+    return clipToPath(ctx, c, n);
+  }
+  // a four-cornered patch of ground, corners given as plain numbers
+  function addGroundQuad(ctx, r, x0, y0, x1, y1, x2, y2, x3, y3) {
+    const c = r.cam;
+    camPoint(c, 0, x0, y0, 0); camPoint(c, 1, x1, y1, 0); camPoint(c, 2, x2, y2, 0); camPoint(c, 3, x3, y3, 0);
+    return clipToPath(ctx, c, 4);
   }
 
   function fillPoly(ctx, r, pts, style) {
@@ -223,7 +267,14 @@
         // follow the ball's height only part way, so bounces don't bob the view
         pitch = courtPitch + (ballPitch - courtPitch) * EYE.ballPitch;
         if (!past) {
-          yaw = ahead + CT.clamp(angleDiff(yaw, ahead), -EYE.maxTurn, EYE.maxTurn);
+          // A ball dropping onto you from above, to smash: keep facing down
+          // the court instead of swinging round to it as it comes in beside
+          // your head, so the screen's straight up is straight down the
+          // court while you swipe (its ring stays on screen at the edge).
+          const high = CT.clamp((b.pos.z - EYE.smashFrom) / 0.6, 0, 1);
+          const close = CT.clamp((EYE.smashNear - fwd * (b.pos.y - p.y)) / 2, 0, 1);
+          const turn = 1 - high * close * (b.lastHitter !== human ? 1 : 0);
+          yaw = ahead + CT.clamp(angleDiff(yaw, ahead), -EYE.maxTurn, EYE.maxTurn) * turn;
           pitch = Math.max(EYE.minPitch, pitch);
         }
       }
@@ -283,7 +334,7 @@
       }
       Object.assign(r.vr, opts);
       r.quality = r.vr.gfx === 'auto' ? 2 : r.vr.gfx;
-      r.vrHalf = false; r.vrWork = [];
+      r.vrHalf = false; r.vrWork = []; r.vr3dWatch = null; r.vr3dSlow = false;
     } else if (r.vr) { r.vr = null; r.quality = r.qualityWas; }
     r.cam.ready = false;
   }
@@ -291,7 +342,9 @@
   function resize(r, W, H, top, bottom, hudBottom) {
     r.hudBottom = hudBottom || 0;
     r.args = [W, H, top, bottom, hudBottom];
-    r.dpr = Math.min(DPR_CAP[r.quality], window.devicePixelRatio || 1);
+    // Max draws every screen pixel (up to 3 per CSS pixel); the others draw
+    // fewer and let the browser stretch the picture, which softens the edges
+    r.dpr = Math.min(r.max && r.quality === 2 && !r.vr ? 3 : DPR_CAP[r.quality], window.devicePixelRatio || 1);
     r.glow = {};
     r.W = W; r.H = H; r.top = top; r.bottom = bottom;
     r.canvas.width = Math.round(W * r.dpr); r.canvas.height = Math.round(H * r.dpr);
@@ -312,7 +365,15 @@
     }
     c.ready = false;
     buildSky(r);
+    if (r.three && r.three.ready) {
+      r.three.resize(r);
+      r.ov.width = r.canvas.width; r.ov.height = r.canvas.height;
+      r.ov.style.width = W + 'px'; r.ov.style.height = H + 'px';
+    }
   }
+
+  // phones with few cores or little memory start one level down
+  const AUTO_START = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 3 ? 1 : 2;
 
   // Phone screens show about this many millimetres per CSS pixel; it places
   // each eye's view under its lens.
@@ -320,23 +381,230 @@
   // metres between the two eyes
   const IPD = 0.064;
 
+  // Pick the graphics level (0 smooth, 1 balanced, 2 sharp, 'max') or 'auto'.
+  // Max is Sharp drawn at the screen's full resolution (crisp, anti-aliased
+  // edges, about 3x the pixels on a 2.6x phone); Auto never picks it.
+  // Auto works its level out before play (autoBegin, watchFrameRate).
+  // In VR the VR graphics setting applies instead, and this one comes back
+  // after it. Call resizeRenderer after.
+  function setQuality(r, level) {
+    r.auto = level === 'auto';
+    r.max = level === 'max';
+    r.calib = null; r.want = null;
+    if (r.auto) { autoBegin(r); return; }
+    const q = r.max ? 2 : level;
+    if (r.vr) r.qualityWas = q; else r.quality = q;
+    r.frames.length = 0; r.tried = []; r.trial = null;
+  }
+
+  // Auto graphics used to find its level by stepping down in the middle of
+  // play, and every step was a visible stutter (Rahul, 2026-11-30). Now it
+  // tests before play: in the 3D themes the rooftop's loading sky stays up
+  // for a second or three once everything has loaded, while the finished
+  // view is drawn under it at each level in turn; the flat theme tests the
+  // same way behind the menu. The level it settles on is remembered for
+  // this look and screen (ct.autoGfx) for AUTO_DAYS, so later loads start
+  // at it and skip the test. After that it only steps down when play runs
+  // clearly slow for a few seconds, and in a match only between points.
+  // ?gfxtest ignores the remembered level.
+  const AUTO_KEY = 'ct.autoGfx', AUTO_DAYS = 14;
+  const AUTO_RETEST = /[?&]gfxtest\b/.test(location.search);
+  function autoSlot(r) {
+    const s = window.screen || {}, a = s.width || 0, b = s.height || 0;
+    return `${r.want3d ? (r.wet ? 'rain' : '3d') : 'flat'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
+  }
+  function autoSaved(r) {
+    if (AUTO_RETEST) return null;
+    try {
+      const v = (JSON.parse(localStorage.getItem(AUTO_KEY)) || {})[autoSlot(r)];
+      if (v && [0, 1, 2].includes(v.q) && Date.now() - v.at < AUTO_DAYS * 864e5) return v.q;
+    } catch (e) { /* storage is optional */ }
+    return null;
+  }
+  function autoSave(r, q = r.quality) {
+    try {
+      const all = JSON.parse(localStorage.getItem(AUTO_KEY)) || {};
+      all[autoSlot(r)] = { q, at: Date.now() };
+      localStorage.setItem(AUTO_KEY, JSON.stringify(all));
+    } catch (e) { /* storage is optional */ }
+  }
+  // (Re)start Auto for the look now chosen: the remembered level, or a test
+  // starting from AUTO_START.
+  function autoBegin(r) {
+    const saved = autoSaved(r);
+    const q = saved == null ? AUTO_START : saved;
+    if (r.vr) r.qualityWas = q; else r.quality = q;
+    r.frames.length = 0; r.tried = []; r.trial = null; r.want = null;
+    r.autoSlot = autoSlot(r);
+    r.calib = saved == null ? { skip: CAL_SKIP, from: null, gap: 0, t0: 0, from0: 0, w0: 0, n: 0 } : null;
+  }
+
+  // Theme: 'cyberpunk' is the flat neon view drawn here; 'concrete' is the
+  // 3D rooftop (js/render3d.js); 'rain' is that rooftop wet, with puddles
+  // and falling rain. Graphics levels apply to all of them.
+  function setTheme(r, theme) {
+    r.want3d = theme === 'concrete' || theme === 'rain';
+    r.wet = theme === 'rain';
+    // each look has its own Auto level (the 3D ones cost far more to draw)
+    if (r.auto && r.autoSlot !== autoSlot(r)) {
+      const was = r.quality;
+      autoBegin(r);
+      if (r.quality !== was && r.args && !r.vr) resize(r, ...r.args);
+    }
+    if (r.want3d) load3d(r);
+  }
+
+  // Rain 3D's storm, driven by the play (Rahul, 2026-11-24). A match starts
+  // under clear stars; each winner or ace adds cloud and brings a lightning
+  // strike just after the point, and every point lets a little cloud drift
+  // away, so a run of errors clears the sky again. The rain holds off until
+  // the first strike. `near` (0-1): how
+  // emphatic the shot was, so how close the strike. Returns the strike's
+  // distance in metres (for the thunder's delay), or 0.
+  function stormEvent(r, kind, near) {
+    const s = r.storm || (r.storm = { clouds: 0, cover: 0, strikes: [], n: 0, rain: 1, pour: 1 });
+    // ('reset': a new match; near is 1 when it rains from the start, as behind the menu)
+    if (kind === 'reset') { s.clouds = 0; s.cover = 0; s.strikes.length = 0; s.rain = s.pour = near ? 1 : 0; s.rainFrom = 0; return 0; }
+    s.clouds = Math.max(0, s.clouds - 0.08);
+    if (kind !== 'strike') return 0;
+    s.clouds = Math.min(1, s.clouds + 0.3);
+    const dist = 700 - 550 * Math.max(0, Math.min(1, near));
+    // the first winner brings the rain, once its thunder has rolled in
+    // (render3d.js starts it at rainFrom; main.js the rain's sound)
+    if (!s.rain && !s.rainFrom) s.rainFrom = performance.now() / 1000 + 0.12 + dist / 343 + 1.5;
+    s.strikes.push({ at: performance.now() / 1000 + 0.12, dist, n: s.n++ });
+    return dist;
+  }
+
+  // Settings' Ball: 'neon' (glowing, with a bright tail) or 'real' (felt, a seam, no glow)
+  function setBall(r, look) { r.realBall = look === 'real'; }
+
+  // The 3D view is a separate module (and three.js), fetched the first time
+  // it's picked. Until it's ready, or if the phone has no WebGL, the flat
+  // view carries on.
+  function load3d(r) {
+    if (r.three || r.threeFailed) return;
+    r.three = { ready: false };
+    import(new URL('js/render3d.js', document.baseURI).href)
+      .then((m) => {
+        r.three = m.create3d(r, CT.R2D);
+        // the 3D picture and the clear canvas for the guides sit over the
+        // flat one, and let touches through to it
+        r.ov = document.createElement('canvas');
+        for (const cv of [r.three.canvas, r.ov]) {
+          Object.assign(cv.style, { position: 'fixed', left: '0', top: '0', pointerEvents: 'none', display: 'none' });
+        }
+        r.canvas.after(r.three.canvas, r.ov);
+        if (r.args) resize(r, ...r.args);
+      })
+      .catch((e) => { console.warn('3D view unavailable', e); r.three = null; r.threeFailed = true; });
+  }
+
+  function show3d(r, on) {
+    if (!r.ov || r.shown3d === on) return;
+    r.shown3d = on;
+    r.three.canvas.style.display = r.ov.style.display = on ? 'block' : 'none';
+    // the flat canvas still takes the touches, but hidden under the 3D one it
+    // needn't be blended into every frame (fully clear layers are skipped)
+    r.canvas.style.opacity = on ? '0' : '';
+  }
+
   // Quality levels, highest first. A phone that can't keep up steps down:
   // fewer pixels, no lamp pools, no glow blur on the players.
   const DPR_CAP = [1, 1.25, 1.5];
 
-  // Drop a quality level when the phone can't keep up: frames average
-  // slower than ~40 fps while drawing one takes most of a 60 fps frame
-  // (`work`, seconds), or slower than ~22 fps whatever the reason. A phone
-  // that only shows 30 frames a second but draws each one quickly (an
-  // iPhone in Low Power Mode) keeps the full look.
-  function watchFrameRate(r, dt, work) {
-    if (!dt || dt >= 0.1 || r.quality === 0 || r.vr) return;   // skip pauses and tab switches
+  // Auto graphics' test (r.calib, before play; see autoBegin): skip
+  // CAL_SKIP frames after each change (shaders and buffers being built),
+  // then time CAL_N. Slower than CAL_SLOW (~45 fps) steps a level down and
+  // times again. If a step down didn't speed things up, the screen itself
+  // is what's slow (an iPhone in Low Power Mode shows 30 frames a second),
+  // so the level above comes back. A test that can't finish in CAL_MAX
+  // seconds keeps what it has, without remembering it.
+  //
+  // (Frame times, not drawing times, decide: Chrome on Android just records
+  // our drawing calls, and its GPU does the real drawing afterwards, so a
+  // struggling phone there looks quick if you only time the calls.)
+  const CAL_SKIP = 20, CAL_N = 40, CAL_SLOW = 0.022, CAL_MAX = 8;
+  // After the test, frames are averaged over WATCH_N (3 s): slower than ~22
+  // fps, or ~33 fps while drawing takes most of a frame, steps down for
+  // good; slower than ~36 fps gets a trial step down that's kept only if
+  // the frame rate rises. In a match a step waits for the point to end.
+  const WATCH_N = 180;
+
+  function autoStep(r, q) {
+    r.quality = q;
+    r.frames.length = 0;
+    if (r.args) resize(r, ...r.args);
+  }
+
+  function autoSettle(r) {
+    r.calib = null;
+    autoSave(r);
+  }
+
+  function watchFrameRate(r, dt, work, g) {
+    if (!r.auto || !dt || r.vr) return;
+    const c = r.calib;
+    if (c) {
+      // the 3D view times only once it has all loaded (until then the plain
+      // loading sky is what's drawn)
+      if (r.want3d && !r.threeFailed && !(r.three && r.three.ready && r.three.loaded())) return;
+      if (document.hidden) return;
+      const now = performance.now() / 1000;
+      // a frame over a second long is the browser building shaders or
+      // buffers, not drawing: it doesn't count, nor towards CAL_MAX
+      const long = c.last ? now - c.last : 0;
+      c.last = now;
+      if (!c.t0) { c.t0 = now; return; }
+      if (long > 1) { c.t0 += long; if (c.skip < 0) { c.w0 = now; c.n = 0; } return; }
+      if (now - c.t0 > CAL_MAX) { r.calib = null; return; }
+      // Frames are timed by the clock between their ends (not the capped dt),
+      // and skipping and timing stop early after 0.4 s and 1 s, so a very
+      // slow phone, a few frames a second, still gets through every level.
+      if (!c.from0) c.from0 = now;
+      if (c.skip > 0 && now - c.from0 < 0.4) { c.skip--; return; }
+      if (c.skip >= 0) { c.skip = -1; c.w0 = now; c.n = 0; return; }   // the timing starts at the end of this frame
+      c.n++;
+      if (c.n < CAL_N && !(c.n >= 2 && now - c.w0 > 1)) return;
+      const gap = (now - c.w0) / c.n;
+      if (c.from != null && gap > c.gap * 0.85) { autoStep(r, c.from); autoSettle(r); return; }
+      if (gap > CAL_SLOW && r.quality > 0) {
+        c.from = r.quality; c.gap = gap; c.skip = CAL_SKIP; c.from0 = 0;
+        autoStep(r, r.quality - 1);
+        return;
+      }
+      autoSettle(r);
+      return;
+    }
+    if (dt >= 0.1) return;   // skip pauses and tab switches
+    // a step waits for the point to end in a match (not the menu's rally)
+    const rally = g && g.phase === 'rally' && g.control && g.control.some((k) => k !== 'cpu');
+    if (r.want != null) {
+      if (rally) return;
+      autoStep(r, r.want);
+      r.want = null;
+      return;
+    }
+    if (r.quality === 0 && !r.trial) return;
     r.frames.push([dt, work]);
-    if (r.frames.length < 90) return;
+    if (r.frames.length < WATCH_N) return;
     const avg = (i) => r.frames.reduce((a, f) => a + f[i], 0) / r.frames.length;
     const gap = avg(0), busy = avg(1);
     r.frames.length = 0;
-    if ((gap > 0.025 && busy > 0.012) || gap > 0.045) { r.quality--; resize(r, ...r.args); }
+    const go = (q) => { if (rally) r.want = q; else autoStep(r, q); };
+    const t = r.trial;
+    if (t) {
+      r.trial = null;
+      if (gap < t.gap * 0.85) { autoSave(r, t.from - 1); return; }   // it helped: keep the lighter look
+      r.tried.push(t.from);
+      go(t.from);
+      return;
+    }
+    if ((gap > 0.03 && busy > 0.012) || gap > 0.045) { const q = r.quality - 1; go(q); autoSave(r, q); return; }
+    if (gap > 0.028 && !r.tried.includes(r.quality)) {
+      r.trial = { from: r.quality, gap };
+      go(r.quality - 1);
+    }
   }
 
   // A soft radial glow, rendered once per colour and size.
@@ -502,7 +770,7 @@
   }
 
   // In an online match the sign shows the other player instead: their name
-  // and 32×32 picture (CT.showOpponent), or just the name with no picture.
+  // and 96×96 picture (CT.showOpponent), or just the name with no picture.
   // what the sign says now: the latest word until it expires, else the
   // photo (or just the tag until the photo has loaded). Online, a slow
   // ping takes the tag's place, and a match paused for lag says so over
@@ -543,30 +811,40 @@
     return fontLoaded ? 1 : 0;
   }
 
+  // the billboard's canvases live in ordinary memory, not on the graphics
+  // chip, which a phone can wipe while another app has the screen (the 3D
+  // view sends them to the chip as textures anyway)
+  const KEEP = { willReadFrequently: true };
+
   function boardTexture(r, text, color) {
     const t = r.boardTex || (r.boardTex = document.createElement('canvas'));
     // rebuilt once the display font has loaded
-    const key = text + color + fontReady();
+    // the 3D themes show a real LED sign: a black panel in a steel frame
+    // (render3d draws the frame) and plain lit letters, no neon tube or halo
+    const led = !!r.want3d;
+    const key = text + color + fontReady() + led;
     if (t.key === key) return t;
     t.key = key;
     const W = BOARD_TEX.w, H = BOARD_TEX.h;
     t.width = W; t.height = H;
-    const ctx = t.getContext('2d');
-    ctx.fillStyle = 'rgba(8,6,22,0.82)';
+    const ctx = t.getContext('2d', KEEP);
+    ctx.fillStyle = led ? '#050506' : 'rgba(8,6,22,0.82)';
     ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = '#ff3fb4'; ctx.lineWidth = 6;
-    ctx.shadowColor = '#ff3fb4'; ctx.shadowBlur = 14;
-    ctx.strokeRect(8, 8, W - 16, H - 16);
+    if (!led) {
+      ctx.strokeStyle = '#ff3fb4'; ctx.lineWidth = 6;
+      ctx.shadowColor = '#ff3fb4'; ctx.shadowBlur = 14;
+      ctx.strokeRect(8, 8, W - 16, H - 16);
+    }
     let size = 104;
     ctx.font = `900 ${size}px Tektur, sans-serif`;
     const fit = (W - 70) / ctx.measureText(text).width;
     if (fit < 1) { size = Math.floor(size * fit); ctx.font = `900 ${size}px Tektur, sans-serif`; }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.shadowColor = color; ctx.shadowBlur = 22;
+    ctx.shadowColor = color; ctx.shadowBlur = led ? 0 : 22;
     ctx.fillStyle = color;
     ctx.fillText(text, W / 2, H / 2 + 4);
     ctx.shadowBlur = 0;
-    ctx.fillStyle = 'rgba(255,255,255,0.75)';   // hot core of the neon
+    ctx.fillStyle = led ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.75)';   // hot core of the neon
     ctx.fillText(text, W / 2, H / 2 + 4);
     return t;
   }
@@ -587,16 +865,17 @@
 
   function drawBoardPhoto(ctx, r, now, cur) {
     const W = BOARD_TEX.w, H = BOARD_TEX.h, m = 12, img = cur.photo;
+    const led = !!r.want3d;   // (as boardTexture: a real LED sign in the 3D themes)
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = 'rgba(8,6,22,0.88)';
+    ctx.fillStyle = led ? '#050506' : 'rgba(8,6,22,0.88)';
     ctx.fillRect(0, 0, W, H);
     const side = cur.score ? -m : H - 2 * m;
-    ctx.strokeStyle = '#ff3fb4'; ctx.lineWidth = 6;
-    ctx.strokeRect(8, 8, W - 16, H - 16);
+    ctx.strokeStyle = led ? '#1c1d20' : '#ff3fb4'; ctx.lineWidth = 6;
+    if (!led) ctx.strokeRect(8, 8, W - 16, H - 16);
     if (!cur.score) {
       const sw = img.naturalWidth, sh = Math.min(img.naturalHeight, sw);
-      // a player's 32×32 picture is blown up as crisp pixels
-      ctx.imageSmoothingEnabled = img === BOARD_PHOTO;
+      // an old 32×32 player picture is blown up as crisp pixels; a 96×96 one is smoothed
+      ctx.imageSmoothingEnabled = img === BOARD_PHOTO || img.naturalWidth >= 64;
       ctx.drawImage(img, 0, photoStep(now, img) * sh / side, sw, sh, m, m, side, side);
       ctx.imageSmoothingEnabled = true;
       ctx.beginPath(); ctx.moveTo(m + side + 3, 8); ctx.lineTo(m + side + 3, H - 8); ctx.stroke();
@@ -624,10 +903,10 @@
       ctx.fillStyle = PAL.ball; ctx.fill();
     }
     ctx.fillStyle = cur.color;
-    if (r.quality) { ctx.shadowColor = cur.color; ctx.shadowBlur = 18; }
+    if (r.quality && !led) { ctx.shadowColor = cur.color; ctx.shadowBlur = 18; }
     ctx.fillText(cur.text, cx, y, tw);
     ctx.shadowBlur = 0;
-    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    ctx.fillStyle = led ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.7)';
     ctx.fillText(cur.text, cx, y, tw);
   }
 
@@ -688,10 +967,13 @@
     ctx.fillRect(0, 0, W, H);
     ctx.save();
     ctx.beginPath(); ctx.rect(vx, vy, vw, vh); ctx.clip();
-    ctx.fillStyle = '#08152b'; ctx.fillRect(vx, vy, vw, vh);   // out
-    ctx.fillStyle = '#17487f'; rect(callArea(call.box));          // in
-    ctx.fillStyle = PAL.line;
-    if (r.quality) { ctx.shadowColor = PAL.line; ctx.shadowBlur = 14; }
+    // the court as it looks in the current theme: neon blue, or (Concrete
+    // 3D) bare concrete with the worn blue paint and plain white lines
+    const con = r.want3d;
+    ctx.fillStyle = con ? '#4b4744' : '#08152b'; ctx.fillRect(vx, vy, vw, vh);   // out
+    ctx.fillStyle = con ? '#4a5a70' : '#17487f'; rect(callArea(call.box));          // in
+    ctx.fillStyle = con ? '#f2f5f8' : PAL.line;
+    if (r.quality && !con) { ctx.shadowColor = PAL.line; ctx.shadowBlur = 14; }
     for (const q of courtLines()) rect(q);
     ctx.shadowBlur = 0;
     // the mark: an oval from the back of the contact patch, stretched on
@@ -725,6 +1007,313 @@
     ctx.fillText(dist, cx, H * 0.7, tw);
   }
 
+  // ---------------- animated achievements ----------------
+  // A few achievements get their own little show on the sign instead of a
+  // flashing word (CT.showBillboard's `anim`). Each is drawn afresh every
+  // frame from its age in seconds.
+  const ease = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+  function neonText(ctx, r, text, x, y, size, color, maxW) {
+    ctx.font = `900 ${size}px Tektur, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = color;
+    if (r.quality) { ctx.shadowColor = color; ctx.shadowBlur = 18; }
+    ctx.fillText(text, x, y, maxW);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    ctx.fillText(text, x, y, maxW);
+  }
+  function boardFrame(ctx) {
+    const W = BOARD_TEX.w, H = BOARD_TEX.h;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(8,6,22,0.88)';
+    ctx.fillRect(0, 0, W, H);
+  }
+  function boardBorder(ctx) {
+    const W = BOARD_TEX.w, H = BOARD_TEX.h;
+    ctx.strokeStyle = '#ff3fb4'; ctx.lineWidth = 6;
+    ctx.strokeRect(8, 8, W - 16, H - 16);
+  }
+
+  // Parallel Parking: PARALLEL and PARKING are two cars. Each drives in
+  // along the top lane, stops past its bay and reverses into it, brake
+  // lights on, then nudges forward and settles.
+  function animParking(ctx, r, age) {
+    const W = BOARD_TEX.w, H = BOARD_TEX.h;
+    boardFrame(ctx);
+    // the two bays, side by side along the kerb at the bottom
+    const bays = [W * 0.28, W * 0.72], bw = W * 0.42, by = H - 22;
+    ctx.strokeStyle = '#ffd23a'; ctx.lineWidth = 3; ctx.setLineDash([12, 9]);
+    ctx.beginPath();
+    for (const e of [bays[0] - bw / 2, bays[0] + bw / 2, bays[1] + bw / 2]) { ctx.moveTo(e, by); ctx.lineTo(e, by - 52); }
+    ctx.moveTo(14, by); ctx.lineTo(W - 14, by);
+    ctx.stroke(); ctx.setLineDash([]);
+    const words = ['PARALLEL', 'PARKING'];
+    for (let i = 0; i < 2; i++) {
+      const t = age - i * 0.45;
+      if (t <= 0) continue;
+      const tx = bays[i], ty = by - 30, laneY = 42;
+      const pastX = tx + 120;
+      let x, y, tilt = 0, braking = false;
+      if (t < 0.9) {   // drive in from the right along the lane, slowing
+        const k = ease(t / 0.9);
+        x = W + 150 + (pastX - W - 150) * k; y = laneY;
+      } else if (t < 1.7) {   // reverse in: back and down in an S
+        const k = ease((t - 0.9) / 0.8);
+        x = pastX + (tx - 14 - pastX) * k; y = laneY + (ty - laneY) * k;
+        tilt = Math.sin(k * Math.PI) * 0.22;
+        braking = true;
+      } else {   // a little nudge forward to straighten up
+        const k = ease((t - 1.7) / 0.35);
+        x = tx - 14 + 14 * k; y = ty;
+        braking = t < 1.85;
+      }
+      ctx.save();
+      ctx.translate(x, y); ctx.rotate(tilt);
+      // the body: the word, on wheels
+      ctx.font = '900 40px Tektur, sans-serif';
+      const w = Math.min(bw - 30, ctx.measureText(words[i]).width + 22);
+      ctx.fillStyle = 'rgba(37,217,255,0.16)';
+      ctx.strokeStyle = '#25d9ff'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.rect(-w / 2, -22, w, 40); ctx.fill(); ctx.stroke();
+      neonText(ctx, r, words[i], 0, -1, 34, '#25d9ff', w - 16);
+      ctx.fillStyle = '#0d0b1c'; ctx.strokeStyle = '#7af6ff'; ctx.lineWidth = 2;
+      for (const wx of [-w / 2 + 18, w / 2 - 18]) { ctx.beginPath(); ctx.arc(wx, 19, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+      // headlight at the front (left), tail light at the back, bright when braking
+      ctx.fillStyle = '#fff6c0'; ctx.fillRect(-w / 2 - 4, -12, 5, 8);
+      ctx.fillStyle = braking ? '#ff3040' : '#7a1020';
+      if (braking && r.quality) { ctx.shadowColor = '#ff3040'; ctx.shadowBlur = 14; }
+      ctx.fillRect(w / 2 - 1, -12, 5, 8);
+      ctx.shadowBlur = 0;
+      ctx.restore();
+    }
+    boardBorder(ctx);
+  }
+
+  // The Tentacle: an octopus arm rises from the bottom corner, curls round
+  // the words and pulls them in across the sign, then lets go.
+  function animTentacle(ctx, r, age) {
+    const W = BOARD_TEX.w, H = BOARD_TEX.h, c = CT.CHARACTERS.octopus.colors;
+    boardFrame(ctx);
+    const grow = ease(age / 0.7), pull = ease((age - 0.7) / 0.7), let_go = ease((age - 1.6) / 0.6);
+    // where the words are: dragged in from the left, then held in the middle
+    const textX = -160 + (W / 2 + 160) * pull;
+    // the arm's spine from its base at the bottom left, its tip hooked over the words
+    const base = [40, H + 20];
+    const tip = [Math.max(70, textX - 200), H * 0.3 - 20 * (1 - grow)];
+    const reach = grow * (1 - let_go * 0.85);
+    const N = 34, pts = [];
+    for (let i = 0; i <= N; i++) {
+      const s = (i / N) * reach;
+      // up from the base, bending over towards the tip, with a slow wave
+      const x = base[0] + (tip[0] - base[0]) * Math.sin(s * Math.PI / 2) + Math.sin(s * 5 + age * 4) * 8 * s;
+      const y = base[1] + (tip[1] - base[1]) * Math.sin(s * Math.PI / 2) - 18 * Math.sin(s * Math.PI);
+      pts.push([x, y]);
+    }
+    // the curl at the tip, hooked over the first letter: it carries on
+    // from the arm's heading, turning tighter and tighter
+    if (reach > 0.5) {
+      const curl = Math.min(1, (reach - 0.5) / 0.4);
+      let [x, y] = pts[pts.length - 1];
+      const [px, py] = pts[pts.length - 2];
+      let a = Math.atan2(y - py, x - px), step = 12;
+      for (let i = 0; i < 14 * curl; i++) {
+        a += 0.5; step *= 0.9;
+        x += Math.cos(a) * step; y += Math.sin(a) * step;
+        pts.push([x, y]);
+      }
+    }
+    // the words, behind the arm
+    neonText(ctx, r, 'THE TENTACLE', textX, H / 2 + 4, 70, c.main, W - 70);
+    // the arm: thick at the base, thin at the tip, with suckers along it
+    for (let i = 0; i < pts.length; i++) {
+      const rad = 18 * (1 - i / (pts.length + 4)) + 2;
+      ctx.beginPath(); ctx.arc(pts[i][0], pts[i][1], rad, 0, Math.PI * 2);
+      ctx.fillStyle = c.main; ctx.fill();
+    }
+    if (r.quality) { ctx.shadowColor = c.glow; ctx.shadowBlur = 10; }
+    ctx.fillStyle = '#e8d8ff';
+    for (let i = 2; i < pts.length - 2; i += 3) {
+      const rad = 4.5 * (1 - i / (pts.length + 4)) + 1;
+      ctx.beginPath(); ctx.arc(pts[i][0] + 6, pts[i][1] + 4, rad, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+    boardBorder(ctx);
+  }
+
+  // The Thought: little bubbles float up into a thought cloud; in it the
+  // four shots light up one by one, then the name.
+  function animThought(ctx, r, age) {
+    const W = BOARD_TEX.w, H = BOARD_TEX.h, c = CT.CHARACTERS.philosopher.colors;
+    boardFrame(ctx);
+    const cx = W / 2 + 30, cy = H / 2 - 2;
+    // the trail of small bubbles from the bottom left
+    const trail = [[50, H - 26, 7], [86, H - 40, 11], [130, H - 54, 15]];
+    trail.forEach(([x, y, rad], i) => {
+      const k = ease((age - i * 0.12) / 0.2);
+      if (k <= 0) return;
+      ctx.beginPath(); ctx.arc(x, y, rad * k, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(236,230,255,0.12)'; ctx.fill();
+      ctx.strokeStyle = c.main; ctx.lineWidth = 2.5; ctx.stroke();
+    });
+    // the cloud: puffs round an oval, popping up to size
+    // (it overshoots a touch as it pops)
+    const pk = Math.min(1, Math.max(0, (age - 0.4) / 0.3));
+    const pop = pk * (1 + 0.12 * Math.sin(pk * Math.PI));
+    if (pop > 0) {
+      ctx.save();
+      ctx.translate(cx, cy); ctx.scale(pop, pop);
+      const rx = 165, ry = 38, pr = 26;
+      ctx.beginPath();
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        ctx.moveTo(Math.cos(a) * rx + pr, Math.sin(a) * ry);
+        ctx.arc(Math.cos(a) * rx, Math.sin(a) * ry, pr, 0, Math.PI * 2);
+      }
+      // outlined first, then filled over, so only the cloud's outer edge shows
+      ctx.strokeStyle = c.main; ctx.lineWidth = 5;
+      if (r.quality) { ctx.shadowColor = c.glow; ctx.shadowBlur = 12; }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#1a1538'; ctx.fill();
+      ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.fillStyle = '#1a1538'; ctx.fill();
+      ctx.restore();
+    }
+    if (age < 0.7) { boardBorder(ctx); return; }
+    if (age < 2.1) {
+      // the four shots, ticked off in turn
+      // spaced out by their widths, across the middle of the cloud
+      const shots = ['FH', 'BH', 'VOL', 'SMASH'], size = 32, gap = 24;
+      ctx.font = `900 ${size}px Tektur, sans-serif`;
+      const ws = shots.map((s) => ctx.measureText(s).width);
+      let x = cx - (ws.reduce((a, b) => a + b, 0) + gap * 3) / 2;
+      shots.forEach((s, i) => {
+        const lit = age > 0.8 + i * 0.28, mid = x + ws[i] / 2;
+        neonText(ctx, r, s, mid, cy - 8, size, lit ? c.glow : 'rgba(236,230,255,0.25)', 200);
+        if (lit) neonText(ctx, r, '✓', mid, cy + 26, 20, '#3fff9a', 40);
+        x += ws[i] + gap;
+      });
+    } else {
+      const k = Math.min(1, (age - 2.1) / 0.2);
+      ctx.globalAlpha = k;
+      neonText(ctx, r, 'THE THOUGHT', cx, cy + 2, 54, c.glow, 330);
+      ctx.globalAlpha = 1;
+    }
+    boardBorder(ctx);
+  }
+  // Rocket Serve: a rocket streaks across the sign leaving a burning trail,
+  // and the serve's speed is left glowing where it passed, then the name.
+  function animRocket(ctx, r, age, data) {
+    const W = BOARD_TEX.w, H = BOARD_TEX.h;
+    boardFrame(ctx);
+    const fly = Math.min(1, age / 0.9), y = H / 2 + 6;
+    const k = fly * fly;   // speeding up as it goes
+    const rx = -60 + (W + 160) * k;
+    // the trail: a flame-coloured streak fading behind the rocket
+    const tail = Math.max(14, Math.min(rx, W) - 320 + 420 * Math.max(0, age - 0.9));
+    if (rx > 14 && tail < W - 14) {
+      const g = ctx.createLinearGradient(tail, 0, Math.min(rx, W), 0);
+      const fade = Math.max(0, 1 - Math.max(0, age - 1.2) / 0.8);
+      g.addColorStop(0, `rgba(255,63,108,${0.05 * fade})`);
+      g.addColorStop(0.7, `rgba(255,140,40,${0.55 * fade})`);
+      g.addColorStop(1, `rgba(255,236,120,${0.9 * fade})`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(tail, y);
+      ctx.lineTo(Math.min(rx, W - 14), y - 12);
+      ctx.lineTo(Math.min(rx, W - 14), y + 12);
+      ctx.closePath(); ctx.fill();
+      // sparks left behind
+      ctx.fillStyle = `rgba(255,200,80,${fade})`;
+      for (let i = 0; i < 18; i++) {
+        const sx = 20 + ((i * 97) % (W - 40));
+        if (sx > rx) continue;
+        const drift = (age - sx / (W + 160)) * 30;
+        ctx.fillRect(sx, y + Math.sin(i * 2.3) * 14 + drift * Math.sin(i), 3, 3);
+      }
+    }
+    // the speed, burnt in where the rocket passed, then the name under it
+    const kmh = data && data.kmh ? Math.round(data.kmh) + ' KM/H' : null;
+    if (age > 0.5) {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, 0, Math.min(W, rx - 30), H); ctx.clip();
+      if (kmh && age < 2.2) neonText(ctx, r, kmh, W / 2, y - 4, 76, '#ffb23a', W - 70);
+      ctx.restore();
+    }
+    if (age >= 2.2 || (!kmh && age > 1)) {
+      ctx.globalAlpha = Math.min(1, (age - (kmh ? 2.2 : 1)) / 0.2);
+      neonText(ctx, r, 'ROCKET SERVE', W / 2, y - 4, 66, '#ff8a3a', W - 70);
+      ctx.globalAlpha = 1;
+    }
+    // the rocket itself, nose to the right
+    if (rx < W + 60) {
+      ctx.save();
+      ctx.translate(rx, y);
+      ctx.fillStyle = '#e8f6ff';
+      ctx.beginPath(); ctx.moveTo(34, 0); ctx.quadraticCurveTo(18, -14, -16, -12); ctx.lineTo(-16, 12); ctx.quadraticCurveTo(18, 14, 34, 0); ctx.fill();
+      ctx.fillStyle = '#ff3f6c';
+      ctx.beginPath(); ctx.moveTo(-16, -12); ctx.lineTo(-28, -22); ctx.lineTo(-22, -6); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-16, 12); ctx.lineTo(-28, 22); ctx.lineTo(-22, 6); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#25d9ff';
+      ctx.beginPath(); ctx.arc(10, 0, 5, 0, Math.PI * 2); ctx.fill();
+      // the exhaust flame, flickering
+      ctx.fillStyle = '#ffd23a';
+      if (r.quality) { ctx.shadowColor = '#ff8a3a'; ctx.shadowBlur = 16; }
+      const fl = 22 + Math.sin(age * 60) * 6;
+      ctx.beginPath(); ctx.moveTo(-16, -7); ctx.lineTo(-16 - fl, 0); ctx.lineTo(-16, 7); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    boardBorder(ctx);
+  }
+  const BOARD_ANIMS = { parking: animParking, tentacle: animTentacle, thought: animThought, rocket: animRocket };
+
+  // The building next door, under the billboard: as wide as the sign plus
+  // 8 m, 14 m deep, its roof NEXT_DROP below ours (the same block as in the
+  // 3D themes). A dark box with a few lit windows, only the sides facing us.
+  const NEXT_DROP = 2.2, NEXT_H = 60;
+  const NEXT_WIN = [];
+  for (let i = 0; i < 70; i++) NEXT_WIN.push([hash(i * 3.1 + 0.7), hash(i * 5.3 + 1.9), hash(i * 7.7 + 2.3)]);
+  function drawNextDoor(ctx, r, f, ca, sa) {
+    const B = BOARD, hw = (B.w + 8) / 2, hd = 7;
+    const cx = f * B.x, cy = f * B.y, top = -NEXT_DROP, bot = top - NEXT_H;
+    // a corner from (u across the sign, v away from the court)
+    const nx = -sa, ny = ca;
+    const P = (u, v, z) => proj(r, cx + u * ca + v * nx, cy + u * sa + v * ny, z);
+    const quad = (a, b, c, d) => {
+      if (a.behind || b.behind || c.behind || d.behind) return false;
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.closePath();
+      return true;
+    };
+    const cam = r.cam;
+    // the walls: [u0, v0, u1, v1, outward x, outward y]
+    const walls = [[-hw, -hd, hw, -hd, -nx, -ny], [hw, -hd, hw, hd, ca, sa], [hw, hd, -hw, hd, nx, ny], [-hw, hd, -hw, -hd, -ca, -sa]];
+    ctx.save();
+    ctx.lineJoin = 'round';
+    walls.forEach(([u0, v0, u1, v1, ox, oy], wi) => {
+      const mx = cx + (u0 + u1) / 2 * ca + (v0 + v1) / 2 * nx, my = cy + (u0 + u1) / 2 * sa + (v0 + v1) / 2 * ny;
+      if ((cam.x - mx) * ox + (cam.y - my) * oy <= 0) return;   // faces away
+      if (!quad(P(u0, v0, top), P(u1, v1, top), P(u1, v1, bot), P(u0, v0, bot))) return;
+      ctx.fillStyle = wi % 2 ? '#0f0e19' : '#13121f';
+      ctx.fill();
+      // a few lit windows in its top floors
+      const len = Math.hypot(u1 - u0, v1 - v0);
+      for (const [a, b, c] of NEXT_WIN) {
+        if (c > 0.22 || (a * 4 + wi) % 1 > 0.6) continue;
+        const t = a, z = top - 1.2 - Math.floor(b * 9) * 3;
+        const w0 = t - 0.9 / len, w1 = t + 0.9 / len;
+        const L = (q, zz) => P(u0 + (u1 - u0) * q, v0 + (v1 - v0) * q, zz);
+        if (!quad(L(w0, z), L(w1, z), L(w1, z - 1.3), L(w0, z - 1.3))) continue;
+        ctx.fillStyle = c < 0.06 ? 'rgba(159,200,255,0.55)' : 'rgba(255,207,138,0.5)';
+        ctx.fill();
+      }
+    });
+    // its roof, with a parapet edge
+    if (quad(P(-hw, -hd, top), P(hw, -hd, top), P(hw, hd, top), P(-hw, hd, top))) {
+      ctx.fillStyle = '#1e1d2c'; ctx.fill();
+      ctx.strokeStyle = '#3d3b55'; ctx.lineWidth = Math.max(1.5, (P(0, 0, top).s || 0) * 0.35); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   function drawBillboard(ctx, r) {
     const B = BOARD, z1 = B.z + B.h;
     // an online guest plays from the other end, so the sign stands over
@@ -736,39 +1325,19 @@
     const tl = at(0, z1), tr = at(1, z1);
     if (tl.behind || tr.behind) return;
     if (Math.max(tl.x, tr.x) < 0 || Math.min(tl.x, tr.x) > r.W) return;
-    const now = performance.now() / 1000;
-    const cur = boardText(r, now);
-    // a new word flickers on, then hums
-    const age = now - cur.from;
-    const on = age < 0.35 ? (Math.floor(age * 24) % 2 ? 0.25 : 1) : 0.88 + 0.12 * Math.sin(now * 3);
-    // the pylon it stands on, down into the skyline
-    const pb = at(0.5, 0), pt = at(0.5, B.z);
-    ctx.strokeStyle = '#1c1b2a'; ctx.lineWidth = Math.max(2, (pt.s || 0) * 0.5);
-    ctx.beginPath(); ctx.moveTo(pb.x, pb.y); ctx.lineTo(pt.x, pt.y); ctx.stroke();
-    let src;
-    if (cur.ad) {
-      // a picture that doesn't change: drawn once per ad
-      src = r.boardPhotoTex || (r.boardPhotoTex = document.createElement('canvas'));
-      if (src.width !== BOARD_TEX.w) { src.width = BOARD_TEX.w; src.height = BOARD_TEX.h; }
-      const key = 'ad|' + cur.ad.src;
-      if (src.key !== key) { src.key = key; drawBoardAd(src.getContext('2d'), cur.ad); }
-    } else if (cur.photo || cur.score || cur.call !== undefined) {
-      src = r.boardPhotoTex || (r.boardPhotoTex = document.createElement('canvas'));
-      if (src.width !== BOARD_TEX.w) { src.width = BOARD_TEX.w; src.height = BOARD_TEX.h; }
-      // A sign redrawn every frame is slow to show (the browser has to send
-      // the new picture to the graphics chip each time), so the score and
-      // the photo are kept until something on them changes: the score
-      // between points, the photo each time its slide moves on a whole pixel
-      // of the sign (about ten times a second). The line-call close-up zooms,
-      // so it is drawn every frame.
-      const pl = cur.ping, slide = cur.score ? -1 : photoStep(now, cur.photo);
-      const key = cur.score || cur.photo ? [slide, cur.photo ? cur.photo.src.length + cur.photo.src.slice(-24) : '', cur.text, cur.label, cur.server, cur.color, pl ? [pl.ms, pl.red, pl.slow, pl.direct].join() : '', r.quality, fontReady()].join('|') : null;
-      if (key === null || src.key !== key) {
-        src.key = key;
-        if (cur.photo || cur.score) drawBoardPhoto(src.getContext('2d'), r, now, cur);
-        else drawBoardCall(src.getContext('2d'), r, cur.call, age);
-      }
-    } else src = boardTexture(r, cur.text, cur.color);
+    // it stands past our roof's edge, on the roof of the building next door
+    drawNextDoor(ctx, r, f, ca, sa);
+    // two legs down to that roof, with a brace between them
+    ctx.strokeStyle = '#2a2938'; ctx.lineCap = 'butt';
+    for (const u of [0.2, 0.8]) {
+      const pb = at(u, -NEXT_DROP), pt = at(u, B.z);
+      ctx.lineWidth = Math.max(1.5, (pt.s || 0) * 0.28);
+      ctx.beginPath(); ctx.moveTo(pb.x, pb.y); ctx.lineTo(pt.x, pt.y); ctx.stroke();
+    }
+    const b0 = at(0.2, B.z * 0.45), b1 = at(0.8, B.z * 0.45);
+    ctx.lineWidth = Math.max(1, (b0.s || 0) * 0.16);
+    ctx.beginPath(); ctx.moveTo(b0.x, b0.y); ctx.lineTo(b1.x, b1.y); ctx.stroke();
+    const { src, on } = boardSource(r);
     const W = BOARD_TEX.w, H = BOARD_TEX.h, N = 10, sw = W / N;
     const base = ctx.getTransform();   // (in VR: one eye's half of the screen, turned with your head)
     ctx.save();
@@ -785,10 +1354,56 @@
     ctx.restore();
   }
 
-  // Flash a word on the billboard for `secs` seconds.
-  function showBillboard(r, text, color, secs) {
-    r.board = { text, color: color || '#e4ff4a', from: performance.now() / 1000, until: performance.now() / 1000 + (secs || 2.5) };
+  // What the sign shows this frame: its picture (a canvas BOARD_TEX in size,
+  // whose `key` changes when it's redrawn, or is null while it's redrawn
+  // every frame) and how bright it is (`on`, 0-1: a new word flickers on).
+  function boardSource(r) {
+    const now = performance.now() / 1000;
+    const cur = boardText(r, now);
+    // a new word flickers on, then hums
+    const age = now - cur.from;
+    // (no flicker for someone who has asked their phone for less motion)
+    const on = cur.anim ? 1 : age < 0.35 && !CALM ? (Math.floor(age * 24) % 2 ? 0.25 : 1) : 0.88 + 0.12 * Math.sin(now * 3);
+    let src;
+    if (cur.ad) {
+      // a picture that doesn't change: drawn once per ad
+      src = r.boardPhotoTex || (r.boardPhotoTex = document.createElement('canvas'));
+      if (src.width !== BOARD_TEX.w) { src.width = BOARD_TEX.w; src.height = BOARD_TEX.h; }
+      const key = 'ad|' + cur.ad.src;
+      if (src.key !== key) { src.key = key; drawBoardAd(src.getContext('2d', KEEP), cur.ad); }
+    } else if (cur.photo || cur.score || cur.call !== undefined || cur.anim) {
+      src = r.boardPhotoTex || (r.boardPhotoTex = document.createElement('canvas'));
+      if (src.width !== BOARD_TEX.w) { src.width = BOARD_TEX.w; src.height = BOARD_TEX.h; }
+      // A sign redrawn every frame is slow to show (the browser has to send
+      // the new picture to the graphics chip each time), so the score and
+      // the photo are kept until something on them changes: the score
+      // between points, the photo each time its slide moves on a whole pixel
+      // of the sign (about ten times a second). The line-call close-up zooms,
+      // so it is drawn every frame.
+      const pl = cur.ping, slide = cur.score ? -1 : photoStep(now, cur.photo);
+      const key = cur.score || cur.photo ? [slide, cur.photo ? cur.photo.src.length + cur.photo.src.slice(-24) : '', cur.text, cur.label, cur.server, cur.color, pl ? [pl.ms, pl.red, pl.slow, pl.direct].join() : '', r.quality, fontReady(), !!r.want3d].join('|') : null;
+      if (key === null || src.key !== key) {
+        src.key = key;
+        if (cur.photo || cur.score) drawBoardPhoto(src.getContext('2d', KEEP), r, now, cur);
+        else if (cur.anim) BOARD_ANIMS[cur.anim](src.getContext('2d', KEEP), r, age, cur.data);
+        else drawBoardCall(src.getContext('2d', KEEP), r, cur.call, age);
+      }
+    } else src = boardTexture(r, cur.text, cur.color);
+    return { src, on };
   }
+
+  // Flash a word on the billboard for `secs` seconds. With `anim` (an id in
+  // BOARD_ANIMS) the sign plays that animation instead of the word.
+  // `data` is anything the animation shows, such as Rocket Serve's { kmh }.
+  // With `hold` (an achievement) nothing without it can replace the sign
+  // until it's done: Parallel Parking goes up mid-rally, so the point's
+  // OOPS or OMG would otherwise cut it off.
+  function showBillboard(r, text, color, secs, anim, data, hold) {
+    if (!hold && boardHeld(r)) return;
+    const now = performance.now() / 1000;
+    r.board = { text, color: color || '#e4ff4a', from: now, until: now + (secs || 2.5), anim: BOARD_ANIMS[anim] ? anim : null, data, hold: !!hold };
+  }
+  function boardHeld(r) { return !!(r.board && r.board.hold && performance.now() / 1000 < r.board.until); }
 
   // Zen mode's score for the billboard: { text, label, server } (server 0 is
   // you, 1 the other player, -1 nobody), or null to go back to the tag.
@@ -824,6 +1439,7 @@
   // Put a close line call up on the billboard for `secs` seconds (the
   // engine's lineCall event).
   function showLineCall(r, call, secs) {
+    if (boardHeld(r)) return;
     const now = performance.now() / 1000;
     r.board = { call, from: now, until: now + (secs || 3) };
   }
@@ -914,7 +1530,7 @@
         let ax = x1, ay = y1, aw = hw(ax, ay);
         for (let i = 1; i <= n; i++) {
           const bx = x1 + ((x2 - x1) * i) / n, by = y1 + ((y2 - y1) * i) / n, bw = hw(bx, by);
-          addPoly(ctx, r, [[ax + nx * aw, ay + ny * aw], [bx + nx * bw, by + ny * bw], [bx - nx * bw, by - ny * bw], [ax - nx * aw, ay - ny * aw]]);
+          addGroundQuad(ctx, r, ax + nx * aw, ay + ny * aw, bx + nx * bw, by + ny * bw, bx - nx * bw, by - ny * bw, ax - nx * aw, ay - ny * aw);
           ax = bx; ay = by; aw = bw;
         }
       }
@@ -1036,6 +1652,14 @@
   }
 
   // ---------------- players, ball, guides ----------------
+  // The ball's shadow under the floodlights: tight and dark on the ground,
+  // wider and fainter as the ball climbs, so its height can be read.
+  // rad is the shadow's radius in metres at height 0.
+  function ballShadow(z, rad) {
+    const h = CT.clamp(z / 4, 0, 1);
+    return { rad: rad * (1 + 1.4 * h), alpha: 0.55 - 0.37 * h };
+  }
+
   function drawShadow(ctx, r, x, y, rad, alpha) {
     if (groundEllipse(ctx, r, x, y, rad)) { ctx.fillStyle = `rgba(0,0,0,${alpha})`; ctx.fill(); }
   }
@@ -1082,8 +1706,19 @@
     ctx.lineWidth = 1.5;
     if (groundEllipse(ctx, r, p.x, p.y, 0.6)) ctx.stroke();
     ctx.restore();
+    const pose = playerPose(r, g, p, pos);
+    ctx.save();
+    ctx.translate(pos.x, pos.y);
+    ctx.scale(pos.s * SPRITE_SCALE, pos.s * SPRITE_SCALE);
+    CT.drawCharacter(ctx, p.ch.id, pose, r.quality === 2 ? Math.max(0.3, pos.s / 45) : 0);
+    ctx.restore();
+  }
+
+  // How a player stands this frame, for CT.drawCharacter. pos is their feet
+  // on screen (proj).
+  function playerPose(r, g, p, pos) {
     const a = playerAnim(r, g, p, pos);
-    const pose = {
+    return {
       t: p.anim,
       facing: p.side === r.human ? 'back' : 'front',
       swing: p.swing,
@@ -1094,17 +1729,13 @@
       prep: a.prep, prepWing: a.prepWing,
       lod: r.quality,
     };
-    ctx.save();
-    ctx.translate(pos.x, pos.y);
-    ctx.scale(pos.s * SPRITE_SCALE, pos.s * SPRITE_SCALE);
-    CT.drawCharacter(ctx, p.ch.id, pose, r.quality === 2 ? Math.max(0.3, pos.s / 45) : 0);
-    ctx.restore();
   }
 
   function drawBall(ctx, r, g) {
     const b = g.ball;
     if (!b.active) return;
-    drawShadow(ctx, r, b.pos.x, b.pos.y, 0.09, 0.5);
+    const sh = ballShadow(b.pos.z, 0.09);
+    drawShadow(ctx, r, b.pos.x, b.pos.y, sh.rad, sh.alpha);
     const p = proj(r, b.pos.x, b.pos.y, b.pos.z);
     if (p.behind) return;
     if (g.trail.length > 1) {
@@ -1113,17 +1744,49 @@
       for (let i = 1; i < g.trail.length; i++) {
         const s = segment(r, [g.trail[i - 1].x, g.trail[i - 1].y, g.trail[i - 1].z], [g.trail[i].x, g.trail[i].y, g.trail[i].z]);
         if (!s) continue;
-        ctx.strokeStyle = `rgba(228,255,74,${(i / g.trail.length) * 0.45})`;
-        ctx.lineWidth = Math.max(1.5, 0.08 * s[1].s) * (i / g.trail.length);
+        // (the real ball leaves only a faint streak)
+        ctx.strokeStyle = r.realBall ? `rgba(225,232,170,${(i / g.trail.length) ** 2 * 0.18})` : `rgba(228,255,74,${(i / g.trail.length) * 0.45})`;
+        ctx.lineWidth = Math.max(r.vr ? 0.6 : 1.5, 0.08 * s[1].s) * (i / g.trail.length);
         ctx.beginPath(); ctx.moveTo(s[0].x, s[0].y); ctx.lineTo(s[1].x, s[1].y); ctx.stroke();
       }
       ctx.restore();
     }
-    const rad = Math.min(r.H * 0.04, Math.max(2.8, 0.075 * p.s));   // capped when it flies past your face
-    const gr = rad * 4;
+    let rad, gr;
+    if (r.vr) {
+      // In a headset the ball keeps its true size all the way to the far
+      // baseline. A flat-screen floor (2.8 px, glow 4x that) stops it shrinking
+      // past ~7 m, and with both eyes saying "far" the brain reads a ball
+      // that stops shrinking as one that grows. Sized by straight-line
+      // distance so it doesn't swell at the edge of the view either.
+      const t = 0.075 * sizeAt(r, b.pos.x, b.pos.y, b.pos.z);
+      rad = Math.min(r.H * 0.04, Math.max(0.9, t));
+      gr = Math.max(rad * 1.6, t * 4);
+    } else {
+      rad = Math.min(r.H * 0.04, Math.max(2.8, 0.075 * p.s));   // capped when it flies past your face
+      gr = rad * 4;
+    }
+    if (r.realBall) { drawRealBall(ctx, p.x, p.y, rad, g); return; }
     ctx.drawImage(glowSprite(r, PAL.ballGlow, 0.8), p.x - gr, p.y - gr, gr * 2, gr * 2);
     ctx.fillStyle = PAL.ball;
     ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // A real tennis ball: optic-yellow felt lit from above, dark underneath,
+  // and (when it's big enough to see) its white seam turning with the spin
+  function drawRealBall(ctx, x, y, rad, g) {
+    const gr = ctx.createRadialGradient(x - rad * 0.35, y - rad * 0.45, rad * 0.1, x, y, rad);
+    gr.addColorStop(0, '#e6f25a'); gr.addColorStop(0.6, '#b9cc2c'); gr.addColorStop(1, '#55600e');
+    ctx.fillStyle = gr;
+    ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
+    if (rad < 3) return;
+    const a = (g.time || 0) * 9;
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.clip();
+    ctx.strokeStyle = 'rgba(245,245,230,0.85)'; ctx.lineWidth = Math.max(0.8, rad * 0.12);
+    ctx.beginPath();
+    ctx.arc(x + Math.cos(a) * rad * 0.95, y + Math.sin(a) * rad * 0.95, rad * 0.75, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
   }
 
   function ringOnBall(r, b) {
@@ -1396,9 +2059,87 @@
 
     const ctx = r.ctx;
     ctx.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
+    const d3 = !r.vr && r.want3d && r.three && r.three.ready && r.three.loaded() ? r.three : null;
+    show3d(r, !!d3);
+    let out = ctx;
     if (r.vr) drawStereo(ctx, r, g, human, info, land);
-    else drawScene(ctx, r, g, human, info, land);
-    watchFrameRate(r, dt, (performance.now() - now) / 1000);
+    else if (d3 && r.calib) {
+      // Auto graphics is testing the finished 3D view (watchFrameRate): it
+      // is drawn as in play, with the loading sky over it on the guides'
+      // canvas, so its cost is timed but it isn't seen until the level is set
+      d3.draw(r, g, human, now);
+      out = r.ov.getContext('2d');
+      out.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
+      drawLoading(out, r, now);
+    }
+    else if (loading3d(r)) {
+      // the 3D theme is still loading: a plain night sky, not the flat theme
+      // or the 3D view's stand-in scenery (render3d.js `complete`); the 3D
+      // view draws out of sight meanwhile once it can, to build its shaders
+      if (r.three && r.three.ready) r.three.draw(r, g, human, now);
+      drawLoading(ctx, r, now);
+    }
+    else if (d3) {
+      // 3D (three.js, js/render3d.js): the world is drawn on its own WebGL
+      // canvas, over this one, from the same camera, and the touch guides
+      // on a clear canvas over that (input still goes to this canvas)
+      d3.draw(r, g, human, now);
+      out = r.ov.getContext('2d');
+      out.setTransform(1, 0, 0, 1, 0, 0);
+      out.clearRect(0, 0, r.ov.width, r.ov.height);
+      out.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
+      drawOverlay(out, r, g, human, info, land);
+    } else drawScene(ctx, r, g, human, info, land);
+    if (SHOW_FPS) drawFps(out, r, dt, d3 || (r.vr && r.want3d && r.three && r.three.ready ? r.three : null));
+    watchFrameRate(r, dt, (performance.now() - now) / 1000, g);
+  }
+
+  // true while the loading sky covers the court (main.js holds the match
+  // and ignores touches meanwhile, as nothing of it can be seen)
+  function loading3d(r) {
+    return !r.vr && !!r.want3d && !r.threeFailed && !(r.three && r.three.ready && r.three.loaded() && !r.calib);
+  }
+
+  // what shows while the 3D theme loads: the night sky's colours and a thin
+  // bar along the horizon that fills as the files come in
+  function drawLoading(ctx, r, now) {
+    const W = r.W, H = r.H, hz = H * 0.62;
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#02030a'); sky.addColorStop(0.5, '#0a0d26'); sky.addColorStop(0.62, '#2b1645'); sky.addColorStop(1, '#07070b');
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+    const p = r.three && r.three.ready ? r.three.progress() : 0;
+    const bw = Math.min(220, W * 0.5), x = (W - bw) / 2;
+    ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(x, hz, bw, 2);
+    // (creeps on a little while a file is on its way, so it never looks stuck)
+    const shown = r.loadShown = Math.max(r.loadShown || 0, Math.min(p + 0.15, (r.loadShown || 0) + 0.002), p);
+    ctx.fillStyle = '#7ef9ff'; ctx.fillRect(x, hz, bw * Math.min(1, shown), 2);
+    ctx.font = '600 11px Tektur, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillStyle = `rgba(200,220,255,${0.45 + 0.2 * Math.sin(now / 300)})`;
+    ctx.fillText(r.calib && p >= 1 ? 'TUNING THE GRAPHICS' : 'LOADING THE ROOFTOP', W / 2, hz - 10);
+  }
+
+  // ?fps: frames a second (averaged over the last second) in the corner
+  // ?prof: the 3D theme's draw calls, triangles, textures and glow setting too
+  const SHOW_PROF = /[?&]prof\b/.test(location.search);
+  const SHOW_FPS = SHOW_PROF || /[?&]fps\b/.test(location.search);
+  function drawFps(ctx, r, dt, d3) {
+    const f = r.fps || (r.fps = { n: 0, t: 0, v: 0 });
+    f.n++; f.t += dt;
+    if (f.t >= 1) { f.v = f.n / f.t; f.n = 0; f.t = 0; }
+    ctx.save();
+    ctx.font = '700 13px sans-serif'; ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(4, r.H - 24, 140, 20);
+    ctx.fillStyle = '#e4ff4a';
+    ctx.fillText(`${f.v.toFixed(0)} fps${d3 ? ' 3D' : ''}${r.vr && r.vrHalf ? ' ½' : ''} x${d3 ? d3.stats().dpr : r.dpr}`, 10, r.H - 9);
+    if (d3 && SHOW_PROF) {
+      const s = d3.stats();
+      const lines = [`${s.calls} draws  ${(s.tris / 1000).toFixed(0)}k tris`, `${s.tex} textures  ${s.geo} meshes`, `${s.glow}  bake ${s.bake}`];
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(4, r.H - 28 - lines.length * 17, 170, lines.length * 17 + 2);
+      ctx.fillStyle = '#e4ff4a';
+      lines.forEach((t, i) => ctx.fillText(t, 10, r.H - 32 - (lines.length - 1 - i) * 17));
+    }
+    ctx.restore();
   }
 
   // VR: the left half of the screen for the left eye, the right half for
@@ -1427,6 +2168,8 @@
     const c = r.cam, v = r.vr, eyeW = r.W, eyeH = r.H;
     const mx = Math.round(eyeW * WARP), my = Math.round(eyeH * WARP), bw = eyeW + 2 * mx, bh = eyeH + 2 * my;
     const cxOf = (i) => (i ? r.lensX : eyeW - r.lensX);   // under the lens: lensX either side of the screen's middle
+    const d3 = r.want3d && r.three && r.three.ready ? r.three : null;
+    if (d3) watchVR3d(r);
     r.vrOdd = !r.vrOdd;
     if (!r.eyePose || !r.vrHalf || r.vrOdd) {
       const t0 = performance.now();
@@ -1438,7 +2181,15 @@
         b.ctx.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
         c.cx = mx + cxOf(i);
         c.x = x0 + c.R.x * s * IPD / 2; c.y = y0 + c.R.y * s * IPD / 2;
-        drawScene(b.ctx, r, g, human, info, land);
+        if (d3) {
+          // Concrete 3D: three.js draws this eye (no glow, see render3d.js),
+          // copied into the eye's buffer, with the guides and racket on top
+          d3.draw(r, g, human, t0);
+          b.ctx.setTransform(1, 0, 0, 1, 0, 0);
+          b.ctx.drawImage(d3.canvas, 0, 0, b.cv.width, b.cv.height);
+          b.ctx.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
+          drawEyeOverlay(b.ctx, r, g, human, info, land);
+        } else drawScene(b.ctx, r, g, human, info, land);
       }
       r.W = eyeW; r.H = eyeH; c.cy = cy0; c.x = x0; c.y = y0;
       r.eyePose = { yaw: v.yaw, pitch: v.pitch };
@@ -1448,7 +2199,7 @@
         r.vrWork.length = 0;
         if (work > VR_SLOW && v.gfx === 'auto' && r.quality > 0 && !r.vrHalf) { r.quality--; resize(r, ...r.args); }
         else if (work > VR_SLOW) r.vrHalf = true;
-        else if (work < VR_FAST) r.vrHalf = false;
+        else if (work < VR_FAST && !(d3 && r.vr3dSlow)) r.vrHalf = false;
       }
     }
     // turning right moves the picture left; looking up moves it down
@@ -1473,6 +2224,40 @@
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
     ctx.fillRect(eyeW - 1, 0, 2, eyeH);
     c.cx = eyeW / 2;
+  }
+
+  // Concrete 3D in VR: the GPU's work doesn't show in the drawing time, so
+  // the frame rate itself is watched. Under VR3D_HALF fps the scene redraws
+  // every other frame (the picture still follows your head every frame). It
+  // stays 3D however slow it gets, on purpose: ?fps shows the rate.
+  const VR3D_HALF = 50;
+  function watchVR3d(r) {
+    const now = performance.now(), w = r.vr3dWatch || (r.vr3dWatch = { t: 0, n: 0, skip: 30 });
+    if (w.last && now - w.last < 250) {
+      // the first half second after going into VR (or changing pace) is skipped
+      if (w.skip > 0) w.skip--;
+      else { w.t += now - w.last; w.n++; }
+    }
+    w.last = now;
+    if (w.n < 60) return;
+    const fps = 1000 * w.n / w.t;
+    w.t = 0; w.n = 0;
+    r.vr3dSlow = fps < VR3D_HALF + 5;
+    if (fps >= VR3D_HALF) return;
+    if (!r.vrHalf) { r.vrHalf = true; w.skip = 30; }
+  }
+
+  // what drawScene adds over the world, for an eye drawn in 3D
+  function drawEyeOverlay(ctx, r, g, human, info, land) {
+    for (const m of g.marks) {
+      ctx.strokeStyle = `rgba(228,255,74,${(1 - m.age / 1.2) * 0.8})`;
+      ctx.lineWidth = 1.5;
+      if (groundEllipse(ctx, r, m.x, m.y, 0.12 + m.age * 0.5)) ctx.stroke();
+    }
+    drawGuides(ctx, r, g, human, info, land);
+    // the racket is the nearest thing there is, so it goes over the world
+    drawRacketWorld(ctx, r, g, g.players[human], racketHead(r, g, g.players[human]));
+    if (r.view === 'first' && !r.zen) drawTimingRing(ctx, r, g, info);
   }
 
   // VR's marks that stay with your head, drawn fresh every frame: an arrow
@@ -1505,18 +2290,26 @@
     // the pause menu: choices fixed around you, the one you face lit up
     if (v.menu) {
       const u = Math.min(r.W, r.H);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, 0, r.W, r.H); ctx.clip();
       ctx.textAlign = 'center';
       for (const it of v.menu.items) {
-        const x = c.cx + c.f * Math.tan(CT.clamp(it.yaw - v.yaw, -1.2, 1.2)), y = c.cy + u * 0.03;
+        // row 1 (settings) sits under the main row, a little smaller
+        const r1 = it.row === 1;
+        const x0 = c.cx + c.f * Math.tan(CT.clamp(it.yaw - v.yaw, -1.2, 1.2)), y = c.cy + u * (r1 ? 0.17 : 0.03);
         const on = it.id === v.menu.sel;
-        ctx.font = `900 ${Math.round(u * (on ? 0.06 : 0.048))}px Tektur, sans-serif`;
-        const w = ctx.measureText(it.label).width + u * 0.06, h = u * 0.11;
+        ctx.font = `900 ${Math.round(u * (on ? 0.06 : 0.048) * (r1 ? 0.8 : 1))}px Tektur, sans-serif`;
+        const w = ctx.measureText(it.label).width + u * 0.06, h = u * (r1 ? 0.09 : 0.11);
+        // the one you face is kept inside the eye; the rest run off its
+        // edge (clipped), so labels never pile up there
+        const x = on ? CT.clamp(x0, w / 2 + 4, r.W - w / 2 - 4) : x0;
         ctx.fillStyle = on ? 'rgba(255,63,180,0.25)' : 'rgba(10,8,30,0.7)';
         ctx.strokeStyle = on ? PAL.net : 'rgba(157,149,201,0.6)'; ctx.lineWidth = on ? 2 : 1;
         ctx.beginPath(); ctx.rect(x - w / 2, y - h * 0.68, w, h); ctx.fill(); ctx.stroke();
         ctx.fillStyle = on ? '#ffffff' : '#9d95c9';
         ctx.fillText(it.label, x, y);
       }
+      ctx.restore();
     }
     if (v.prompt) {
       const u = Math.min(r.W, r.H);
@@ -1535,10 +2328,34 @@
       if (v.sub) {
         ctx.shadowBlur = 0;
         ctx.fillStyle = '#9d95c9';
-        line(v.sub, 500, u * 0.045, c.cy + u * 0.16);
+        // below the settings row when there is one
+        line(v.sub, 500, u * 0.045, c.cy + u * (v.menu && v.menu.items.some((it) => it.row === 1) ? 0.28 : 0.16));
       }
     }
     ctx.restore();
+  }
+
+  const CAR = 0, LAMP = 1, PLAYER = 2, RACKET = 3, NET = 4, BALL = 5;
+  const scene = [];
+  let sceneN = 0;
+  function sceneItem(d, kind, o) {
+    const it = scene[sceneN] || (scene[sceneN] = { d: 0, kind: 0, o: null });
+    it.d = d; it.kind = kind; it.o = o;
+    sceneN++;
+  }
+
+  // Over the 3D view: what drawScene draws on the court that isn't scenery.
+  function drawOverlay(ctx, r, g, human, info, land) {
+    for (const m of g.marks) {
+      ctx.strokeStyle = `rgba(228,255,74,${(1 - m.age / 1.2) * 0.8})`;
+      ctx.lineWidth = 1.5;
+      if (groundEllipse(ctx, r, m.x, m.y, 0.12 + m.age * 0.5)) ctx.stroke();
+    }
+    drawGuides(ctx, r, g, human, info, land);
+    if (r.view === 'first') {
+      drawRacketView(ctx, r, g, g.players[human]);
+      if (!r.zen) drawTimingRing(ctx, r, g, info);
+    }
   }
 
   function drawScene(ctx, r, g, human, info, land) {
@@ -1557,21 +2374,37 @@
     // everything that stands up, sorted far to near along the view direction
     const c = r.cam;
     const depth = (x, y) => (x - c.x) * c.F.x + (y - c.y) * c.F.y;
-    const items = [];
-    for (const car of CARS) items.push({ d: depth(car.x, car.y), draw: () => drawCar(ctx, r, car) });
-    for (const lamp of LAMPS) items.push({ d: depth(lamp[0], lamp[1]), draw: () => drawLamp(ctx, r, lamp) });
+    // (the list and its entries are reused from frame to frame)
+    sceneN = 0;
+    for (const car of CARS) sceneItem(depth(car.x, car.y), CAR, car);
+    for (const lamp of LAMPS) sceneItem(depth(lamp[0], lamp[1]), LAMP, lamp);
     if (r.vr) {
-      const me = g.players[human], head = racketHead(r, g, me);
-      items.push({ d: depth(head.x, head.y), draw: () => drawRacketWorld(ctx, r, g, me, head) });
+      const head = racketHead(r, g, g.players[human]);
+      sceneItem(depth(head.x, head.y), RACKET, head);
     }
     for (const p of g.players) {
       if (r.view === 'first' && p.side === human) continue;   // you are the camera
-      items.push({ d: depth(p.x, p.y), draw: () => drawPlayer(ctx, r, g, p) });
+      sceneItem(depth(p.x, p.y), PLAYER, p);
     }
-    items.push({ d: depth(0, 0), draw: () => drawNet(ctx, r) });
-    if (g.ball.active) items.push({ d: depth(g.ball.pos.x, g.ball.pos.y) - 0.01, draw: () => drawBall(ctx, r, g) });
-    items.sort((a, b) => b.d - a.d);
-    for (const it of items) it.draw();
+    sceneItem(depth(0, 0), NET, null);
+    if (g.ball.active) sceneItem(depth(g.ball.pos.x, g.ball.pos.y) - 0.01, BALL, null);
+    // far to near; ties keep the order they were added in
+    for (let i = 1; i < sceneN; i++) {
+      const it = scene[i];
+      let k = i - 1;
+      while (k >= 0 && scene[k].d < it.d) { scene[k + 1] = scene[k]; k--; }
+      scene[k + 1] = it;
+    }
+    for (let i = 0; i < sceneN; i++) {
+      const it = scene[i], o = it.o;
+      if (it.kind === CAR) drawCar(ctx, r, o);
+      else if (it.kind === LAMP) drawLamp(ctx, r, o);
+      else if (it.kind === PLAYER) drawPlayer(ctx, r, g, o);
+      else if (it.kind === RACKET) drawRacketWorld(ctx, r, g, g.players[human], o);
+      else if (it.kind === NET) drawNet(ctx, r);
+      else drawBall(ctx, r, g);
+      it.o = null;
+    }
     if (r.view === 'first') {
       if (!r.vr) drawRacketView(ctx, r, g, g.players[human]);
       if (!r.zen) drawTimingRing(ctx, r, g, info);
@@ -1580,12 +2413,24 @@
 
   CT.createRenderer = createRenderer;
   CT.resizeRenderer = resize;
+  CT.refreshRenderer = refresh;
+  CT.loading3d = loading3d;
   CT.setView = setView;
   CT.setVR = setVR;
+  CT.setQuality = setQuality;
+  CT.setTheme = setTheme;
+  CT.setBall = setBall;
+  CT.stormEvent = stormEvent;
+  CT.CALM = CALM;
   CT.renderGame = render;
+  // for js/render3d.js
+  CT.R2D = { COURT, PAL, LAMPS, CARS, BOARD, BOARD_TEX, LOT_EDGE, LOT_BACK, STALL_IN, STALL_OUT, STALL_W, SPRITE_SCALE, hash, proj, sizeAt, playerPose, boardSource };
   CT.showBillboard = showBillboard;
+  CT.BOARD_ANIMS = Object.keys(BOARD_ANIMS);
+  CT.drawBoardAnim = (id, ctx, r, age, data) => BOARD_ANIMS[id](ctx, r, age, data);
   CT.showOpponent = showOpponent;
   CT.showLineCall = showLineCall;
+  CT.ballShadow = ballShadow;
   CT.showPing = showPing;
   CT.showScore = showScore;
   CT.setZen = setZen;

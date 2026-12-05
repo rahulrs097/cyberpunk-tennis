@@ -389,6 +389,86 @@ test('a match saved between points resumes at the same score, server and stamina
   assert.ok(r.match.over, 'the resumed set finished');
 });
 
+test('a CPU that came to the net reads each ball afresh afterwards: its net spot lasts one shot', () => {
+  const CT = loadEngine(11);
+  let rushes = 0, stale = 0;
+  const g = CT.createGame({ p0: 'philosopher', p1: 'philosopher', control: ['cpu', 'cpu'], ...levelOpts(CT, 'club'), onEvent: (t, d) => {
+    if (t !== 'hit') return;
+    const p = g.players[d.side];
+    if (p.atNet && -p.fwd * p.y > 6) rushes++;
+    if (p.netSpot) stale++;
+  } });
+  for (let i = 0; i < 60 * 60 * 30 && !g.match.over; i++) CT.updateGame(g, 1 / 60);
+  assert.ok(rushes > 3, 'the CPU did come in');
+  assert.equal(stale, 0, 'and never kept running back to the same spot');
+});
+
+test('a CPU coming in keeps coming after a first volley from mid-court, and covers the side its volley went to', () => {
+  const CT = loadEngine(3);
+  const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', control: ['human', 'cpu'], ...levelOpts(CT, 'pro') });
+  const c = g.players[1];
+  g.phase = 'rally';
+  // a volley from 8.5 m off the net, struck towards the opponent's right sideline
+  c.x = 0; c.y = -c.fwd * 8.5; c.atNet = true;
+  const shot = (x) => {
+    g.ball = Object.assign(CT.makeBall(), { active: true, inFlight: true, bounces: 0, lastHitter: 1 });
+    g.predLand = { x, y: c.fwd * 9 };
+    CT._cpuRecover(g, c);
+    return { x: c.tx, fromNet: -c.fwd * c.ty };
+  };
+  const wide = shot(3.5), middle = shot(0), other = shot(-3.5);
+  assert.ok(wide.fromNet < 4, `heads in to the net, not back to the baseline: ${wide.fromNet}`);
+  assert.ok(c.atNet, 'still at the net');
+  assert.ok(wide.x > 1 && Math.abs(middle.x) < 0.1 && other.x < -1, `shades to the side the ball went: ${wide.x} ${middle.x} ${other.x}`);
+  // lobbed right back to the baseline, it stays there
+  c.y = -c.fwd * 11.5;
+  const back = shot(1);
+  assert.ok(!c.atNet && back.fromNet > 10, `back at the baseline: ${back.fromNet}`);
+});
+
+test('only a sound saved match is offered to resume: a broken, finished or made-up one is refused', () => {
+  const CT = loadEngine(3);
+  const opts = { p0: 'octopus', p1: 'philosopher', control: ['human', 'cpu'], ...levelOpts(CT, 'club') };
+  const g = CT.createGame({ ...opts, control: ['cpu', 'cpu'] });
+  for (let i = 0; i < 60 * 60 * 20 && g.match.games[0] + g.match.games[1] < 2; i++) CT.updateGame(g, 1 / 60);
+  const good = () => JSON.parse(JSON.stringify({ p0: 'octopus', p1: 'philosopher', level: 'club', game: CT.saveGameState(g), tracker: null }));
+  assert.equal(CT.validSave(good()), true, 'a real save');
+  // one from before serves were scouted still resumes, and plays
+  const old = good();
+  old.game.scout.forEach((sc) => delete sc.serve);
+  assert.equal(CT.validSave(old), true, 'an older save');
+  const r = CT.createGame({ ...opts, control: ['cpu', 'cpu'], resume: old.game });
+  for (let i = 0; i < 60 * 60 * 30 && !r.match.over; i++) CT.updateGame(r, 1 / 60);
+  assert.ok(r.match.over, 'the older save played to the end');
+  const bad = {
+    'nothing': () => null,
+    'not an object': () => 'saved',
+    'no game': (s) => { delete s.game; },
+    'unknown player': (s) => { s.p0 = 'robot'; },
+    'a player named after a built-in': (s) => { s.p1 = 'constructor'; },
+    'unknown level': (s) => { s.level = 'toString'; },
+    'finished match': (s) => { s.game.match.over = true; },
+    'no match': (s) => { s.game.match = null; },
+    'games not a pair': (s) => { s.game.match.games = [3]; },
+    'impossible games': (s) => { s.game.match.games = [40, 0]; },
+    'points not numbers': (s) => { s.game.match.points = ['1', 0]; },
+    'negative points': (s) => { s.game.match.points = [-1, 0]; },
+    'no server': (s) => { s.game.match.server = 2; },
+    'no log': (s) => { delete s.game.match.log; },
+    'stamina missing': (s) => { delete s.game.stamina; },
+    'stamina one-sided': (s) => { s.game.stamina = [[50, 100]]; },
+    'stamina not a number': (s) => { s.game.stamina[1] = [null, 100]; },
+    'stamina out of range': (s) => { s.game.stamina[0] = [900, 100]; },
+    'scouting missing': (s) => { delete s.game.scout; },
+    'scouting broken': (s) => { s.game.scout[1].bh = null; },
+    'games counter broken': (s) => { s.game.lastGames = 'two'; },
+  };
+  for (const [name, breakIt] of Object.entries(bad)) {
+    const s = good(), out = breakIt(s);
+    assert.equal(CT.validSave(out === undefined ? s : out), false, name);
+  }
+});
+
 test('the achievement tracker picks up a resumed match where it left off', () => {
   const CT = loadEngine();
   // a love game of aces, interrupted after the third ace: still a tetra ace
@@ -411,6 +491,46 @@ test('the levels get harder: the same player wins more games on Chill than on Pr
   }
   assert.ok(games.chill > games.pro, JSON.stringify(games));
   assert.ok(games.chill > 0, 'an average player beats Chill');
+});
+
+test('moonballing every ball does not beat Pro: it punishes high deep balls with pace inside the lines', () => {
+  const CT = loadEngine(100);
+  const r = playSet(CT, { p0: 'philosopher', p1: 'octopus', control: ['bot', 'cpu'], skill: 0.7, style: 'moonball', extra: levelOpts(CT, 'pro') });
+  assert.ok(r.games[1] > r.games[0], JSON.stringify(r.games));
+});
+
+test('feeding Pro soft balls does not beat it: it does not miss easy balls, so a pusher or a short-ball player loses', () => {
+  for (const style of ['push', 'short']) {
+    const CT = loadEngine(100);
+    const r = playSet(CT, { p0: 'philosopher', p1: 'octopus', control: ['bot', 'cpu'], skill: 0.4, style, extra: levelOpts(CT, 'pro') });
+    assert.ok(r.games[1] > r.games[0], style + ' ' + JSON.stringify(r.games));
+  }
+});
+
+test('pushing every ball back down the middle is no better than mixing it up against Club', () => {
+  const games = {};
+  for (const style of [undefined, 'push']) {
+    const CT = loadEngine(101);
+    const r = playSet(CT, { p0: 'octopus', p1: 'philosopher', control: ['bot', 'cpu'], skill: 0.7, style, extra: levelOpts(CT, 'club') });
+    games[style || 'varied'] = r.games[0] - r.games[1];
+  }
+  assert.ok(games.push <= games.varied, JSON.stringify(games));
+});
+
+// (points, not games: over six sets the games won swing too much to tell a
+// real imbalance from a run of close games)
+test('the two characters are a fair match as CPU opponents: each wins a fair share of the points at Club and Pro', () => {
+  for (const level of ['club', 'pro']) {
+    const points = { octopus: 0, philosopher: 0 };
+    for (let i = 0; i < 6; i++) {
+      const CT = loadEngine(300 + i);
+      const chars = i % 2 ? ['octopus', 'philosopher'] : ['philosopher', 'octopus'];
+      const r = playSet(CT, { p0: chars[0], p1: chars[1], control: ['cpu', 'cpu'], extra: levelOpts(CT, level) });
+      for (const k in r.stats.endings) points[chars[+k.split(':')[1]]] += r.stats.endings[k];
+    }
+    const share = points.octopus / (points.octopus + points.philosopher);
+    assert.ok(share > 0.4 && share < 0.6, level + ' ' + JSON.stringify(points));
+  }
 });
 
 // ---------------- tutorial ----------------
@@ -481,6 +601,25 @@ test('a smash swiped down aims the way it was swiped, a slice is mirrored', () =
   assert.ok(slice.every((x) => x < -1), 'down-right slice goes left ' + JSON.stringify(slice));
 });
 
+test('in first person a smash is aimed from the way you look, not from the middle of the court', () => {
+  const CT = loadEngine();
+  const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 0.05, `${msg}: ${a} vs ${b}`);
+  // facing straight down the middle it's the old mapping
+  near(CT.viewAim({ x: 0, y: -7.5, yaw: 0 }, 1, 0), 0, 'straight from the middle');
+  near(CT.viewAim({ x: 0, y: -7.5, yaw: 0 }, 1, 0.6), 3.665, 'full right');
+  // standing out wide, straight goes straight on, not back to the middle
+  near(CT.viewAim({ x: -3, y: -7.5, yaw: 0 }, 1, 0), -3, 'straight from the left');
+  // head turned right towards the ball: straight goes where the screen faces
+  const ahead = Math.tan(0.2) * (CT.COURT.HL - 2 + 7.5);
+  near(CT.viewAim({ x: 0, y: -7.5, yaw: 0.2 }, 1, 0), ahead, 'turned right');
+  assert.ok(CT.viewAim({ x: 0, y: -7.5, yaw: 0.2 }, 1, -0.3) < ahead - 1, 'swiped left of that goes left of it');
+  // from the far end (yaw near pi), the hitter's right is -x
+  near(CT.viewAim({ x: 1, y: 7.5, yaw: Math.PI }, -1, 0), 1, 'far end straight');
+  assert.ok(CT.viewAim({ x: 0, y: 7.5, yaw: Math.PI }, -1, 0.4) < -1, 'far end swiped right');
+  // looking back over your shoulder: no answer
+  assert.equal(CT.viewAim({ x: 0, y: -7.5, yaw: Math.PI }, 1, 0), undefined);
+});
+
 test('tutorial automove takes the lesson ball on the lesson wing, for both characters', () => {
   for (const p0 of ['octopus', 'philosopher']) {
     for (const d of [{ wing: 'fh' }, { wing: 'bh' }, { feed: 'volley', wing: 'fh' }]) {
@@ -504,6 +643,53 @@ test('serve drill: the player always serves, alternating courts', () => {
   const sides = ends.filter((e) => e.ok).map((e) => Math.sign(e.x));
   assert.ok(sides.length >= 2);
   assert.ok(sides.includes(1) && sides.includes(-1), 'both service boxes');
+});
+
+test('practice with both wings alternates forehand and backhand feeds', () => {
+  const CT = loadEngine();
+  const { ends } = drill(CT, { wing: 'mix' }, true);
+  assert.equal(ends.length, 4);
+  assert.deepEqual(ends.map((e) => e.shot && e.shot.wing), ['fh', 'bh', 'fh', 'bh']);
+});
+
+test('practice feeds vary in pace and placement, and always land in', () => {
+  const CT = loadEngine(7);
+  const ends = [], bounces = [], kmh = [];
+  const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', control: ['human', 'feeder'], autoMove: [true, false], timeScale: 0.75,
+    drill: { reps: 0, wing: 'fh', vary: true }, onEvent: (t, e) => {
+      if (t === 'drill') ends.push(e);
+      if (t === 'hit' && e.side === 1) kmh.push(e.kmh);
+      if (t === 'bounce' && e.y < 0 && g && g.ball.lastHitter === 1) bounces.push(e);
+    } });
+  const bot = makeBot(CT, g, 0, 0, () => 0.7);
+  for (let i = 0; i < 60 * 200 && ends.length < 20; i++) { bot(); CT.updateGame(g, 1 / 60); }
+  assert.equal(ends.length, 20);
+  assert.ok(ends.every((e) => e.ok !== null), 'every feed lands in');
+  assert.ok(ends.filter((e) => e.ok).length >= 16, JSON.stringify(ends.map((e) => e.text)));
+  const spread = (v) => Math.max(...v) - Math.min(...v);
+  assert.ok(spread(kmh) >= 15, 'pace varies ' + kmh);
+  assert.ok(spread(bounces.map((b) => b.x)) >= 1.5 && spread(bounces.map((b) => b.y)) >= 2, 'placement varies');
+});
+
+test('return drill: the machine serves into both boxes and a good return counts as in', () => {
+  const CT = loadEngine();
+  const ends = [];
+  const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', control: ['human', 'feeder'], autoMove: [true, false], timeScale: 0.75,
+    drill: { reps: 0, feed: 'return' }, onEvent: (t, e) => { if (t === 'drill') ends.push(e); } });
+  // (a bot that returns down the middle: the serves are real ones, often out wide)
+  const bot = makeBot(CT, g, 0, 0, () => 0.7);
+  const boxes = new Set();
+  for (let i = 0; i < 60 * 40 && ends.length < 4; i++) { bot(); CT.updateGame(g, 1 / 60); if (g.serveBox) boxes.add(g.serveBox.sign); }
+  assert.equal(ends.length, 4);
+  assert.equal(boxes.size, 2, 'both service boxes');
+  // its own faults don't count either way, so every rep that counts is the player's return
+  assert.ok(ends.filter((e) => e.ok !== null).length >= 3, JSON.stringify(ends));
+  assert.ok(ends.filter((e) => e.ok).every((e) => e.y > 0 && e.shot && e.shot.side === 0), JSON.stringify(ends));
+  assert.ok(ends.filter((e) => e.ok).length >= 2, JSON.stringify(ends));
+  assert.equal(g.match.games[0] + g.match.games[1], 0, 'the score never moves');
+  // missing the serve is a failed rep
+  const miss = drill(loadEngine(), { feed: 'return' }, false).ends;
+  assert.ok(miss.length >= 2 && miss.every((e) => e.ok === false || e.ok === null), JSON.stringify(miss));
 });
 
 // ---------------- online ----------------
@@ -1089,19 +1275,19 @@ test('clinical: a match won with only 24 points, whatever the score and whatever
 
 test('parallel parking: the opponent runs past the yellow line into the parking bays', () => {
   const CT = loadEngine();
-  const pt = (winner, parked) => ({ winner, text: 'Winner', result: 'point', server: 0, shots: 3, tiebreak: false, games: [0, 0], parked });
-  const got = (winner, parked) => CT.createAchievementTracker(0, 'club', null, 'philosopher').point(pt(winner, parked)).earned.includes('parking');
-  assert.ok(got(0, [false, true]));
-  assert.ok(got(1, [false, true]), 'whoever wins the point');
-  assert.ok(!got(0, [true, false]), 'we ran there, not them');
-  assert.ok(!got(0, [false, false]));
+  const got = (side) => CT.createAchievementTracker(0, 'club', null, 'philosopher').parked({ side }).earned.includes('parking');
+  assert.ok(got(1), 'the opponent is in the bays: it counts there and then');
+  assert.ok(!got(0), 'we ran there, not them');
+  const t = CT.createAchievementTracker(0, 'club', null, 'philosopher');
+  const pt = { winner: 1, text: 'Winner', result: 'point', server: 0, shots: 3, tiebreak: false, games: [0, 0], parked: [false, true] };
+  assert.ok(!t.point(pt).earned.includes('parking'), 'not again at the end of the point');
 });
 
-test('point events say who ran past the yellow line during the point', () => {
+test('the engine says the moment a player runs past the yellow line', () => {
   const CT = loadEngine(3);
-  const pts = [];
+  const pts = [], parks = [];
   // (side 1 is a human that never swings, so only the test moves it)
-  const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', control: ['cpu', 'human'], ...levelOpts(CT, 'club'), onEvent: (t, d) => { if (t === 'point') pts.push(d); } });
+  const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', control: ['cpu', 'human'], ...levelOpts(CT, 'club'), onEvent: (t, d) => { if (t === 'point') pts.push(d); if (t === 'parked') parks.push({ ...d, during: pts.length, x: g.players[d.side].x }); } });
   let deepest = 0;
   for (let i = 0; i < 60 * 3600 && g.phase !== 'matchOver'; i++) {
     CT.updateGame(g, 1 / 60);
@@ -1113,4 +1299,37 @@ test('point events say who ran past the yellow line during the point', () => {
   assert.ok(pts.every((d) => d.parked.length === 2));
   assert.equal(pts[0].parked[1], false);
   assert.ok(pts.some((d) => d.parked[1]), `side 1 reached ${deepest.toFixed(2)} m`);
+  // the moment side 1 crossed the line, once, mid-rally in the fourth point
+  assert.equal(parks.length, 1);
+  assert.equal(parks[0].side, 1);
+  assert.equal(parks[0].during, 3);
+  assert.ok(Math.abs(parks[0].x) > CT.COURT.PARK);
+});
+
+// A full-pace smash from the net, aimed deep `lx` m to the side of a CPU
+// standing at the net (it passes the CPU about half as far to the side).
+// Does the CPU get a racket on it?
+function smashAtNetPlayer(level, lx) {
+  const CT = loadEngine(3);
+  let g = null;
+  const hits = [];
+  g = CT.createGame({ p0: 'philosopher', p1: 'octopus', control: ['human', 'cpu'], autoMove: [false, false], ...levelOpts(CT, level),
+    onEvent: (t, d) => { if (g && t === 'hit') hits.push(d.side); } });
+  g.phase = 'rally';
+  const h = g.players[0], c = g.players[1];
+  h.x = h.tx = 0; h.y = h.ty = -3;
+  c.atNet = true;
+  const s = CT._netCover(g, c); c.x = c.tx = s.x; c.y = c.ty = s.y;
+  const b = g.ball;
+  b.pos = { x: 0, y: -2.65, z: 2.8 }; b.vel = { x: 0, y: -1, z: -1 }; b.spin = 0; b.side = 0;
+  b.active = true; b.inFlight = true; b.bounces = 0; b.lastHitter = 1; b.isServe = false; b.netted = false;
+  CT._applyShot(g, h, CT._computeShot(g, h, { aim: 0, landX: c.x + lx, pace: 1, spinDir: 1, curve: 0, depth: 1 }, 0));
+  for (let i = 0; i < 120 && g.phase === 'rally' && !hits.includes(1); i++) CT.updateGame(g, 1 / 60);
+  return hits.includes(1);
+}
+
+test('a smash from the net beats a Pro CPU at the net unless it is hit at its body', () => {
+  assert.ok(!smashAtNetPlayer('pro', 3), 'no time to get the racket across to a smash 1.5 m away');
+  assert.ok(!smashAtNetPlayer('pro', -3));
+  assert.ok(smashAtNetPlayer('pro', 0.4), 'one at its body is blocked');
 });

@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const FILES = ['physics.js', 'characters.js', 'match.js', 'game.js', 'achievements.js'];
+const FILES = ['physics.js', 'characters.js', 'match.js', 'game.js', 'input.js', 'achievements.js'];
 
 // Math.random is the CPU's only randomness; seeding it makes runs repeatable.
 function seeded(seed) {
@@ -51,8 +51,10 @@ function levelOpts(CT, level) {
 
 // A scripted player on `side`. skill = timing spread in timing windows
 // (0.4 = skilled, 0.7 = average). Moves with automove and aims away from
-// the opponent, like a person would.
-function makeBot(CT, g, side, skill, rnd) {
+// the opponent, like a person would. A style plays one shot on every rally
+// ball: 'moonball', 'push', 'power' or 'short'. 'sameserve' serves the
+// same serve every time and rallies normally.
+function makeBot(CT, g, side, skill, rnd, style) {
   const gauss = () => { let u = 0; for (let i = 0; i < 6; i++) u += rnd(); return (u - 3) / Math.sqrt(0.5); };
   const p = g.players[side], opp = g.players[1 - side];
   let plan = null, lastHit = -2;
@@ -62,7 +64,9 @@ function makeBot(CT, g, side, skill, rnd) {
       if (g.peakT === null) return;
       if (!plan) plan = { e: Math.abs(gauss()) * skill * 0.5 * p.ch.window.fh };
       if ((g.time - g.peakT) / g.timeScale >= plan.e) {
-        CT.requestSwipe(g, side, { aim: (rnd() - 0.5) * 0.6, pace: 0.6 + rnd() * 0.3, spinDir: 1, curve: 0 });
+        // 'sameserve': the same hard serve out wide every time
+        CT.requestSwipe(g, side, style === 'sameserve' ? { aim: CT.deuceSide(g.match) ? -0.2 : 0.2, pace: 0.85, spinDir: 1, curve: 0 }
+          : { aim: (rnd() - 0.5) * 0.6, pace: 0.6 + rnd() * 0.3, spinDir: 1, curve: 0 });
         plan = null;
       }
       return;
@@ -80,6 +84,14 @@ function makeBot(CT, g, side, skill, rnd) {
         e: gauss() * skill * p.ch.window[wing],
         input: { aim: 0, landX, pace: 0.55 + rnd() * 0.4, spinDir: rnd() < 0.85 ? 1 : -1, curve: 0, depth: 0.85 + rnd() * 0.15 },
       };
+      // moonballer: every rally ball is a high, deep topspin lob
+      if (style === 'moonball') plan.input = { aim: 0, landX: landX * 0.7, pace: 0.5, spinDir: 1, curve: 0, depth: 1, lob: true, lead: 0.1 };
+      // pusher: every rally ball goes back slow and deep down the middle
+      if (style === 'push') plan.input = { aim: 0, landX: 0, pace: 0.3, spinDir: 1, curve: 0, depth: 1 };
+      // basher: every rally ball at full pace into the open court
+      if (style === 'power') plan.input = { aim: 0, landX: away * edge * 0.8, pace: 1, spinDir: 1, curve: 0, depth: 1 };
+      // every rally ball short into the open court
+      if (style === 'short') plan.input = { aim: 0, landX: away * edge * 0.8, pace: 0.4, spinDir: 1, curve: 0, depth: 0.4 };
     }
     if (plan.hitT !== g.lastHitT) { plan = null; return; }
     const crossed = p.cross && p.cross.t >= g.lastHitT;
@@ -110,7 +122,7 @@ function playSet(CT, opts) {
       if (t === 'hit') stats.shots++;
     },
   });
-  const bots = opts.control.map((c, i) => (c === 'bot' ? makeBot(CT, g, i, opts.skill, rnd) : null));
+  const bots = opts.control.map((c, i) => (c === 'bot' ? makeBot(CT, g, i, opts.skill, rnd, opts.style) : null));
   let wall = 0;
   while (g.phase !== 'matchOver' && wall < 3600) {
     for (const b of bots) if (b) b();

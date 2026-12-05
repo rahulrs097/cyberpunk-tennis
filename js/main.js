@@ -9,13 +9,17 @@
   const renderer = CT.createRenderer(canvas);
   let game = null;
   let paused = false;
-  let humanChar = 'octopus';
+  let humanChar = 'philosopher';
+  // the character picked on the menu is kept between visits ('ct.char')
+  try { const v = localStorage.getItem('ct.char'); if (CT.CHARACTERS[v]) humanChar = v; } catch (e) { /* storage is optional */ }
   // Your online profile: { name, pic } (see CT.Net.cleanProfile), kept on
   // this phone and sent to the other player when an online match connects.
   let profile = { name: '', pic: '' };
   try { profile = CT.Net.cleanProfile(JSON.parse(localStorage.getItem('ct.profile'))); } catch (e) { /* storage is optional */ }
   // Chill / Club / Pro: ball speed and how well the CPU plays (CT.CPU_LEVELS)
-  let level = 'club';
+  // (a new player starts on Chill, as the tutorial advises)
+  let level = 'chill';
+  let pickLevel = () => {};   // set up with the menu's level buttons
   try { const v = localStorage.getItem('ct.level'); if (CT.CPU_LEVELS[v]) level = v; } catch (e) { /* storage is optional */ }
   let tut = null;      // the tutorial in progress: { i: lesson index, done: reps passed }
   const SERVE_CLOCK = 20;   // seconds to start a serve in an online match
@@ -46,14 +50,39 @@
   let view = 'chase';  // camera: 'chase' (behind and above), 'first' (your eyes) or 'vr' (Cardboard)
   try { const v = localStorage.getItem('ct.view'); if (v === 'first' || v === 'vr') view = v; } catch (e) { /* storage is optional */ }
   // Cardboard VR. vrFit fits the picture to the headset: how wide each eye
-  // sees (degrees) and how far apart its lenses are (mm).
+  // sees (degrees) and how far apart its lenses are (mm, LENS_MIN to
+  // LENS_MAX in 1 mm steps; a viewer with lenses 62 mm apart wants 62).
   // vrFit.gfx is the graphics level: Auto starts sharp and steps down if the phone can't keep up.
-  const VR_FOV = { wide: 95, normal: 80, close: 65 }, VR_LENS = { narrow: 60, normal: 64, wide: 68 };
+  const VR_FOV = { wide: 95, normal: 80, close: 65 };
+  const LENS_MIN = 52, LENS_MAX = 72;
+  const OLD_LENS = { narrow: 60, normal: 64, wide: 68 };   // the old three choices
+  const lensMM = (v) => (typeof v === 'number' && v >= LENS_MIN && v <= LENS_MAX ? Math.round(v) : OLD_LENS[v] || 64);
   const VR_GFX = { auto: 'auto', smooth: 0, balanced: 1, sharp: 2 };
-  let vrFit = { fov: 'normal', lens: 'normal', gfx: 'auto' };
+  let vrFit = { fov: 'normal', lens: 64, gfx: 'auto' };
+  // the graphics level outside VR: Auto, or one picked in Settings
+  // (Max, full screen resolution, is offered outside VR only)
+  const GFX = { ...VR_GFX, max: 'max' };
+  let gfx = 'auto';
+  try { const v = localStorage.getItem('ct.gfx'); if (v in GFX) gfx = v; } catch (e) { /* storage is optional */ }
+  // Theme: the neon Cyberpunk court, the 3D Concrete rooftop, or that rooftop in the rain
+  const THEMES = ['cyberpunk', 'concrete', 'rain'];
+  // Ball: the neon ball (with its glow and tail) or a real felt one
+  // Settings' Storm toggle (Rain 3D): lightning, thunder and clouds that follow the
+  // play, and rain that starts after the first winner's thunder. Off: no rain at all.
+  let stormOn = true;
+  try { stormOn = localStorage.getItem('ct.storm') !== '0'; } catch (e) { /* storage is optional */ }
+  let ballLook = 'neon';
+  try { if (localStorage.getItem('ct.ball') === 'real') ballLook = 'real'; } catch (e) { /* storage is optional */ }
+  const THEME_NAME = { cyberpunk: 'Cyberpunk', concrete: 'Concrete 3D', rain: 'Rain 3D' };
+  let theme = null;   // (none saved: Rain 3D for a new player, see below)
+  try {
+    const v = localStorage.getItem('ct.theme');
+    if (THEMES.includes(v)) theme = v;
+    else if (localStorage.getItem('ct.gfx') === '3d') theme = 'concrete';   // the 3D trial was a graphics level
+  } catch (e) { /* storage is optional */ }
   try {
     const v = JSON.parse(localStorage.getItem('ct.vrFit'));
-    if (v && VR_FOV[v.fov] && VR_LENS[v.lens]) vrFit = { ...vrFit, fov: v.fov, lens: v.lens, gfx: v.gfx in VR_GFX ? v.gfx : 'auto' };
+    if (v && VR_FOV[v.fov]) vrFit = { ...vrFit, fov: v.fov, lens: lensMM(v.lens), gfx: v.gfx in VR_GFX ? v.gfx : 'auto' };
   } catch (e) { /* storage is optional */ }
   // during a VR match: { head, wait (until a press starts play), press (when the button went down), ignoreUp, aim }
   let vr = null;
@@ -61,6 +90,22 @@
   // match in progress (none in the tutorial)
   const ach = CT.loadAchievements();
   let tracker = null;
+  // New players get a "start here" card for the tutorial on the menu, a
+  // ghost finger on their serves and a tip between points. That stops once
+  // the tutorial is done or a match is finished ('ct.seen').
+  let seen = false;
+  try { seen = localStorage.getItem('ct.seen') === '1' || CT.achievementStats(ach, 'all').played > 0 || CT.loadHistory().length > 0; } catch (e) { /* storage is optional */ }
+  // new players start on Rain 3D; someone who played before the theme was
+  // saved keeps the court they knew
+  if (!theme) theme = seen ? 'cyberpunk' : 'rain';
+  function markSeen() {
+    seen = true;
+    try { localStorage.setItem('ct.seen', '1'); } catch (e) { /* storage is optional */ }
+  }
+  const TIPS = ['Swipe down to slice', 'A short swipe is a drop shot', 'Swipe towards a corner to aim there', 'A slow, long swipe up is a lob',
+    'Flick fast for pace. Too hard and it flies long', 'Tap the court to run there yourself', 'At the net, swipe before the ball bounces',
+    'The bar under your name is stamina: running and power shots drain it'];
+  let tipNo = 0;
   // A match vs the CPU is saved after every point (localStorage 'ct.saved':
   // the players, level, score, legs and achievement progress), so leaving
   // the page or reloading it leaves a Resume button on the menu. It carries
@@ -103,6 +148,50 @@
       intro: 'Now win a point against the CPU', pass: (d) => d.ok },
   ];
 
+  // Practice: one shot on repeat, as long as you like. Each is a lesson that
+  // never ends (`wing` true: fed to the wing picked on the practice screen).
+  const SHOT_TYPES = [
+    { id: 'drive', title: 'Drive', sub: 'Topspin or flat', wing: true, hint: 'Swipe up as the ring around the ball closes. A fast flick hits harder',
+      pass: (d) => d.ok && d.shot && d.shot.spin !== 'Slice' && d.shot.spin !== 'Lob', not: 'That was a slice or lob' },
+    { id: 'slice', title: 'Slice', sub: 'Swipe down', wing: true, hint: 'Swipe down for backspin. Top-left to bottom-right goes left',
+      pass: (d) => d.ok && d.shot && d.shot.spin === 'Slice', not: 'Swipe down to slice' },
+    { id: 'drop', title: 'Drop shot', sub: 'Short swipe', wing: true, hint: 'A short swipe drops the ball short. Land it in front of the service line',
+      pass: (d) => d.ok && d.y < CT.COURT.SL, not: 'Land it in front of the service line' },
+    { id: 'lob', title: 'Lob', sub: 'Slow, long swipe', wing: true, hint: 'Swipe up slowly over a quarter of the screen or more, as the ball arrives',
+      pass: (d) => d.ok && d.shot && d.shot.spin === 'Lob', not: 'Slower and longer for a lob' },
+    { id: 'volley', title: 'Volley', sub: 'At the net', wing: true, feed: 'volley', hint: 'At the net, swipe as the ring closes, before the ball bounces',
+      pass: (d) => d.ok && d.shot && /volley/i.test(d.shot.kind), not: 'Hit it before it bounces' },
+    { id: 'smash', title: 'Smash', sub: 'Off a lob', feed: 'smash', hint: 'Wait under the lob and swipe hard, up or down, as the ring closes',
+      pass: (d) => d.ok && d.shot && d.shot.kind === 'overhead', not: 'Take it out of the air, above your head' },
+    { id: 'serve', title: 'Serve', sub: 'Both boxes', serve: true, hint: 'Tap to toss, then swipe up as the ball tops out in the ring',
+      pass: (d) => d.ok },
+    { id: 'return', title: 'Return', sub: 'Of a real serve', feed: 'return', hint: 'The machine serves at full pace. Swipe as the ring closes',
+      pass: (d) => d.ok },
+  ];
+  const WING_NAMES = { fh: 'forehand', bh: 'backhand', mix: 'both wings' };
+  let practiceWing = 'fh';
+  try { practiceWing = WING_NAMES[localStorage.getItem('ct.pwing')] ? localStorage.getItem('ct.pwing') : 'fh'; } catch (e) { /* storage is optional */ }
+
+  // the lesson being played: a tutorial step, or the shot being practised
+  function lesson() { return tut.practice || LESSONS[tut.i]; }
+
+  function startPractice(id) {
+    const T = SHOT_TYPES.find((t) => t.id === id);
+    if (!T) return;
+    const wing = T.wing ? practiceWing : undefined;
+    me = 0;
+    tut = { i: 0, done: 0, made: 0, tried: 0, streak: 0, best: 0,
+      practice: { ...T, wing, title: T.title + (wing ? ' · ' + WING_NAMES[wing] : ''), need: Infinity, intro: T.hint } };
+    $('practice').hidden = true;
+    runLesson();
+  }
+
+  function showPractice() {
+    document.querySelectorAll('[data-wing]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.wing === practiceWing)));
+    $('practice').hidden = false;
+    $('practice').scrollTop = 0;
+  }
+
   function startTutorial() {
     me = 0;
     tut = { i: 0, done: 0 };
@@ -110,20 +199,30 @@
   }
 
   function runLesson() {
-    const L = LESSONS[tut.i];
+    const L = lesson();
     tut.done = 0;
     const chars = { p0: humanChar, p1: humanChar === 'octopus' ? 'philosopher' : 'octopus' };
     // the last lesson is a real point against the easiest CPU
     if (L.rally) beginMatch({ ...chars, control: ['human', 'cpu'], autoMove: [autoMove, false], ...CT.levelOpts('chill') });
     else beginMatch({ ...chars, timeScale: CT.CPU_LEVELS.chill.timeScale, control: ['human', 'feeder'], autoMove: [autoMove, false],
-      drill: { serve: !!L.serve, wing: L.wing, feed: L.feed, reps: 0 } });
+      drill: { serve: !!L.serve, wing: L.wing, feed: L.feed, reps: 0, vary: !!tut.practice } });
     showMsg(L.title, L.intro, 'neutral');
   }
 
   function onDrill(d) {
-    const L = LESSONS[tut.i];
+    const L = lesson();
     if (d.ok === null) return;
     const good = L.pass(d);
+    if (tut.practice) {
+      tut.tried++;
+      if (good) { tut.made++; tut.streak++; tut.best = Math.max(tut.best, tut.streak); } else tut.streak = 0;
+      blip(good ? 520 : 200, 0.18, 'triangle', 0.07, good ? 780 : 120);
+      const score = `${tut.made} of ${tut.tried}`;
+      if (good) showMsg(tut.streak >= 3 ? tut.streak + ' in a row' : 'Nice', score, 'good');
+      else showMsg(d.ok ? 'In, but not quite' : d.text, (d.ok && L.not) || score, 'warn');
+      updateHud();
+      return;
+    }
     if (good) tut.done++;
     blip(good ? 520 : 200, 0.18, 'triangle', 0.07, good ? 780 : 120);
     if (tut.done < L.need) {
@@ -140,11 +239,14 @@
       return;
     }
     tut = null;
+    markSeen();
     // the practice point's match stops here, as a finished match would:
     // otherwise the CPU could go on serving behind this screen
-    game.phase = 'matchOver';
+    CT.stopGame(game);
     $('endTitle').textContent = 'Tutorial done';
     $('endScore').textContent = '';
+    $('endStats').hidden = true;
+    $('end').classList.remove('lost');
     $('endNote').textContent = 'One more thing: running and power shots wear down the bar under your name. When it runs low you get slower and your timing gets harder. Start on Chill.';
     $('endNote').hidden = false;
     $('rematch').textContent = 'Play vs CPU';
@@ -155,6 +257,7 @@
 
   // ---------------- sound ----------------
   let audio = null, master = null, muted = false;
+  try { muted = localStorage.getItem('ct.sfx') === '0'; } catch (e) { /* storage is optional */ }
   const SFX_GAIN = 2.6;   // sound effects level
   function ensureAudio() {
     if (audio) return;
@@ -169,20 +272,69 @@
     master.connect(makeup).connect(audio.destination);
     CT.Music.setOn(musicOn);
     CT.Music.start(audio, master);
+    loadSamples();
+    updateRain();
   }
-  function blip(freq, dur, type, gain, slide) {
+  function blip(freq, dur, type, gain, slide, at) {
     if (!audio || muted) return;
     try {
       const t = audio.currentTime;
+      const s = placeAt(t, at);
       const o = audio.createOscillator(), gn = audio.createGain();
       o.type = type || 'square';
       o.frequency.setValueAtTime(freq, t);
       if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + dur);
-      gn.gain.setValueAtTime((gain || 0.08) * SFX_GAIN, t);
+      gn.gain.setValueAtTime((gain || 0.08) * SFX_GAIN * (s ? 1 - s.dist * 0.45 : 1), t);
       gn.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      o.connect(gn).connect(master);
+      o.connect(gn).connect(s ? s.dest : master);
       o.start(t); o.stop(t + dur + 0.02);
     } catch (e) { /* audio is optional */ }
+  }
+
+  // 3D sound: in first person and VR the ball's hits, bounces and net cords
+  // come from where they happen, heard from your head (HRTF, best on
+  // headphones). The chase view keeps the plain mix.
+  function spatialOn() { return !!game && (renderer.view === 'first' || !!renderer.vr); }
+  // game (x across, y down the court, z up) to Web Audio (y up, -z ahead)
+  function setXYZ(node, x, y, z) {
+    if (node.positionX) { node.positionX.value = x; node.positionY.value = z; node.positionZ.value = -y; }
+    else node.setPosition(x, z, -y);
+  }
+  // A panner at p plus the air between: returns { dest, dist } where dist
+  // is 0 within 2 m and 1 at 24 m (the far baseline), or null when the
+  // sound shouldn't be placed. The panner only turns the sound; how loud it
+  // is for its distance stays with each sound, as in the plain mix.
+  function placeAt(t, p) {
+    if (!p || !spatialOn()) return null;
+    const c = renderer.cam;
+    const z = p.z || 0;
+    const d = Math.hypot(p.x - c.x, p.y - c.y, z - c.z);
+    const pn = audio.createPanner();
+    pn.panningModel = 'HRTF';
+    pn.distanceModel = 'linear'; pn.rolloffFactor = 0;
+    setXYZ(pn, p.x, p.y, z);
+    const dist = CT.clamp((d - 2) / 22, 0, 1);
+    pn.connect(distBus(t, dist));
+    return { dest: pn, dist };
+  }
+  // the listener rides on the camera: your head in VR, the eyes in first person
+  function placeListener() {
+    if (!audio || !spatialOn() || !renderer.cam.F) return;
+    const c = renderer.cam, L = audio.listener, F = c.F, U = c.U;
+    try {
+      setXYZ(L, c.x, c.y, c.z);
+      if (L.forwardX) {
+        L.forwardX.value = F.x; L.forwardY.value = F.z; L.forwardZ.value = -F.y;
+        L.upX.value = U.x; L.upY.value = U.z; L.upZ.value = -U.y;
+      } else L.setOrientation(F.x, F.z, -F.y, U.x, U.z, -U.y);
+    } catch (e) { /* audio is optional */ }
+  }
+  // where a ball sound happened: the event's own spot, or the ball now
+  // (events from an older host carry no spot)
+  function soundAt(d, ground) {
+    if (typeof d.x === 'number' && typeof d.y === 'number') return { x: d.x, y: d.y, z: ground ? 0 : d.z || 0 };
+    const b = game && game.ball && game.ball.pos;
+    return b ? { x: b.x, y: b.y, z: ground ? 0 : b.z } : null;
   }
 
   // Zen mode swaps the chiptune blips for sounds closer to a real court: a
@@ -191,7 +343,7 @@
   // Sounds from the far end are quieter and duller. dist is 0 at your
   // baseline and 1 at the far one.
   let sfxNoise = null;
-  function noisy(t, dur, vol, type, f, q, dest) {
+  function noiseBuf() {
     if (!sfxNoise) {
       const len = audio.sampleRate * 0.5;
       sfxNoise = audio.createBuffer(1, len, audio.sampleRate);
@@ -199,13 +351,121 @@
       let s = 4242;
       for (let i = 0; i < len; i++) { s = (s * 1103515245 + 12345) & 0x7fffffff; d[i] = (s / 0x7fffffff) * 2 - 1; }
     }
+    return sfxNoise;
+  }
+  function noisy(t, dur, vol, type, f, q, dest) {
     const src = audio.createBufferSource(), fl = audio.createBiquadFilter(), gn = audio.createGain();
-    src.buffer = sfxNoise;
+    src.buffer = noiseBuf();
     fl.type = type; fl.frequency.value = f; fl.Q.value = q;
     gn.gain.setValueAtTime(vol * SFX_GAIN, t);
     gn.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     src.connect(fl).connect(gn).connect(dest);
     src.start(t); src.stop(t + dur + 0.02);
+  }
+  // Recorded sounds (in sound/), decoded once the audio starts. The net
+  // is a real tennis ball into a real net: two takes, played in turn.
+  const SAMPLES = { net: ['sound/net-1.wav', 'sound/net-2.wav'] };
+  const samples = {};
+  let netTake = 0;
+  function loadSamples() {
+    for (const k in SAMPLES) {
+      samples[k] = [];
+      SAMPLES[k].forEach((url, i) => {
+        fetch(url).then((r) => r.arrayBuffer())
+          .then((ab) => new Promise((ok, no) => audio.decodeAudioData(ab, ok, no)))
+          .then((buf) => { samples[k][i] = buf; })
+          .catch(() => { /* the sound is optional */ });
+      });
+    }
+  }
+  // Rain 3D's thunder: real recordings (CC0, Freesound 672776 DaniloSFX and
+  // 436794 roboroo for the cracks, 404842 hifijohn for the distant rumble),
+  // fetched the first time a Rain 3D match starts
+  const THUNDER = { crack: ['sound/thunder-crack-1.mp3', 'sound/thunder-crack-2.mp3'], rumble: ['sound/thunder-rumble.mp3'] };
+  let thunderAsked = false, crackTake = 0;
+  function loadThunder() {
+    if (thunderAsked || !audio) return;
+    thunderAsked = true;
+    for (const k in THUNDER) {
+      samples[k] = [];
+      THUNDER[k].forEach((url, i) => {
+        fetch(url).then((r) => r.arrayBuffer())
+          .then((ab) => new Promise((ok, no) => audio.decodeAudioData(ab, ok, no)))
+          .then((buf) => { samples[k][i] = buf; })
+          .catch(() => { /* the sound is optional */ });
+      });
+    }
+  }
+  // a strike `dist` m away: the crack arrives at the speed of sound, and a
+  // far one is quieter and duller (the air takes the top off it)
+  function thunder(dist) {
+    if (!audio || muted) return;
+    const takes = (samples.crack || []).filter(Boolean);
+    if (!takes.length) return;
+    try {
+      const t = audio.currentTime + dist / 343, far = CT.clamp((dist - 150) / 550, 0, 1);
+      const lp = audio.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = 9000 - far * 7800;
+      lp.connect(master);
+      playSample(t, takes[crackTake++ % takes.length], 0.5 - far * 0.3, 1, lp);
+    } catch (e) { /* audio is optional */ }
+  }
+  // an unforced error: the sky grumbles, low and far off
+  function rumble() {
+    if (!audio || muted) return;
+    const take = (samples.rumble || [])[0];
+    if (!take) return;
+    try { playSample(audio.currentTime + 0.3, take, 0.3, 0.9 + Math.random() * 0.15, master); } catch (e) { /* audio is optional */ }
+  }
+
+  // Rain 3D's rain: a steady recording, looped under everything while the
+  // wet court is showing (Rahul: the silence felt wrong). Fetched the first
+  // time it's needed; it fades in and out with the theme and the sound switch.
+  const RAIN_URL = 'sound/rain-loop.mp3', RAIN_VOL = 0.38;   // (Rahul: a little under the hits)
+  let rainGain = null, rainAsked = false;
+  function updateRain() {
+    if (!audio) return;
+    // (with the storm on, a match is dry until the first winner's lightning)
+    const st = renderer.storm;
+    const on = theme === 'rain' && !muted && !(st && st.rain === 0 && !(st.rainFrom && performance.now() / 1000 >= st.rainFrom));
+    if (on && !rainAsked) {
+      rainAsked = true;
+      rainGain = audio.createGain();
+      rainGain.gain.value = 0;
+      rainGain.connect(master);
+      fetch(RAIN_URL).then((r) => r.arrayBuffer())
+        .then((ab) => new Promise((ok, no) => audio.decodeAudioData(ab, ok, no)))
+        .then((buf) => {
+          const src = audio.createBufferSource();
+          // (Freesound 238431 PhilllChabbb, CC0: 30 s cut to loop with a crossfade,
+          // padded 50 ms each side so the loop never lands on the mp3's edges)
+          src.buffer = buf; src.loop = true;
+          src.loopStart = 0.05; src.loopEnd = Math.max(0.1, buf.duration - 0.05);
+          src.connect(rainGain);
+          src.start(0, 0.05);
+          updateRain();
+        })
+        .catch(() => { /* the sound is optional */ });
+      return;
+    }
+    if (rainGain) rainGain.gain.setTargetAtTime(on ? RAIN_VOL : 0, audio.currentTime, on ? 1.4 : 0.6);
+  }
+
+  function playSample(t, buf, vol, rate, dest) {
+    const src = audio.createBufferSource(), gn = audio.createGain();
+    src.buffer = buf; src.playbackRate.value = rate;
+    gn.gain.value = vol * SFX_GAIN;
+    src.connect(gn).connect(dest);
+    src.start(t);
+  }
+  // A ball into the net: the recording, louder and a touch brighter the
+  // harder it went in.
+  function netSound(t, d, dist, bus) {
+    const takes = (samples.net || []).filter(Boolean);
+    const pace = CT.clamp(((d.kmh || 90) - 40) / 120, 0, 1);
+    const v = (1 - dist * 0.5) * (0.5 + pace * 0.6);
+    if (!takes.length) { noisy(t, 0.08, 0.05 * v, 'lowpass', 900, 0.7, bus); return; }
+    playSample(t, takes[netTake++ % takes.length], 0.11 * v, 0.94 + pace * 0.12, bus);
   }
   function thump(t, f0, f1, dur, vol, dest) {
     const o = audio.createOscillator(), gn = audio.createGain();
@@ -228,29 +488,34 @@
     const base = me === 0 ? -CT.COURT.HL : CT.COURT.HL;
     return Math.min(1, Math.abs(y - base) / (2 * CT.COURT.HL));
   }
+  // the game's sounds, in every mode (Rahul, 2026-11-24: only the zen ones,
+  // no neon blips): a real racket and ball, a net, quiet chimes for points
   function realSfx(kind, d) {
     if (!audio || muted) return;
     try {
       const t = audio.currentTime;
       if (kind === 'hit') {
         // the striker's end; faster swings crack brighter and louder
-        const dist = d.side === me ? 0 : 1;
+        const s = placeAt(t, soundAt(d));
+        const dist = s ? s.dist : d.side === me ? 0 : 1;
         const pace = Math.max(0, Math.min(1, ((d.kmh || 90) - 60) / 120));
         const v = (1 - dist * 0.55) * (0.6 + pace * 0.5);
-        const bus = distBus(t, dist);
+        const bus = s ? s.dest : distBus(t, dist);
         noisy(t, 0.035 + pace * 0.02, 0.11 * v, 'bandpass', 1500 + pace * 900, 1.2, bus);   // string crack
         noisy(t, 0.012, 0.08 * v, 'highpass', 4000, 0.7, bus);                                // the first click
         thump(t, 320 + pace * 120, 150, 0.06, 0.09 * v, bus);                                 // ball and frame
         if (d.perfect) thump(t, 1150, 1100, 0.09, 0.012 * v, bus);                           // sweet-spot ring
       } else if (kind === 'bounce') {
-        const dist = distFrom(d.y);
+        const s = placeAt(t, soundAt(d, true));
+        const dist = s ? s.dist : distFrom(d.y);
         const v = 1 - dist * 0.6;
-        const bus = distBus(t, dist);
+        const bus = s ? s.dest : distBus(t, dist);
         noisy(t, 0.03, 0.06 * v, 'lowpass', 1400, 0.8, bus);
         thump(t, 170, 90, 0.05, 0.08 * v, bus);
       } else if (kind === 'net') {
-        noisy(t, 0.16, 0.05, 'lowpass', 700, 0.7, master);
-        thump(t, 110, 60, 0.12, 0.06, master);
+        const s = placeAt(t, soundAt(d));
+        const dist = s ? s.dist : 0.5;
+        netSound(t, d, dist, s ? s.dest : distBus(t, dist));
       } else if (kind === 'fault') {
         thump(t, 330, 300, 0.35, 0.03, master);
       } else if (kind === 'won') {
@@ -278,14 +543,34 @@
     msgTimer = 1.6;
   }
 
-  function showShot(text) {
+  // What you just hit, as a row of chips. A part is a string, or
+  // { text, cls: 'good' | 'bad', ms: timing error for the early/late meter }.
+  const METER_MS = 120;   // the meter's full width is this far early to this far late
+  function showShot(parts) {
     const el = $('shot');
-    el.textContent = text;
+    el.textContent = '';
+    for (const part of parts) {
+      if (!part) continue;
+      const chip = document.createElement('span');
+      if (part.cls) chip.className = part.cls;
+      if (typeof part.ms === 'number') {
+        const m = document.createElement('span'), tick = document.createElement('i');
+        m.className = 'meter';
+        tick.style.left = (50 + 50 * CT.clamp(part.ms / METER_MS, -1, 1)) + '%';
+        m.append(tick);
+        m.style.cssText = 'border:0;padding:0';
+        chip.append(m);
+      }
+      chip.append(part.text || part);
+      el.append(chip);
+    }
     el.hidden = false;
     shotTimer = 3.2;
   }
 
-  function setHint(text) { $('hint').textContent = text; }
+  function setHint(text, tip) { const el = $('hint'); el.textContent = text; el.classList.toggle('tip', !!tip); }
+  // the ghost finger: 'tap', 'swipe' or nothing
+  function setGhost(kind) { const el = $('ghost'); el.hidden = !kind; el.classList.toggle('tap', kind === 'tap'); }
 
   // The HUD is refreshed every frame, but only what changed is written: a
   // DOM write each frame makes the browser restyle the HUD each frame too.
@@ -316,7 +601,9 @@
       put(row, 'stam', p.stamina.toFixed(1) + '%', (v) => { q('.stam-fill').style.width = v; });
       put(row, 'tired', p.stamina < 35, (v) => row.classList.toggle('tired', v));
       put(row, 'cap', p.cap.toFixed(1) + '%', (v) => { q('.stam-cap').style.left = v; });
-      put(row, 'pc', p.ch.colors.glow, (v) => row.style.setProperty('--pc', v));
+      // (two of the same character: the other one's row turns gold, to tell them apart)
+      const twin = side !== me && p.ch.id === game.players[me].ch.id;
+      put(row, 'pc', twin ? '#ffc23d' : p.ch.colors.glow, (v) => row.style.setProperty('--pc', v));
     }
     let call = CT.matchCallout(m) || (m.firstServe ? '' : 'Second serve');
     // the serve clock shows for its last 10 seconds
@@ -324,7 +611,8 @@
       const left = game.serveClock - game.serveWait;
       if (left <= 10) call = 'Serve clock ' + Math.max(0, Math.ceil(left)) + (call ? ' · ' + call : '');
     }
-    if (tut) { const L = LESSONS[tut.i]; call = `Lesson ${tut.i + 1}/${LESSONS.length} · ${L.title} · ${Math.min(tut.done, L.need)}/${L.need}`; }
+    if (tut && tut.practice) call = `${tut.practice.title} · ${tut.made} of ${tut.tried} in` + (tut.best >= 3 ? ` · best ${tut.best} in a row` : '');
+    else if (tut) { const L = LESSONS[tut.i]; call = `Lesson ${tut.i + 1}/${LESSONS.length} · ${L.title} · ${Math.min(tut.done, L.need)}/${L.need}`; }
     if (rows) put($('callout'), 'text', call, (v) => { $('callout').textContent = v; });
     if (boardScore()) {
       const opp = 1 - me;
@@ -353,18 +641,45 @@
 
   function hintForState() {
     if (!game) return;
-    if (tut) { setHint(LESSONS[tut.i].hint); return; }
     const humanServing = game.server === me;
+    // new players, and the tutorial's serve lesson, get the gesture shown
+    const coach = (!seen && !tut) || (tut && lesson().serve);
+    setGhost(coach && humanServing && game.control[me] === 'human' ? (game.phase === 'preServe' ? 'tap' : game.phase === 'toss' ? 'swipe' : null) : null);
+    if (tut) { setHint(lesson().hint); return; }
     if (game.phase === 'preServe') setHint(humanServing ? 'Tap to toss the ball' : autoMove ? 'Get ready to return' : 'Tap the court to move into position');
-    else if (game.phase === 'toss' && humanServing) setHint('Swipe as the ball tops out in the ring');
-    else if (game.phase === 'rally') setHint(autoMove ? 'Swipe as the ring closes · Tap to reposition' : 'Tap to move · Swipe as the ring closes');
+    else if (game.phase === 'toss' && humanServing) setHint('Swipe up as the ball tops out in the ring');
+    else if (game.phase === 'rally') setHint(autoMove ? 'Swipe as the ring closes. Tap to reposition' : 'Tap to move. Swipe as the ring closes');
   }
 
   // ---------------- game events ----------------
   // the sky billboard's word for a point, by how it ended
   const BOARD_WORDS = { Ace: ['YEAH!!', '#e4ff4a'], Winner: ['OMG!!', '#e4ff4a'], Out: ['OOPS', '#ff3f6c'], Net: ['OOPS', '#ff3f6c'], 'Double fault': ['OOPS', '#ff3f6c'] };
+  // an ace or winner hit past you isn't cheered
+  const BOARD_BEATEN = ['OUCH', '#ff3fb4'];
   const LONG_RALLY = 8;   // shots in a rally that get a WOW
   let rallyShots = 0;
+  // Rain 3D's storm follows the play: a winner or ace brings lightning (closer
+  // for an ace, a smash or a power shot) and builds the clouds, an unforced
+  // error only rumbles (render.js stormEvent)
+  let lastHit = null;
+  function stormPoint(d) {
+    if (theme !== 'rain' || !stormOn) return;
+    loadThunder();
+    const h = lastHit || {};
+    lastHit = null;
+    if (d.text === 'Ace' || d.text === 'Winner') {
+      const near = d.text === 'Ace' ? 0.75 : /overhead|power/i.test(h.kind || '') ? 1 : CT.clamp(((h.kmh || 90) - 70) / 90, 0.15, 0.7);
+      thunder(CT.stormEvent(renderer, 'strike', near));
+      // (the first one brings the rain, after its thunder)
+      const st = renderer.storm;
+      if (st && st.rainFrom) setTimeout(updateRain, Math.max(0, st.rainFrom * 1000 - performance.now()) + 50);
+      return;
+    }
+    CT.stormEvent(renderer, 'point');
+    // (a miss under pressure, stretched, jammed or on the run, is forced: no rumble)
+    const unforced = d.text === 'Double fault' || ((d.text === 'Out' || d.text === 'Net') && h.kind && h.kind !== 'serve' && !h.stretched && !h.note);
+    if (unforced) rumble();
+  }
   // Close calls go up on the billboard as a close-up of the ball's mark
   // against the line: outs that missed by up to CLOSE_OUT (m), ins that kept no more
   // than CLOSE_IN of the ball on the line. They stay up over the point's word.
@@ -372,28 +687,39 @@
   let lineCallShown = false;
 
   // Achievements go up on the billboard after the point's word, one at a time.
-  const ACH_DELAY = 1.3, ACH_SECS = 2.4;
+  // Parallel Parking goes up straight away, while the opponent is in the bays.
+  // Either way the sign is held for them: point words, WOW and line calls
+  // don't replace an achievement that's still up.
+  const ACH_DELAY = 1.3, ACH_SECS = 2.4, ANIM_SECS = 3.4;
   let achQueue = [], achFreeAt = 0, achNew = [];
+  // what an animation shows, by achievement: Rocket Serve's speed
+  const achData = {};
+  let lastTotals = null;   // the finished match's stats, for the end screen
   function track(type, d) {
-    if (!tracker || (type !== 'point' && type !== 'hit')) return;
+    if (!tracker || (type !== 'point' && type !== 'hit' && type !== 'parked')) return;
     const res = tracker[type](d);
     const fresh = CT.recordAchievements(ach, res, tracker.mode);
     achNew.push(...fresh);
+    if (res.over) lastTotals = res.over.totals;
     if (res.over && game) {
       CT.addHistory({ at: Date.now(), mode: tracker.mode, me: game.players[me].ch.id, opp: game.players[1 - me].ch.id,
         won: res.over.won, games: res.over.games, tiebreak: res.over.tiebreak, totals: res.over.totals });
     }
+    if (res.earned.includes('rocket')) achData.rocket = { kmh: res.best.fastestServe };
     const show = res.earned.filter((id) => fresh.includes(id) || !CT.achievement(id).common);
     if (!show.length) return;
     const now = performance.now() / 1000;
+    if (type === 'parked') { achQueue.unshift(...show); achFreeAt = Math.min(achFreeAt, now); return; }
     if (!achQueue.length) achFreeAt = Math.max(achFreeAt, now + ACH_DELAY);
     achQueue.push(...show);
   }
   function showAchievements(now) {
     if (!achQueue.length || now < achFreeAt) return;
     const a = CT.achievement(achQueue.shift());
-    CT.showBillboard(renderer, a.name.toUpperCase(), a.pro ? '#ffc23d' : '#25d9ff', ACH_SECS);
-    achFreeAt = now + ACH_SECS;
+    // a few have their own animation on the sign, which runs a little longer
+    const anim = CT.BOARD_ANIMS.includes(a.id), secs = anim ? ANIM_SECS : ACH_SECS;
+    CT.showBillboard(renderer, a.name.toUpperCase(), a.pro ? '#ffc23d' : '#25d9ff', secs, anim ? a.id : null, achData[a.id], true);
+    achFreeAt = now + secs;
   }
 
   function onEvent(type, d) {
@@ -403,33 +729,34 @@
     if (type === 'hit') {
       lineCallShown = false;
       rallyShots = d.kind === 'serve' ? 1 : rallyShots + 1;
+      lastHit = d;
       if (!tut && (rallyShots === LONG_RALLY || (d.perfect && d.side === me && /power|overhead/i.test(d.kind)))) CT.showBillboard(renderer, 'WOW', '#ff3fb4', 1.8);
-      if (zenOn()) realSfx('hit', d); else blip(d.kind === 'overhead' || d.kind === 'serve' ? 220 : 330, 0.07, 'square', 0.09, 140);
+      realSfx('hit', d);
       if (d.side === me) {
         const kind = { fh: 'Forehand', bh: 'Backhand' }[d.wing];
         const label = d.kind === 'serve' ? 'Serve' : d.kind === 'overhead' ? 'Overhead' : d.kind === 'volley' ? kind + ' volley' : d.kind === 'power' ? 'Power ' + kind.toLowerCase() : d.kind === 'powerVolley' ? 'Power ' + kind.toLowerCase() + ' volley' : kind;
         const timing = d.perfect ? 'Perfect timing'
           : d.note && Math.abs(d.errMs) < 15 ? d.note
           : (d.errMs > 0 ? 'Late ' : 'Early ') + Math.abs(d.errMs) + ' ms' + (d.note ? ' · ' + d.note : '');
-        showShot([label, timing, d.overhit && 'Overhit', d.kmh + ' km/h', d.spin, d.curve].filter(Boolean).join(' · '));
+        showShot([label, { text: timing, ms: d.perfect ? 0 : d.errMs, cls: d.perfect ? 'good' : '' }, d.overhit && { text: 'Overhit', cls: 'bad' }, d.kmh + ' km/h', d.spin, d.curve]);
         try { navigator.vibrate && navigator.vibrate(18); } catch (e) { /* optional */ }
       }
       hintForState();
     } else if (type === 'bounce') {
-      if (zenOn()) realSfx('bounce', d); else blip(120, 0.05, 'sine', 0.07);
+      realSfx('bounce', d);
       if (net && net.role === 'guest') game.marks.push({ x: d.x, y: d.y, age: 0 });
     } else if (type === 'lineCall') {
       if (d.m > CLOSE_OUT || d.m < -CLOSE_IN) return;
       CT.showLineCall(renderer, d, 3);
       lineCallShown = true;
     } else if (type === 'net') {
-      if (zenOn()) realSfx('net', d); else blip(90, 0.12, 'sawtooth', 0.05);
+      realSfx('net', d);
     } else if (type === 'whiff') {
-      if (d.side === me) showShot(d.reason);
+      if (d.side === me) showShot([{ text: d.reason, cls: 'bad' }]);
     } else if (type === 'fault') {
       if (boardScore()) CT.showBillboard(renderer, d.text === 'Net' || d.text === 'Serve clock' ? d.text.toUpperCase() : 'FAULT', '#ffc23d', 1.6);
       showMsg(d.text === 'Net' || d.text === 'Serve clock' ? d.text : 'Fault', 'Second serve', 'warn');
-      if (zenOn()) realSfx('fault', d); else blip(160, 0.2, 'sawtooth', 0.05, 90);
+      realSfx('fault', d);
     } else if (type === 'point') {
       if (tut) { onDrill({ ok: d.winner === me, text: d.winner === me ? 'Point' : d.text }); updateHud(); return; }
       const youWon = d.winner === me;
@@ -437,9 +764,13 @@
       if (d.result === 'game') sub = names[d.winner] + ' takes the game';
       if (d.result === 'set') sub = names[d.winner] + ' wins the set';
       showMsg(d.text, sub, youWon ? 'good' : 'bad');
-      const word = BOARD_WORDS[d.text];
+      const word = !youWon && (d.text === 'Ace' || d.text === 'Winner') ? BOARD_BEATEN : BOARD_WORDS[d.text];
+      // a tip while the next point is set up, for a new player's first points
+      setGhost(null);
+      if (!seen && !net && d.result !== 'set' && tipNo < TIPS.length * 2) setHint(TIPS[tipNo++ % TIPS.length], true);
       if (word && !lineCallShown) CT.showBillboard(renderer, word[0], word[1], 2.6);
-      if (zenOn()) realSfx(youWon ? 'won' : 'lost', d); else blip(youWon ? 520 : 200, 0.25, 'triangle', 0.08, youWon ? 780 : 120);
+      realSfx(youWon ? 'won' : 'lost', d);
+      stormPoint(d);
       updateHud();
     } else if (type === 'serveReady') {
       lineCallShown = false;
@@ -486,9 +817,7 @@
   function loadSaved() {
     try {
       const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
-      const m = s && s.game && s.game.match;
-      if (m && !m.over && CT.CHARACTERS[s.p0] && CT.CHARACTERS[s.p1] && CT.CPU_LEVELS[s.level]
-        && Array.isArray(m.games) && Array.isArray(m.points) && Array.isArray(s.game.stamina)) return s;
+      if (CT.validSave(s)) return s;
     } catch (e) { /* storage is optional */ }
     return null;
   }
@@ -509,6 +838,8 @@
     tut = null;
     savedLevel = s.level;
     canSave = true;
+    // you're who you were in the saved match, so Rematch keeps it too
+    pickChar(s.p0);
     beginMatch({ p0: s.p0, p1: s.p1, control: ['human', 'cpu'], autoMove: [autoMove, false], ...CT.levelOpts(s.level),
       resume: s.game, trackerState: s.tracker, mode: s.level });
   }
@@ -517,8 +848,22 @@
     const m = game.match;
     const w = game.players[winner].ch.name;
     const score = `${m.games[winner]}–${m.games[1 - winner]}` + (m.tiebreak ? ` (${m.points[winner]}–${m.points[1 - winner]})` : '');
+    markSeen();
+    setGhost(null); setHint('');
     $('endTitle').textContent = winner === me ? 'You win the set' : `${w} wins the set`;
+    $('end').classList.toggle('lost', winner !== me);
     $('endScore').textContent = score;
+    // a line of your numbers from the match
+    const t = lastTotals, dl = $('endStats');
+    dl.textContent = '';
+    dl.hidden = !t;
+    if (t) {
+      for (const [k, v] of [['Winners', t.winners || 0], ['Aces', t.aces || 0], ['Rally', t.longestRally || '–'], ['Serve', t.fastestServe ? t.fastestServe : '–']]) {
+        const box = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
+        dt.textContent = k; dd.textContent = v;
+        box.append(dt, dd); dl.append(box);
+      }
+    }
     const fresh = achNew.map((id) => CT.achievement(id).name);
     $('endNote').textContent = fresh.length ? 'Unlocked: ' + fresh.join(', ') : '';
     $('endNote').hidden = !fresh.length;
@@ -538,6 +883,8 @@
     if (audio && audio.state === 'suspended') audio.resume();
     if (vr) { e.preventDefault(); vrPress(); return; }
     if (!game || paused || touch) return;
+    // (nothing to aim at while the rooftop loads)
+    if (CT.loading3d(renderer)) { e.preventDefault(); return; }
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* capture is optional: the swipe still works without it */ }
     touch = { id: e.pointerId, pts: [{ x: e.clientX, y: e.clientY, t: performance.now() }] };
     e.preventDefault();
@@ -556,13 +903,9 @@
     e.preventDefault();
     if (net && net.held) return;   // paused for lag
     const a = pts[0], b = pts[pts.length - 1];
-    const dx = b.x - a.x, dy = b.y - a.y;
-    const chord = Math.hypot(dx, dy);
-    const dur = Math.max(1, b.t - a.t);
-    // A quick touch that barely moved is a tap. One held still for longer is
-    // a swipe the player thought better of, so it does nothing.
-    if (chord < 30) { if (dur < 400) handleTap(b.x, b.y); return; }
-    handleSwipe(pts, dx, dy, chord, dur, Math.min(window.innerWidth, window.innerHeight));
+    const kind = CT.Input.gesture(Math.hypot(b.x - a.x, b.y - a.y), b.t - a.t);
+    if (kind === 'tap') handleTap(b.x, b.y);
+    else if (kind === 'swipe') handleSwipe(pts, Math.min(window.innerWidth, window.innerHeight));
   }
 
   const isGuest = () => !!(net && net.role === 'guest' && game && game.remote);
@@ -595,62 +938,21 @@
     return Number.isFinite(x) ? x : undefined;
   }
 
-  // Turn a finger path into a shot: direction = aim, speed = pace vs spin,
-  // up = topspin, down = slice, a bowed path = sidespin. On a ball above
-  // the player's overheadZ either way is a smash, so swiping down like a real
-  // overhead works too, and aims the way it's swiped.
-  // A lob: an upward swipe at least LOB_LEN screens long, averaging under
-  // LOB_SPEED screens a second.
-  const LOB_LEN = 0.22, LOB_SPEED = 1.4;
-
-  // `dim` is the screen's short side in the same units as `pts`. `late`
-  // (seconds) is how long the swipe took to get here from a swipe pad.
-  function handleSwipe(pts, dx, dy, chord, dur, dim, late) {
-    const end = pts[pts.length - 1];
-    let k = pts.length - 1;
-    while (k > 0 && end.t - pts[k].t < 110) k--;
-    const tail = Math.hypot(end.x - pts[k].x, end.y - pts[k].y) / Math.max(16, end.t - pts[k].t);
-    const v = Math.max(tail, chord / dur) * 1000;                // px per second
-    const u = v / dim;  // screens per second
-    // A normal phone flick (about half the screen in ~150 ms) is close to full pace.
-    const pace = CT.clamp((u - 0.7) / (3.8 - 0.7), 0, 1);
-    // Swipe length sets depth: a short swipe drops the ball short, a swipe
-    // of about 40% of the screen or more goes to the baseline.
-    const depth = CT.clamp((chord / dim - 0.1) / 0.3, 0, 1);
-    const over = CT.clamp((u - 7) / 4, 0, 1);
-    const spinDir = dy < 0 ? 1 : -1;
-    // A slow, long upward swipe lofts a topspin lob. Judged on the whole
-    // swipe, not its tail: fingers speed up as they let go, so a deliberate
-    // slow swipe still ends with a flick.
-    const lob = spinDir > 0 && (chord / dur) * 1000 / dim < LOB_SPEED && chord / dim >= LOB_LEN;
-    let aim = Math.atan2(dx, Math.abs(dy));
-    // bow of the path, measured towards screen-right
-    let nx = -dy / chord, ny = dx / chord;
-    if (nx < 0) { nx = -nx; ny = -ny; }
-    let bulge = 0;
-    for (const p of pts) {
-      const d = ((p.x - pts[0].x) * nx + (p.y - pts[0].y) * ny) / chord;
-      if (Math.abs(d) > Math.abs(bulge)) bulge = d;
-    }
-    if (Math.abs(bulge) < 0.04) bulge = 0;
-    const curve = -CT.clamp(bulge * 5, -1, 1);
-    aim += CT.clamp(bulge * 0.45, -0.12, 0.12);
-    // A slice is swiped the other way: top-left to bottom-right goes left.
-    // But a smash swiped down goes the way the swipe goes, like the racket
-    // coming down through the ball: the engine picks that aim (`smash`) if
-    // the ball turns out to be above smash height when it's hit.
+  // A swipe becomes a shot (CT.Input.swipeToInput). `dim` is the screen's
+  // short side in the same units as `pts`. `late` (seconds) is how long the
+  // swipe took to get here from a swipe pad.
+  function handleSwipe(pts, dim, late) {
     // (a swipe pad's swipe has nothing to do with the view in the headset)
     const at = (a) => (vr ? undefined : pointAt(a));
-    const smash = spinDir < 0 ? { aim, landX: at(aim) } : undefined;
-    if (spinDir < 0) aim = -aim;
-    const input = { aim, pace, over, spinDir, curve, depth, landX: at(aim), lob };
-    if (smash) input.smash = smash;
-    // A slow swipe is still going when the ball arrives: its timing counts
-    // from partway through, not from when the finger lifts.
-    // And it always goes deep, however long the swipe: a short lob is just a
-    // smash for them.
-    if (lob) { input.lead = dur / 2000; input.depth = 1; }
-    playShot(input, late);
+    // In first person the ball's shadow is under or behind you when you
+    // smash, and the far court is a thin strip under a sky full of ball, so
+    // a smash is aimed from the way you're looking instead: straight goes
+    // where the middle of the screen faces, whichever way it was swiped.
+    const smashAt = (a) => {
+      const x = at(a);
+      return x !== undefined || vr || renderer.view !== 'first' ? x : CT.viewAim(renderer.cam, game.players[me].fwd, a);
+    };
+    playShot(CT.Input.swipeToInput(pts, dim, at, smashAt), late);
   }
 
   // Hit `input` (as CT.requestSwipe takes it) now, or as if `late` seconds
@@ -679,7 +981,7 @@
   // Otherwise letting go hits, and a long enough hold makes it a power shot;
   // where it goes is picked for you.
   function vrPress() {
-    if (game && (paused || vr.end)) { vr.ignoreUp = true; vrMenuPick(); return; }
+    if (vr.home || (game && (paused || vr.end))) { vr.ignoreUp = true; vrMenuPick(); return; }
     if (!game || vr.press !== null) return;
     vr.ignoreUp = true;
     if (vr.wait) {
@@ -703,33 +1005,66 @@
   // The pause menu in the headset: three choices around you, picked by
   // turning to one and pressing.
   // The same at the end of a match, with Rematch in the middle.
+  // Quit or Menu in the headset leads to the headset's own menu (not the
+  // phone's, which can't be used with the phone in a headset): a new match
+  // at the level shown, the saved match if there is one, the level, or out.
   const VR_MENU = [{ id: 'exit', label: 'EXIT VR', yaw: -0.55 }, { id: 'resume', label: 'RESUME', yaw: 0 }, { id: 'quit', label: 'QUIT', yaw: 0.55 }];
   const VR_END_MENU = [{ id: 'exit', label: 'EXIT VR', yaw: -0.55 }, { id: 'rematch', label: 'REMATCH', yaw: 0 }, { id: 'quit', label: 'MENU', yaw: 0.55 }];
+  // Settings go on a second row below (row 1): look a little down to reach
+  // them. Player and level only between matches, zen and music any time.
+  const LEVEL_ORDER = ['chill', 'club', 'pro'];
+  const VR_ROW_PITCH = -0.22;   // looking further down than this picks from row 1
+  const onOff = (on) => (on ? 'ON' : 'OFF');
+  function vrSettingsRow(all) {
+    // Lenses: each press brings the two pictures 1 mm closer (back to the
+    // widest after the narrowest), for when you see double
+    const sound = [{ id: 'zen', label: 'ZEN: ' + onOff(zen), row: 1 }, { id: 'music', label: 'MUSIC: ' + onOff(musicOn), row: 1 }, { id: 'lens', label: 'LENSES: ' + vrFit.lens + ' MM', row: 1 }];
+    const row = all ? [{ id: 'char', label: 'PLAYER: ' + CT.CHARACTERS[humanChar].name.toUpperCase(), row: 1 }, { id: 'level', label: 'LEVEL: ' + level.toUpperCase(), row: 1 }, ...sound] : sound;
+    const gap = row.length > 4 ? 0.5 : 0.6;
+    row.forEach((it, i) => { it.yaw = (i - (row.length - 1) / 2) * gap; });
+    return row;
+  }
+  function vrHomeMenu() {
+    const top = loadSaved()
+      ? [{ id: 'exit', label: 'EXIT VR', yaw: -0.6 }, { id: 'saved', label: 'RESUME', yaw: 0 }, { id: 'play', label: 'NEW MATCH', yaw: 0.6 }]
+      : [{ id: 'exit', label: 'EXIT VR', yaw: -0.55 }, { id: 'play', label: 'PLAY', yaw: 0 }];
+    return top.concat(vrSettingsRow(true));
+  }
+  const vrMenuItems = () => (vr.home ? vrHomeMenu() : vr.end ? VR_END_MENU.concat(vrSettingsRow(!net)) : VR_MENU.concat(vrSettingsRow(false)));
   function vrMenuChoice() {
-    const items = vr.end ? VR_END_MENU : VR_MENU, yaw = CT.VR.headPose(vr.head).yaw;
-    let best = items[1];
-    for (const it of items) if (Math.abs(yaw - it.yaw) < Math.abs(yaw - best.yaw)) best = it;
+    const pose = CT.VR.headPose(vr.head), all = vrMenuItems();
+    const row = pose.pitch < VR_ROW_PITCH && all.some((it) => it.row) ? 1 : 0;
+    const items = all.filter((it) => (it.row || 0) === row);
+    let best = items.find((it) => it.yaw === 0) || items[0];
+    for (const it of items) if (Math.abs(pose.yaw - it.yaw) < Math.abs(pose.yaw - best.yaw)) best = it;
     return best;
   }
   function vrMenuPick() {
     const it = vrMenuChoice();
     if (it.id === 'resume') setPaused(false);
-    else if (it.id === 'rematch') startMatch();
-    else if (it.id === 'quit') { leaveFullscreen(); showMenu(); }
-    else if (vr.end) {
-      // to the normal end screen
-      exitVR();
-      setView('chase');
-      layout();
-      leaveFullscreen();
-    } else {
-      // back to the normal screen, still paused, to carry on when ready
-      exitVR();
-      setView('chase');
-      layout();
-      goFullscreen('portrait');
-      setPaused(true);
-    }
+    else if (it.id === 'rematch' || it.id === 'play') startMatch();
+    else if (it.id === 'saved') resumeMatch();
+    else if (it.id === 'level') { pickLevel(LEVEL_ORDER[(LEVEL_ORDER.indexOf(level) + 1) % LEVEL_ORDER.length]); blip(880, 0.08, 'sine', 0.06); }
+    else if (it.id === 'char') { const ids = Object.keys(CT.CHARACTERS); pickChar(ids[(ids.indexOf(humanChar) + 1) % ids.length]); blip(880, 0.08, 'sine', 0.06); }
+    else if (it.id === 'zen') { setZen(!zen); blip(880, 0.08, 'sine', 0.06); }
+    else if (it.id === 'music') { setMusic(!musicOn); blip(880, 0.08, 'sine', 0.06); }
+    else if (it.id === 'lens') { setLens(vrFit.lens > LENS_MIN ? vrFit.lens - 1 : LENS_MAX); blip(880, 0.08, 'sine', 0.06); }
+    else if (it.id === 'quit') showMenu('', true);
+    else leaveVR();
+  }
+  // Out of the headset view and back to the normal screen: the headset
+  // menu's Exit VR, or the Exit VR button a phone held upright shows.
+  function leaveVR() {
+    if (!vr) return;
+    // from the headset's menu: the phone's menu is already underneath
+    if (vr.home) { exitVR(); setView('chase'); layout(); leaveFullscreen(); return; }
+    const over = !!vr.end;
+    exitVR();
+    setView('chase');
+    layout();
+    // to the normal end screen, or still paused, to carry on when ready
+    if (over) leaveFullscreen();
+    else { goFullscreen('portrait'); setPaused(true); }
   }
 
   // Straight ahead becomes the way you face: at once (the pad's Recentre,
@@ -753,19 +1088,16 @@
     playShot(CT.VR.autoShot(game, me, hold >= CT.VR.POWER_HOLD));
   }
 
-  // the countdown's beeps: [seconds before the moment to let go, pitch]
-  const VR_TICKS = [[0.5, 660], [0.25, 660], [0, 1320]];
-
   // VR is for matches; the tutorial's lessons need their hints on screen.
   function enterVR() {
     if (!vr) {
-      vr = { head: CT.VR.createHead(), wait: true, press: null, ignoreUp: false, pad: false, lastT: null };
+      vr = { head: CT.VR.createHead(), wait: true, press: null, ignoreUp: false, pad: false };
       CT.VR.startHead(vr.head);
       CT.VR.keepAwake(true);
       document.body.classList.add('vr');
     }
-    vr.wait = true; vr.press = null; vr.end = null;
-    CT.setVR(renderer, { fov: VR_FOV[vrFit.fov], lens: VR_LENS[vrFit.lens], gfx: VR_GFX[vrFit.gfx] });
+    vr.wait = true; vr.press = null; vr.end = null; vr.home = false;
+    CT.setVR(renderer, { fov: VR_FOV[vrFit.fov], lens: vrFit.lens, gfx: VR_GFX[vrFit.gfx] });
     // in a headset you can only look and press, so automove always runs
     if (game.control[me] === 'human') CT.setAutoMove(game, me, true);
     if (isGuest()) send({ t: 'auto', on: true });
@@ -776,6 +1108,7 @@
     CT.VR.stopHead(vr.head);
     CT.VR.keepAwake(false);
     vr = null;
+    $('vrExit').hidden = true;
     document.body.classList.remove('vr');
     CT.setVR(renderer, null);
     if (game && game.control[me] === 'human') CT.setAutoMove(game, me, autoMove);
@@ -792,19 +1125,17 @@
     try { for (const gp of navigator.getGamepads ? navigator.getGamepads() : []) if (gp && gp.buttons[0] && gp.buttons[0].pressed) down = true; } catch (e) { /* no gamepads here */ }
     if (down !== vr.pad) { vr.pad = down; if (down) vrPress(); else vrRelease(); }
     v.charge = vr.press === null ? 0 : Math.min(1, (performance.now() - vr.press) / 1000 / CT.VR.POWER_HOLD);
-    // a countdown you can hear wherever you're looking: two ticks, then a
-    // higher one on the moment to let go
-    const hit = !paused && !vr.wait ? CT.VR.timeToHit(game, me, CT.incomingInfo(game, me)) : null;
-    if (hit && hit.reach && vr.lastT !== null) {
-      for (const [at, freq] of VR_TICKS) if (vr.lastT > at && hit.t <= at) blip(freq, 0.06, 'sine', 0.06);
-    }
-    vr.lastT = hit && hit.reach ? hit.t : null;
+    // (no countdown beeps before a shot: Rahul found them noisy, 2026-11-24)
     v.prompt = ''; v.sub = '';
-    v.menu = vr.end ? { items: VR_END_MENU, sel: vrMenuChoice().id } : paused ? { items: VR_MENU, sel: vrMenuChoice().id } : null;
-    if (vr.end) { v.prompt = vr.end.title + ' ' + vr.end.score; v.sub = (vr.end.note ? vr.end.note + ' · ' : '') + 'Turn to choose, press to pick'; }
-    else if (paused) { v.prompt = 'PAUSED'; v.sub = 'Turn to choose, press to pick'; }
-    else if (window.innerHeight > window.innerWidth) { v.prompt = 'TURN SIDEWAYS'; v.sub = 'Hold the phone in landscape'; }
-    else if (vr.wait) { v.prompt = 'LOOK DOWN THE COURT'; v.sub = pad && pad.linked ? 'Tap the pad to play' : 'Press the button to play'; }
+    // held upright it isn't in a headset, so a button on the screen gets you out
+    const upright = window.innerHeight > window.innerWidth;
+    if ($('vrExit').hidden === upright) $('vrExit').hidden = !upright;
+    v.menu = vr.home || vr.end || paused ? { items: vrMenuItems(), sel: vrMenuChoice().id } : null;
+    if (vr.home) { v.prompt = 'CYBERPUNK TENNIS'; v.sub = 'Turn to choose, press to pick · look down for settings'; }
+    else if (vr.end) { v.prompt = vr.end.title + ' ' + vr.end.score; v.sub = (vr.end.note ? vr.end.note + ' · ' : '') + 'Turn to choose, press to pick'; }
+    else if (paused) { v.prompt = 'PAUSED'; v.sub = 'Turn to choose, press to pick · look down for settings'; }
+    else if (upright) { v.prompt = 'TURN SIDEWAYS'; v.sub = 'For a VR headset. No headset? Exit VR'; }
+    else if (vr.wait) { v.prompt = 'LOOK DOWN THE COURT'; v.sub = pad && pad.linked ? 'Tap the pad to play · ' + padLinkText() : 'Press the button to play'; }
     else if (pose.pitch < CT.VR.PAUSE_PITCH) { v.prompt = 'PAUSE?'; v.sub = 'Press to pause'; }
     else if (pose.pitch > CT.VR.RECENTRE_PITCH) { v.prompt = 'RECENTRE?'; v.sub = 'Press, then look down the court'; }
   }
@@ -824,7 +1155,15 @@
   function padStatus() {
     const on = !!(pad && pad.linked);
     $('padHost').textContent = on ? 'Unlink pad' : 'Link a phone';
-    $('padState').textContent = on ? `Swipe pad linked (room ${pad.code}). Swipe on it to hit, tap it for the button.` : pad ? 'Waiting for the pad phone…' : 'Optional: a second phone in your hand as a swipe pad.';
+    $('padState').textContent = on ? `Swipe pad linked (room ${pad.code}, ${padLinkText()}). Swipe on it to hit, tap it for the button.` : pad ? 'Waiting for the pad phone…' : 'Optional: a second phone in your hand as a swipe pad.';
+  }
+  // The link to the pad as a few words: direct (over the wifi) or through
+  // the relay, and the round trip, e.g. 'direct 12 ms'.
+  function linkText(direct, ms) {
+    return (direct ? 'direct ' : 'relay ') + (Number.isFinite(ms) ? Math.round(ms) + ' ms' : '…');
+  }
+  function padLinkText() {
+    return 'pad ' + linkText(pad.link.direct(), pad.ms);
   }
 
   function unlinkPad() {
@@ -845,13 +1184,19 @@
     p.link = CT.Net.connect(code, 'host', (m) => onPadMsg(p, m), (st) => {
       if (pad !== p || p.linked || st === 'open') return;
       if (st === 'full') { unlinkPad(); hostPad(); return; }
-      lobby("Couldn't reach the online server. Check your connection and try again.", '', false);
+      unlinkPad();
+      lobbyMode = 'pad';
+      lobby(NO_SERVER, '', false, { err: true, retry: hostPad });
     });
     p.timer = setInterval(() => {
       if (pad !== p || !p.linked) return;
       const now = performance.now();
       p.lag.sent(now);
-      p.link.send({ t: 'ping', at: now });
+      // the pad shows the round trip too, so it can be read before the
+      // headset goes on
+      p.ms = p.lastPong ? p.lag.state(now).ms : null;
+      p.link.send({ t: 'ping', at: now, ms: p.ms === null ? null : Math.round(p.ms), d: p.link.direct() });
+      if (!$('settings').hidden) padStatus();
       if (now - p.lastHeard > PAD_LOST) { p.linked = false; padStatus(); showMsg('Swipe pad lost', 'Use the headset button', 'warn'); }
     }, CT.Net.PING_EVERY);
     lobbyMode = 'pad';
@@ -867,13 +1212,13 @@
       if (!p.linked) {
         p.linked = true;
         padStatus();
-        if (lobbyMode === 'pad') { lobbyMode = null; $('lobby').hidden = true; $('menu').hidden = false; }
+        if (lobbyMode === 'pad') { lobbyMode = null; $('lobby').hidden = true; $('menu').hidden = false; $('settings').hidden = false; }
         showMsg('Swipe pad linked', 'Swipe on it to hit', 'neutral');
       }
       return;
     }
     if (m.t === 'ping') { p.link.send({ t: 'pong', at: m.at }); return; }
-    if (m.t === 'pong') { if (Number.isFinite(m.at)) p.lag.answered(m.at, performance.now()); return; }
+    if (m.t === 'pong') { if (Number.isFinite(m.at)) { p.lag.answered(m.at, performance.now()); p.lastPong = true; } return; }
     if (m.t === 'bye') { p.linked = false; padStatus(); return; }
     if (!p.linked || !vr || !game) return;
     if (m.t === 'recentre') { vrRecentre(true); return; }
@@ -882,15 +1227,14 @@
       return;
     }
     if (m.t === 'swipe' && Array.isArray(m.pts) && m.pts.length >= 2 && m.pts.length <= 64) {
-      if (paused || vr.wait || (net && net.held)) return;
+      if (paused || vr.wait || vr.home || (net && net.held)) return;
       const pts = m.pts.map((q) => ({ x: +q[0], y: +q[1], t: +q[2] }));
       if (!pts.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y) && Number.isFinite(q.t))) return;
       const a = pts[0], b = pts[pts.length - 1];
-      const dx = b.x - a.x, dy = b.y - a.y, chord = Math.hypot(dx, dy);
-      if (chord <= 0) return;
+      if (Math.hypot(b.x - a.x, b.y - a.y) <= 0) return;
       // half the round trip is the trip here (capped, in case of a spike)
       const late = Math.min(0.2, p.lag.state(performance.now()).ms / 2000);
-      handleSwipe(pts, dx, dy, chord, Math.max(1, b.t - a.t), 1, late);
+      handleSwipe(pts, 1, late);
     }
   }
 
@@ -905,21 +1249,25 @@
       if (padSide !== s || !m) return;
       s.lastHeard = performance.now();
       if (m.t === 'padok' && !s.linked) { s.linked = true; showPad(); }
-      else if (m.t === 'ping') s.link.send({ t: 'pong', at: m.at });
-      else if (m.t === 'bye') { leavePad(); showMenu(); showMsg('Headset phone unlinked', '', 'warn'); }
+      else if (m.t === 'ping') {
+        s.link.send({ t: 'pong', at: m.at });
+        $('padLink').textContent = 'Link to the headset: ' + linkText(!!m.d, Number.isFinite(m.ms) ? m.ms : NaN)
+          + (m.d ? '' : ' (trying for a direct link over the wifi)');
+      }
+      else if (m.t === 'bye') { leavePad(); showMenu('The headset phone unlinked the pad.'); }
     }, (st) => {
       if (padSide !== s || s.linked || st === 'open') return;
-      lobby(st === 'full' ? 'Room ' + code + ' already has a pad.' : "Couldn't reach the online server. Check your connection and try again.", '', true);
+      lobby(st === 'full' ? 'Room ' + code + ' already has a pad.' : NO_SERVER, '', true, { err: true });
     });
     lobbyMode = 'pad';
-    lobby('Linking to room ' + code + '…', '', false);
+    lobby('Linking to room ' + code + '…', '', false, { busy: true });
     const t0 = performance.now();
     s.timer = setInterval(() => {
       if (padSide !== s) return;
       const now = performance.now();
       if (!s.linked) {
         s.link.send({ t: 'hello' });
-        if (now - t0 > 8000) lobby('No answer from room ' + code + '. Check the code on the headset phone.', '', true);
+        if (now - t0 > 8000) lobby('No answer from room ' + code + '. Check the code on the headset phone.', '', true, { err: true });
       } else $('padLost').hidden = now - s.lastHeard < PAD_LOST;
     }, 500);
     s.link.send({ t: 'hello' });
@@ -980,10 +1328,10 @@
     if (!padSide || !padSide.linked) return;
     const a = pts[0], b = pts[pts.length - 1];
     const dim = Math.min(window.innerWidth, window.innerHeight);
-    const chord = Math.hypot(b.x - a.x, b.y - a.y);
     // the same tap-or-swipe rule as the game screen
-    if (chord < 30) {
-      if (b.t - a.t < 400) { padSide.link.send({ t: 'tap' }); buzz(15); }
+    const kind = CT.Input.gesture(Math.hypot(b.x - a.x, b.y - a.y), b.t - a.t);
+    if (kind !== 'swipe') {
+      if (kind === 'tap') { padSide.link.send({ t: 'tap' }); buzz(15); }
       return;
     }
     // at most 64 points: keep every nth, and always the last
@@ -1000,15 +1348,30 @@
   // gets the match state back about 20 times a second plus every game event.
   function send(m) { if (net) net.link.send(m); }
 
-  function lobby(text, code, joining) {
-    $('lobbyText').textContent = text;
+  // The lobby sheet. opts: err (the text is an error), busy (waiting: a
+  // spinner), retry (a function for a Try again button), friend (offer
+  // Create room and Join room).
+  let lobbyRetry = null;
+  function lobby(text, code, joining, opts) {
+    const o = opts || {};
+    const el = $('lobbyText');
+    el.textContent = text;
+    el.classList.toggle('err', !!o.err);
+    el.classList.toggle('busy', !!o.busy);
+    $('lobbyTitle').textContent = lobbyMode === 'pad' ? 'Swipe pad' : o.friend ? 'Play a friend' : 'Online';
     $('roomCode').textContent = code || '';
     $('roomCode').hidden = !code;
     $('codeInput').hidden = !joining;
+    $('codeInput').classList.remove('bad');
     $('lobbyGo').hidden = !joining;
+    $('friendBtns').hidden = !o.friend;
+    lobbyRetry = o.retry || null;
+    $('lobbyRetry').hidden = !lobbyRetry;
     $('lobby').hidden = false;
     $('menu').hidden = true;
+    $('settings').hidden = true;
   }
+  const NO_SERVER = "Couldn't reach the online server. Check your connection and try again.";
 
   function leaveOnline(tellOther) {
     stopQuick();
@@ -1020,13 +1383,19 @@
     net = null;
     me = 0;
     CT.showPing(renderer, null);
+    showLinkNotes(null);
     CT.showOpponent(renderer, null);
   }
 
+  // (a message that makes no sense is dropped, not allowed to stop the match)
   function onNet(m) {
+    if (!m || typeof m !== 'object') return;
+    try { handleNet(m); } catch (e) { console.warn('bad message', m && m.t, e); }
+  }
+  function handleNet(m) {
     if (!net) return;
     net.lastHeard = performance.now();
-    if (m.t === 'bye') { retireMatch('opp'); leaveOnline(false); showMenu(); showMsg('Opponent left', 'Back to the menu', 'warn'); return; }
+    if (m.t === 'bye') { retireMatch('opp'); leaveOnline(false); showMenu('Your opponent left the match.'); return; }
     if (m.t === 'ping') { send({ t: 'pong', at: m.at }); return; }
     if (m.t === 'pong') { if (net.lag && Number.isFinite(m.at)) net.lag.answered(m.at, performance.now()); return; }
     if (net.role === 'host') {
@@ -1036,22 +1405,28 @@
         meetOpponent(m.profile);
         hostStart();
       } else if (m.t === 'in' && game && net.started) {
-        if (m.k === 'move') CT.requestMove(game, 1, +m.x, +m.y);
+        // the guest's phone is someone else's: nothing it sends is trusted
+        if (m.k === 'move') { const at = CT.Input.cleanSpot(m); if (at) CT.requestMove(game, 1, at.x, at.y); }
         else if (m.k === 'toss') CT.requestToss(game, 1);
-        else if (m.k === 'swipe') CT.requestSwipe(game, 1, m.input, +m.err);
+        else if (m.k === 'swipe') {
+          const input = CT.Input.cleanInput(m.input), err = CT.Input.cleanErr(m.err);
+          if (input && err !== null) CT.requestSwipe(game, 1, input, err);
+        }
       } else if (m.t === 'auto' && game && net.started) {
         net.guestAuto = !!m.on;
         CT.setAutoMove(game, 1, net.guestAuto);
-      } else if (m.t === 'rematch' && game && game.phase === 'matchOver') hostStart();
+      } else if (m.t === 'rematch' && game && game.phase === 'matchOver') wantRematch(1);
     } else {
-      if (m.t === 'start') {
+      if (m.t === 'rematch' && game && game.phase === 'matchOver') wantRematch(0);
+      else if (m.t === 'start') {
         net.started = true;
         net.lastSnap = performance.now();
         startPings();
         me = 1;
         meetOpponent(m.profile);
         $('lobby').hidden = true;
-        beginMatch({ p0: m.p0, p1: m.p1, timeScale: m.timeScale, control: ['remote', 'human'], remote: true, serveClock: m.serveClock });
+        net.again = [false, false];
+        beginMatch({ p0: m.p0, p1: m.p1, timeScale: m.timeScale, control: ['remote', 'human'], remote: true, serveClock: m.serveClock, firstServer: m.firstServer });
       } else if (m.t === 'st' && game && game.remote) {
         net.lastSnap = performance.now();
         net.hostHeld = !!m.held;
@@ -1077,7 +1452,7 @@
   }
 
   // Your profile in the menu: a name box and a picture you pick, cut to a
-  // 32×32 square from its middle.
+  // 96×96 square from its middle.
   function saveProfile() {
     try { localStorage.setItem('ct.profile', JSON.stringify(profile)); } catch (e) { /* storage is optional */ }
   }
@@ -1097,7 +1472,10 @@
       g.imageSmoothingQuality = 'high';
       g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, S, S);
       URL.revokeObjectURL(url);
-      const p = CT.Net.cleanProfile({ name: profile.name, pic: c.toDataURL('image/png') });
+      // a JPEG, as good as fits the size limit (about 4-8 KB for a photo)
+      let pic = '';
+      for (const q of [0.88, 0.8, 0.7, 0.6, 0.5, 0.4]) { pic = c.toDataURL('image/jpeg', q); if (pic.length <= 12000) break; }
+      const p = CT.Net.cleanProfile({ name: profile.name, pic });
       if (!p.pic) return;
       profile = p;
       saveProfile();
@@ -1125,11 +1503,34 @@
   // (all the time with ?ping in the page URL), saying whether the phones
   // have a direct link or go through the relay.
   const alwaysPing = /[?&]ping\b/.test(location.search);
+
+  // ?ping also puts two lines of notes at the bottom left: the trip to the
+  // nearest Cloudflare data centre (and which one), the trip to the match's
+  // room through it, and the direct link's last try (how many, how it ended,
+  // and what kinds of address each phone offered: see candidateKind in
+  // net.js). null takes it away.
+  function showLinkNotes(d) {
+    let el = $('linkNotes');
+    if (!d) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'linkNotes';
+      el.style.cssText = 'position:fixed;bottom:calc(30px + env(safe-area-inset-bottom));left:16px;right:8px;z-index:50;pointer-events:none;'
+        + 'font:11px/1.35 monospace;color:#9ff;text-shadow:0 0 3px #000,0 0 3px #000;white-space:pre-wrap';
+      document.body.appendChild(el);
+    }
+    const ms = (v) => (v === null ? '-' : Math.round(v) + ' ms');
+    el.textContent = `edge ${d.colo || '?'} ${ms(d.edgeMs)} · room ${ms(d.relayMs)}\n`
+      + `direct: ${d.state} (try ${d.offers}) · me ${d.mine} · them ${d.theirs}`;
+  }
   function checkLag(now) {
     const st = net.lag.state(now);
     const held = game.phase !== 'matchOver' && (net.role === 'host' ? st.held : !!net.hostHeld || now - net.lastSnap > CT.Net.LAG.pause);
     // the number on the sign changes at most four times a second
-    if (!net.shown || now - net.shown.at > 250 || held !== net.held) net.shown = { at: now, ms: Math.round(st.ms / 10) * 10 };
+    if (!net.shown || now - net.shown.at > 250 || held !== net.held) {
+      net.shown = { at: now, ms: Math.round(st.ms / 10) * 10 };
+      if (alwaysPing) showLinkNotes(net.link.diag());
+    }
     CT.showPing(renderer, st.level || held || alwaysPing ? { ms: net.shown.ms, red: st.level === 'red' || held, slow: !!st.level, held, direct: net.link.direct() } : null);
     if (held !== net.held) {
       net.held = held;
@@ -1147,10 +1548,11 @@
     if (status === 'full') {
       // (a host whose new code is somehow taken just picks another)
       if (net.role === 'host') hostRoom();
-      else lobby('Room ' + net.code + ' already has two players.', '', true);
+      else lobby('Room ' + net.code + ' already has two players.', '', true, { err: true });
       return;
     }
-    lobby("Couldn't reach the online server. Check your connection and try again.", '', net.role === 'guest');
+    const code = net.code;
+    lobby(NO_SERVER, '', false, { err: true, retry: net.role === 'guest' ? () => joinRoom(code) : () => hostRoom() });
   }
 
   // A quick match comes with a room code from the relay's queue (quickCode)
@@ -1164,7 +1566,7 @@
     const n = net;
     net.link = CT.Net.connect(code, 'host', onNet, (st) => onLink(n, st));
     if (!quickCode) { lobby('Send this code to a friend. The match starts as soon as they join.', code, false); return; }
-    lobby('Found a player. Starting…', '', false);
+    lobby('Found a player. Starting…', '', false, { busy: true });
     // they never turned up: back in the queue
     net.timer = setTimeout(() => { if (net === n && !n.started) quickMatch(); }, QUICK_WAIT);
   }
@@ -1176,14 +1578,14 @@
     net = { role: 'guest', code, quick: !!quick, started: false, lastHeard: performance.now() };
     const n = net;
     net.link = CT.Net.connect(code, 'guest', onNet, (st) => onLink(n, st));
-    lobby(quick ? 'Found a player. Starting…' : 'Connecting to room ' + code + '…', '', false);
+    lobby(quick ? 'Found a player. Starting…' : 'Connecting to room ' + code + '…', '', false, { busy: true });
     // keep knocking until the host answers
     const t0 = performance.now();
     const hello = () => {
       send({ t: 'hello', char: humanChar, autoMove, profile: CT.Net.cleanProfile(profile) });
       if (performance.now() - t0 < (quick ? QUICK_WAIT : 8000)) return;
       if (quick) quickMatch();
-      else lobby('No answer from room ' + code + '. Check the code, and that your friend is still on the room screen.', '', true);
+      else { clearInterval(net.timer); lobby('No answer from room ' + code + '. Check the code, and that your friend is still on the room screen.', '', true, { err: true }); $('codeInput').value = code; }
     };
     hello();
     net.timer = setInterval(hello, 500);
@@ -1197,14 +1599,14 @@
     ensureAudio();
     leaveOnline(true);
     lobbyMode = null;
-    lobby('Looking for a player…', '', false);
+    lobby('Looking for a player…', '', false, { busy: true });
     const q = (quick = CT.Net.seekMatch((m) => {
       if (quick !== q) return;
       quick = null;
       if (m.role === 'host') hostRoom(m.code); else joinRoom(m.code, true);
     }, (st) => {
       if (quick !== q) return;
-      lobby(st === 'error' ? "Couldn't reach the online server. Still trying…" : 'Looking for a player…', '', false);
+      lobby(st === 'error' ? "Couldn't reach the online server. Still trying…" : 'Looking for a player…', '', false, { busy: true, err: st === 'error' });
     }));
   }
 
@@ -1220,8 +1622,12 @@
     startPings();
     me = 0;
     // online matches always use Pro ball speed, with a serve clock
-    const cfg = { p0: humanChar, p1: net.guestChar, timeScale: 1, control: ['human', 'remote'], autoMove: [autoMove, net.guestAuto], serveClock: SERVE_CLOCK };
-    send({ t: 'start', p0: cfg.p0, p1: cfg.p1, timeScale: cfg.timeScale, serveClock: cfg.serveClock, profile: CT.Net.cleanProfile(profile) });
+    // the host serves first in the first match, then they take turns
+    net.matches = (net.matches || 0) + 1;
+    net.again = [false, false];
+    const cfg = { p0: humanChar, p1: net.guestChar, timeScale: 1, control: ['human', 'remote'], autoMove: [autoMove, net.guestAuto], serveClock: SERVE_CLOCK,
+      firstServer: (net.matches - 1) % 2 };
+    send({ t: 'start', p0: cfg.p0, p1: cfg.p1, timeScale: cfg.timeScale, serveClock: cfg.serveClock, firstServer: cfg.firstServer, profile: CT.Net.cleanProfile(profile) });
     $('lobby').hidden = true;
     beginMatch(cfg);
   }
@@ -1261,9 +1667,24 @@
   }
 
   // A CPU-vs-CPU rally plays behind the menu.
-  function showMenu() {
-    exitVR();
-    showFull(fullOn);
+  // note: a line to show on the menu, saying why you're back on it
+  // keepVR (Quit or Menu picked in the headset): stay in the headset, at its menu
+  function showMenu(note, keepVR) {
+    // (only ever a line of text: a tap event handed in by mistake shows nothing)
+    if (typeof note !== 'string') note = '';
+    $('menuNote').textContent = note;
+    $('menuNote').hidden = !note;
+    requestAnimationFrame(drawPortraits);
+    // behind the menu it just rains (with the storm off, Rain 3D is dry: no rain at all)
+    CT.stormEvent(renderer, 'reset', stormOn ? 1 : 0);
+    updateRain();
+    $('tutBtn').hidden = seen;
+    // nothing from the match is left showing through the menu
+    $('msg').hidden = true; msgTimer = 0;
+    $('shot').hidden = true; shotTimer = 0;
+    setHint(''); setGhost(null);
+    keepVR = keepVR === true && !!vr;
+    if (!keepVR) { exitVR(); showFull(fullOn); }
     if (net) retireMatch('me');
     leaveOnline(true);
     tut = null;
@@ -1278,6 +1699,9 @@
     paused = false;
     $('menu').hidden = false;
     game = CT.createGame({ p0: 'octopus', p1: 'philosopher', timeScale: 0.6, control: ['cpu', 'cpu'], onEvent: () => {} });
+    // (the court stands still behind the headset's menu: a rally seen through
+    // a moving player's eyes, with nobody moving you, makes you feel sick)
+    if (keepVR) { vr.home = true; vr.end = null; vr.wait = false; vr.press = null; }
     applyZen();
     reloadIfNewBuild();
   }
@@ -1285,12 +1709,15 @@
   // New builds. An installed app is rarely started afresh: the phone brings
   // the open page back from the background. So whenever it comes back (and
   // every few minutes it sits open) the page asks the server which build is
-  // live (/version, the Worker's deployment id). When that changes, it
-  // reloads, but only on the main menu with nothing else open, never in a
-  // match, a room or the pad; a match in progress gets the new build when it
-  // ends. Offline, or where there is no /version (a local server), nothing
-  // happens.
-  let build = null, newBuild = false;
+  // live (/version, the Worker's deployment id). When that changes, the
+  // service worker downloads all of it first (sw.js update), with a small
+  // pill on the menu counting up, and only then does the page reload, so
+  // the new build opens at once, 3D included, and works offline. The reload
+  // only happens on the main menu with nothing else open, never in a match,
+  // a room or the pad; a match in progress gets the new build when it ends.
+  // Nothing is ever blocked: the pill takes no touches, and offline, or
+  // where there is no /version (a local server), nothing happens.
+  let build = null, newBuild = false, fetched = false, stall = 0;
   async function checkBuild() {
     if (newBuild || !/^https?:$/.test(location.protocol)) return;
     try {
@@ -1299,21 +1726,84 @@
       const v = (await res.json()).v;
       if (!v) return;
       if (build === null) build = v;
-      else if (v !== build) { newBuild = true; reloadIfNewBuild(); }
+      else if (v !== build) { newBuild = true; fetchBuild(); }
     } catch (e) { /* offline: try again next time */ }
   }
+  function fetchBuild() {
+    const sw = navigator.serviceWorker && navigator.serviceWorker.controller;
+    // (no service worker in charge, so nothing kept offline: just reload)
+    if (!sw) { fetched = true; reloadIfNewBuild(); return; }
+    updatePill('Updating', 0);
+    sw.postMessage({ t: 'update' });
+    watchStall();
+  }
+  // (nothing heard for a while, say the worker was replaced mid-way: give
+  // up quietly and try again at the next check)
+  function watchStall() {
+    clearTimeout(stall);
+    stall = setTimeout(() => { if (newBuild && !fetched) buildFailed(); }, 30000);
+  }
+  function buildFailed() {
+    clearTimeout(stall);
+    newBuild = false;
+    $('update').hidden = true;
+  }
+  function onUpdateNote(m) {
+    if (!m || m.t !== 'update' || !newBuild || fetched) return;
+    if (m.failed) { buildFailed(); return; }
+    watchStall();
+    if (!m.done) { updatePill('Updating', m.p); return; }
+    clearTimeout(stall);
+    fetched = true;
+    updatePill('Update ready', 1, true);
+    // (a moment at 100% before the screen goes)
+    setTimeout(reloadIfNewBuild, 700);
+  }
+  function updatePill(what, p, done) {
+    const el = $('update');
+    el.querySelector('.what').textContent = what;
+    el.querySelector('.pct').textContent = p == null ? '' : Math.floor(p * 100) + '%';
+    el.querySelector('.fill').style.width = (p == null ? 0 : p * 100) + '%';
+    el.classList.toggle('done', !!done);
+    el.hidden = false;
+  }
   function reloadIfNewBuild() {
-    if (!newBuild || document.hidden) return;
+    if (!newBuild || !fetched || document.hidden) return;
     const quiet = ['lobby', 'pad', 'trophies', 'help', 'settings', 'end', 'pauseMenu'].every((id) => $(id).hidden);
-    if (!$('menu').hidden && quiet) location.reload();
+    // (not while a name or room code is being typed)
+    const el = document.activeElement, typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
+    if ($('menu').hidden || !quiet || typing) return;
+    try { sessionStorage.setItem('ct.updated', '1'); } catch (e) { /* only for the note after */ }
+    updatePill('Restarting', null, true);
+    location.reload();
+  }
+  // just reloaded into a new build: say so for a moment
+  function sayUpdated() {
+    let was = null;
+    try { was = sessionStorage.getItem('ct.updated'); sessionStorage.removeItem('ct.updated'); } catch (e) { /* no note */ }
+    if (!was) return;
+    updatePill('Updated', 1, true);
+    $('update').querySelector('.pct').textContent = '✓';
+    setTimeout(() => { if (!newBuild) $('update').hidden = true; }, 2500);
   }
 
-  // Play vs CPU, or Rematch (online, the host restarts for both).
-  function startMatch() {
-    if (net) {
-      if (net.role === 'host') hostStart(); else send({ t: 'rematch' });
-      return;
+  // An online rematch starts once both players have asked for it. `side`
+  // is who just asked (0 = the host).
+  function wantRematch(side) {
+    if (!net || !net.again || !game || game.phase !== 'matchOver') return;
+    net.again[side] = true;
+    if (side === me) { send({ t: 'rematch' }); $('rematch').textContent = 'Waiting for opponent…'; }
+    else if (!net.again[me]) {
+      const el = $('endNote'), was = el.hidden ? '' : el.textContent;
+      el.textContent = (was ? was + ' · ' : '') + 'Opponent wants a rematch';
+      el.hidden = false;
     }
+    if (net.role === 'host' && net.again[0] && net.again[1]) hostStart();
+  }
+
+  // Play vs CPU, or Rematch (online, both players have to ask).
+  function startMatch() {
+    if (net) { wantRematch(me); return; }
     me = 0;
     tut = null;
     retireSaved();
@@ -1321,13 +1811,22 @@
     savedLevel = level;
     canSave = true;
     const cpuChar = humanChar === 'octopus' ? 'philosopher' : 'octopus';
-    beginMatch({ p0: humanChar, p1: cpuChar, control: ['human', 'cpu'], autoMove: [autoMove, false], ...CT.levelOpts(level) });
+    // you serve first in your first match, then you and the CPU take turns
+    let first = 0;
+    try { first = localStorage.getItem('ct.first') === '0' ? 1 : 0; localStorage.setItem('ct.first', String(first)); } catch (e) { /* storage is optional */ }
+    beginMatch({ p0: humanChar, p1: cpuChar, control: ['human', 'cpu'], autoMove: [autoMove, false], firstServer: first, ...CT.levelOpts(level) });
   }
 
   function beginMatch(cfg) {
     // a room code box left focused would keep the on-screen keyboard live
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     const inVR = view === 'vr' && !cfg.drill;
+    // a new match starts under clear stars, dry until the first winner (a
+    // lesson or practice: raining from the start; the storm off: no rain at all)
+    CT.stormEvent(renderer, 'reset', stormOn && cfg.drill ? 1 : 0);
+    updateRain();
+    lastHit = null;
+    if (theme === 'rain') loadThunder();
     goFullscreen(inVR ? 'landscape' : 'portrait');
     showFull(isFullscreen());   // turns on when the browser says it went full screen
     CT.Music.setPlaying(true);
@@ -1337,7 +1836,7 @@
     let g = null;
     tracker = tut || cfg.drill ? null : CT.createAchievementTracker(me, net ? 'online' : cfg.mode || level, cfg.trackerState, cfg['p' + me]);
     achQueue = []; achNew = [];
-    g = CT.createGame({ ...cfg, firstServer: 0, onEvent: (t, d) => {
+    g = CT.createGame({ ...cfg, firstServer: cfg.firstServer === 1 ? 1 : 0, onEvent: (t, d) => {
       if (!g || game !== g) return;
       onEvent(t, d);
       if (net && net.role === 'host') send({ t: 'ev', type: t, d });
@@ -1361,19 +1860,25 @@
     // 60 frames a second at most: a 90 or 120 Hz phone would otherwise draw
     // the whole scene up to twice as often for little gain
     if (now < frameDue - 2) { requestAnimationFrame(frame); return; }
-    frameDue = now - frameDue > 50 ? now + FRAME_MS : frameDue + FRAME_MS;
+    // After a late frame the next one still waits most of a frame: on a 120 Hz
+    // screen, catching up at once would show frames 25 ms then 8 ms apart.
+    frameDue = now - frameDue > 50 ? now + FRAME_MS : Math.max(frameDue + FRAME_MS, now + FRAME_MS - 4);
     const dt = Math.min(0.05, (now - lastFrame) / 1000);
     lastFrame = now;
     // an online match can't be paused: the pause menu just sits over it.
     // It does stop while the link is too slow to play on.
     if (vr && game) vrFrame();
     // (in VR a match waits for its first press, except online, where it can't wait)
-    if (game && (!paused || net) && !(vr && vr.wait && !net)) {
+    // (and while the rooftop loads behind its loading sky the match waits,
+    // as it does when paused; online it can't wait)
+    const loading = CT.loading3d(renderer);
+    if (loading) touch = null;
+    if (game && (!paused || net) && !(loading && !net) && !(vr && vr.wait && !net) && !(vr && vr.home)) {
       const held = !!(net && net.started && net.lag) && checkLag(now);
       if (!held) CT.updateGame(game, dt);
       if (net && net.started) {
         if (net.role === 'host' && now - net.sendT > 50) { net.sendT = now; send({ t: 'st', s: CT.snapshot(game), held }); }
-        if (now - net.lastHeard > 6000) { retireMatch('lost'); leaveOnline(false); showMenu(); showMsg('Connection lost', 'Back to the menu', 'warn'); }
+        if (now - net.lastHeard > 6000) { retireMatch('lost'); leaveOnline(false); showMenu('Connection to the other player was lost.'); }
       }
       updateHud();
       if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0) $('msg').hidden = true; }
@@ -1387,6 +1892,7 @@
       const land = paused || zenOn() ? null : CT.landingFor(game, me, info);
       game.ball = CT.viewBall(game);
       try { CT.renderGame(renderer, game, me, info, land); } finally { game.ball = ball; }
+      placeListener();
     }
     requestAnimationFrame(frame);
   }
@@ -1399,7 +1905,7 @@
   // frame and taken away again once you're back on the menu.
   let backEntry = false, dropping = false;
   function backCloses() {
-    return $('menu').hidden || ['settings', 'trophies', 'help'].some((id) => !$(id).hidden);
+    return $('menu').hidden || ['settings', 'trophies', 'help', 'practice'].some((id) => !$(id).hidden);
   }
   function syncBack() {
     if (dropping) return;
@@ -1414,6 +1920,7 @@
     if (open('settings')) $('settingsClose').click();
     else if (open('trophies')) $('achClose').click();
     else if (open('help')) $('helpClose').click();
+    else if (open('practice')) $('practiceClose').click();
     else if (open('lobby')) $('lobbyCancel').click();
     else if (open('pad')) $('padLeave').click();
     else if (open('end')) showMenu();
@@ -1422,7 +1929,9 @@
   }
 
   function pickChar(id) {
+    if (!CT.CHARACTERS[id]) return;
     humanChar = id;
+    try { localStorage.setItem('ct.char', id); } catch (e) { /* storage is optional */ }
     document.querySelectorAll('.pick').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.char === id)));
   }
 
@@ -1430,9 +1939,6 @@
     autoMove = on;
     try { localStorage.setItem('ct.autoMove', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
     document.querySelectorAll('[data-auto]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
-    const pb = $('autoPause');
-    pb.setAttribute('aria-pressed', String(on));
-    pb.textContent = on ? 'Automove on' : 'Automove off';
     if (game && game.control[me] === 'human') CT.setAutoMove(game, me, on);
     if (isGuest()) send({ t: 'auto', on });
     hintForState();
@@ -1442,9 +1948,6 @@
     musicOn = on;
     try { localStorage.setItem('ct.music', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
     document.querySelectorAll('[data-music]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
-    const pb = $('musicPause');
-    pb.setAttribute('aria-pressed', String(on));
-    pb.textContent = on ? 'Music on' : 'Music off';
     ensureAudio();
     CT.Music.setOn(on);
   }
@@ -1457,9 +1960,6 @@
   // they show the setting.
   function showFull(on) {
     document.querySelectorAll('[data-full]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
-    const pb = $('fullPause');
-    pb.setAttribute('aria-pressed', String(on));
-    pb.textContent = on ? 'Full screen on' : 'Full screen off';
   }
 
   // The game as an app: a service worker keeps it playable offline (sw.js),
@@ -1469,6 +1969,7 @@
   function setupInstall() {
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
       navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => { /* plays fine without it */ });
+      navigator.serviceWorker.addEventListener('message', (e) => onUpdateNote(e.data));
     }
     const btn = $('installBtn'), hint = $('installHint');
     if (!btn || installed) return;
@@ -1501,9 +2002,6 @@
     zen = on;
     try { localStorage.setItem('ct.zen', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
     document.querySelectorAll('[data-zen]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
-    const pb = $('zenPause');
-    pb.setAttribute('aria-pressed', String(on));
-    pb.textContent = on ? 'Zen mode on' : 'Zen mode off';
     applyZen();
   }
 
@@ -1517,15 +2015,79 @@
     cb.textContent = v === 'first' ? '3P' : '1P';
     cb.setAttribute('aria-label', v === 'first' ? 'Switch to chase view' : 'Switch to first-person view');
     // the pause menu's camera switch, so zen (no 1P/3P button) can still change view
-    $('camPause').textContent = v === 'first' ? 'Camera: first person' : 'Camera: chase';
+    $('camPause').querySelector('small').textContent = v === 'first' ? 'First person' : 'Chase';
   }
 
+  function setSfx(on) {
+    muted = !on;
+    try { localStorage.setItem('ct.sfx', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
+    document.querySelectorAll('[data-sfx]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
+    updateRain();
+  }
+
+  let quitArmed = 0;   // when Quit was first tapped in an online match
   function setPaused(v) {
     if (!game || game.phase === 'matchOver') return;
     paused = v;
+    if (v) {
+      // the score, and what Quit will do
+      const m = game.match, o = 1 - me, name = (side) => (side === me ? 'You' : (net && net.opp && net.opp.name) || game.players[side].ch.name);
+      const pts = m.tiebreak || m.points[0] + m.points[1] ? ' · ' + CT.pointLabel(m, me) + '–' + CT.pointLabel(m, o) : '';
+      $('pauseScore').textContent = tut && tut.practice ? `Practice: ${tut.practice.title} · ${tut.made} of ${tut.tried} made` : tut ? `Lesson ${tut.i + 1} of ${LESSONS.length}: ${LESSONS[tut.i].title}` : `${name(me)} ${m.games[me]}–${m.games[o]} ${name(o)}${pts}`;
+      $('pauseTitle').textContent = net ? 'Menu' : 'Paused';
+      $('pauseNote').hidden = !net;
+      quitArmed = 0;
+      $('pickShot').hidden = !tut;
+      $('pickShot').textContent = tut && tut.practice ? 'Pick another shot' : 'Practice a shot instead';
+      $('quit').firstChild.textContent = tut && tut.practice ? 'Quit practice' : tut ? 'Quit tutorial' : net ? 'Leave match' : 'Quit to menu';
+      $('quitNote').textContent = tut ? '' : net ? 'This ends the match for both of you' : canSave ? 'This match is saved' : '';
+    }
     $('pauseMenu').hidden = !v;
     // back in the headset: look down the court and press to carry on
     if (vr) { vr.press = null; if (!v) vr.wait = true; }
+  }
+
+  function setGfx(value) {
+    gfx = value;
+    try { localStorage.setItem('ct.gfx', value); } catch (e) { /* storage is optional */ }
+    document.querySelectorAll('[data-gfx]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.gfx === value)));
+    const was = renderer.quality, wasMax = renderer.max;
+    CT.setQuality(renderer, GFX[value]);
+    if ((renderer.quality !== was || renderer.max !== wasMax) && renderer.args) CT.resizeRenderer(renderer, ...renderer.args);
+  }
+
+  function setTheme(value) {
+    theme = value;
+    try { localStorage.setItem('ct.theme', value); } catch (e) { /* storage is optional */ }
+    document.querySelectorAll('[data-theme]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.theme === value)));
+    $('courtPill').textContent = 'Court: ' + THEME_NAME[value];
+    CT.setTheme(renderer, value);
+    updateRain();
+  }
+
+  function setStorm(on) {
+    stormOn = on;
+    try { localStorage.setItem('ct.storm', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
+    document.querySelectorAll('[data-storm]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
+    // switched off mid-match: the sky clears and it rains
+    // (off: no rain at all; on behind the menu: rain)
+    if (!on || !$('menu').hidden) { CT.stormEvent(renderer, 'reset', on ? 1 : 0); updateRain(); }
+  }
+
+  function setBall(value) {
+    ballLook = value;
+    try { localStorage.setItem('ct.ball', value); } catch (e) { /* storage is optional */ }
+    document.querySelectorAll('[data-ball]').forEach((b) => b.setAttribute('aria-pressed', String(value === 'real')));
+    CT.setBall(renderer, value);
+  }
+
+  // Lens spacing in mm, from Settings' - and + or the headset's menu; in VR
+  // the eyes move at once
+  function setLens(mm) {
+    vrFit = { ...vrFit, lens: lensMM(mm) };
+    try { localStorage.setItem('ct.vrFit', JSON.stringify(vrFit)); } catch (e) { /* storage is optional */ }
+    $('vrLensVal').textContent = vrFit.lens + ' mm';
+    if (renderer.vr) { renderer.vr.lens = vrFit.lens; if (renderer.args) CT.resizeRenderer(renderer, ...renderer.args); }
   }
 
   function setVRFit(key, value) {
@@ -1535,12 +2097,19 @@
   }
 
   // preview portraits on the menu cards
+  // (painted in ordinary memory, not on the graphics chip: a phone can wipe
+  // a chip-held canvas while another app has the screen, and a lost one
+  // draws nothing, so they went blank. Painted again on coming back, when
+  // the menu shows, and if the browser restores one)
   function drawPortraits() {
     document.querySelectorAll('canvas.portrait').forEach((cv) => {
+      // (not while the menu is hidden: it has no size then)
+      if (!cv.clientWidth) return;
+      if (!cv.dataset.watched) { cv.dataset.watched = '1'; cv.addEventListener('contextrestored', drawPortraits); }
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = cv.clientWidth || 96, h = cv.clientHeight || 120;
+      const w = cv.clientWidth, h = cv.clientHeight;
       cv.width = w * dpr; cv.height = h * dpr;
-      const ctx = cv.getContext('2d');
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
       const s = h / 2.35;
@@ -1558,6 +2127,7 @@
     ['Aces', (s) => s.aces], ['Double faults', (s) => s.doubleFaults], ['Winners', (s) => s.winners], ['Unforced errors', (s) => s.unforcedErrors], ['Longest rally', (s) => s.longestRally ? s.longestRally + ' shots' : '–'],
     ['Fastest serve', (s) => s.fastestServe ? s.fastestServe + ' km/h' : '–']];
   let statMode = 'all';
+  const GOLDEN = 1000;
   // The menu has separate Achievements and Stats buttons; both open this
   // sheet, showing one part or the other.
   function showTrophies(part) {
@@ -1571,13 +2141,16 @@
     for (const a of [...got, ...locked]) {
       const e = ach.earned[a.id];
       const li = document.createElement('li');
+      // earned 1000 times, it turns gold and stops counting
+      const golden = e && e.n >= GOLDEN;
       if (!e) li.className = 'locked';
+      else if (golden) li.className = 'golden';
       const nm = document.createElement('b'); nm.textContent = a.name;
       const tag = a.pro ? 'Pro' : a.char ? CT.CHARACTERS[a.char].name : '';
       if (tag) { const t = document.createElement('i'); t.textContent = tag; nm.append(' ', t); }
       const ds = document.createElement('span'); ds.textContent = a.desc;
       const n = document.createElement('em'); n.textContent = e ? '×' + e.n : 'Locked';
-      li.append(nm, n, ds);
+      if (golden) li.append(nm, ds); else li.append(nm, n, ds);
       list.append(li);
     }
     $('achEmpty').hidden = got.length > 0;
@@ -1648,6 +2221,8 @@
     $('histEmpty').hidden = rows.length > 0;
   }
 
+  const LEVEL_NOTES = { chill: 'Slower ball, and the CPU covers less court.', club: 'Full pace against a steady CPU.', pro: 'Full pace against a CPU that rarely misses.' };
+
   function init() {
     canvas.addEventListener('pointerdown', onDown, { passive: false });
     canvas.addEventListener('pointermove', onMove, { passive: false });
@@ -1657,42 +2232,49 @@
     document.addEventListener('visibilitychange', () => {
       // (the CPU rally behind the menu isn't a match, so there's nothing to pause)
       if (document.hidden) { if ($('menu').hidden && $('lobby').hidden && $('pad').hidden) setPaused(true); if (audio) audio.suspend(); }
-      else { if (audio) audio.resume(); checkBuild(); reloadIfNewBuild(); }
+      else {
+        if (audio) audio.resume();
+        // the phone may have wiped what was painted once and kept (the 3D
+        // textures, the sky, the billboard, the menu portraits) while away
+        CT.refreshRenderer(renderer); drawPortraits();
+        checkBuild(); reloadIfNewBuild();
+      }
     });
+    sayUpdated();
     checkBuild();
     setInterval(() => { if (!document.hidden) checkBuild(); }, 5 * 60 * 1000);
     // closing the trophies or help sheet lands back on the menu
-    for (const id of ['trophies', 'help', 'settings']) new MutationObserver(reloadIfNewBuild).observe($(id), { attributes: true, attributeFilter: ['hidden'] });
+    for (const id of ['trophies', 'help', 'settings', 'practice']) new MutationObserver(reloadIfNewBuild).observe($(id), { attributes: true, attributeFilter: ['hidden'] });
     document.querySelectorAll('.pick').forEach((b) => b.addEventListener('click', () => pickChar(b.dataset.char)));
-    const pickLevel = (id) => {
+    pickLevel = (id) => {
       level = id;
       try { localStorage.setItem('ct.level', id); } catch (e) { /* storage is optional */ }
       document.querySelectorAll('[data-level]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.level === id)));
+      $('levelNote').textContent = LEVEL_NOTES[id] + ' One set, tiebreak at 6–6.';
     };
     document.querySelectorAll('[data-level]').forEach((b) => b.addEventListener('click', () => pickLevel(b.dataset.level)));
+    if (installed) document.body.classList.add('installed');
     pickLevel(level);
     document.querySelectorAll('[data-auto]').forEach((b) => b.addEventListener('click', () => setAutoMove(!autoMove)));
-    $('autoPause').addEventListener('click', () => setAutoMove(!autoMove));
     setAutoMove(autoMove);
     document.querySelectorAll('[data-music]').forEach((b) => b.addEventListener('click', () => setMusic(!musicOn)));
-    $('musicPause').addEventListener('click', () => setMusic(!musicOn));
     document.querySelectorAll('[data-music]').forEach((b) => b.setAttribute('aria-pressed', String(musicOn)));
-    $('musicPause').textContent = musicOn ? 'Music on' : 'Music off';
+    document.querySelectorAll('[data-sfx]').forEach((b) => b.addEventListener('click', () => { ensureAudio(); setSfx(muted); }));
+    setSfx(!muted);
     document.querySelectorAll('[data-zen]').forEach((b) => b.addEventListener('click', () => setZen(!zen)));
-    $('zenPause').addEventListener('click', () => setZen(!zen));
     $('camPause').addEventListener('click', () => setView(view === 'first' ? 'chase' : 'first'));
-    document.querySelectorAll('[data-full]').forEach((b) => b.addEventListener('click', () => setFull(!fullOn)));
-    // the setting does nothing where pages can't go full screen (iPhone)
-    $('fullPause').addEventListener('click', () => setFull($('fullPause').getAttribute('aria-pressed') !== 'true'));
+    // (in a match the button shows whether the page really is full screen, so it flips that)
+    document.querySelectorAll('[data-full]').forEach((b) => b.addEventListener('click', () => setFull(b.getAttribute('aria-pressed') !== 'true')));
     const onFullChange = () => showFull(inMatch() ? isFullscreen() : fullOn);
     document.addEventListener('fullscreenchange', onFullChange);
     document.addEventListener('webkitfullscreenchange', onFullChange);
-    $('fullBtn').hidden = $('fullPause').hidden = !canFull;
+    // the setting does nothing where pages can't go full screen (iPhone)
+    document.querySelectorAll('[data-full]').forEach((b) => { b.hidden = !canFull; });
     setupInstall();
     $('play').addEventListener('click', () => { ensureAudio(); startMatch(); });
     $('resumeMatch').addEventListener('click', () => { ensureAudio(); resumeMatch(); });
     $('rematch').addEventListener('click', startMatch);
-    $('toMenu').addEventListener('click', showMenu);
+    $('toMenu').addEventListener('click', () => showMenu());
     $('pauseBtn').addEventListener('click', () => setPaused(true));
     document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
     $('camBtn').addEventListener('click', () => setView(view === 'first' ? 'chase' : 'first'));
@@ -1704,7 +2286,22 @@
     });
     document.addEventListener('keyup', (e) => { if (vr && e.key === ' ') { e.preventDefault(); vrRelease(); } });
     setView(view);
-    for (const key of ['fov', 'lens', 'gfx']) {
+    document.querySelectorAll('[data-gfx]').forEach((b) => b.addEventListener('click', () => setGfx(b.dataset.gfx)));
+    setGfx(gfx);
+    document.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.theme)));
+    // the menu's court pill steps through the themes: Rain 3D, Concrete 3D, Cyberpunk
+    $('courtPill').addEventListener('click', () => {
+      const order = ['rain', 'concrete', 'cyberpunk'];
+      setTheme(order[(order.indexOf(theme) + 1) % order.length]);
+    });
+    setTheme(theme);
+    document.querySelectorAll('[data-ball]').forEach((b) => b.addEventListener('click', () => setBall(ballLook === 'real' ? 'neon' : 'real')));
+    setBall(ballLook);
+    document.querySelectorAll('[data-storm]').forEach((b) => b.addEventListener('click', () => setStorm(!stormOn)));
+    setStorm(stormOn);
+    document.querySelectorAll('[data-vr-lens-step]').forEach((b) => b.addEventListener('click', () => setLens(vrFit.lens + Number(b.dataset.vrLensStep))));
+    setLens(vrFit.lens);
+    for (const key of ['fov', 'gfx']) {
       document.querySelectorAll(`[data-vr-${key}]`).forEach((b) => b.addEventListener('click', () => setVRFit(key, b.getAttribute(`data-vr-${key}`))));
       setVRFit(key, vrFit[key]);
     }
@@ -1713,11 +2310,44 @@
     document.addEventListener('click', () => { if (view === 'vr') CT.VR.askMotion(); }, true);
     $('resume').addEventListener('click', () => setPaused(false));
     // the match stays saved, so the menu offers to resume it
-    $('quit').addEventListener('click', () => { leaveFullscreen(); showMenu(); });
-    $('howBtn').addEventListener('click', () => { $('help').hidden = false; });
+    // Online it ends the other player's match too, so it takes a second tap.
+    $('quit').addEventListener('click', () => {
+      const now = performance.now();
+      if (net && now - quitArmed > 4000) {
+        quitArmed = now;
+        $('quit').firstChild.textContent = 'Tap again to leave';
+        return;
+      }
+      leaveFullscreen(); showMenu();
+    });
+    $('vrExit').addEventListener('click', leaveVR);
+    const helpTab = (id) => {
+      document.querySelectorAll('[data-help]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.help === id)));
+      document.querySelectorAll('[data-help-part]').forEach((el) => { el.hidden = el.dataset.helpPart !== id; });
+      $('help').scrollTop = 0;
+    };
+    document.querySelectorAll('[data-help]').forEach((b) => b.addEventListener('click', () => helpTab(b.dataset.help)));
+    $('howBtn').addEventListener('click', () => { helpTab('shots'); $('help').hidden = false; });
     $('tutBtn').addEventListener('click', () => { ensureAudio(); startTutorial(); });
     $('helpTut').addEventListener('click', () => { $('help').hidden = true; ensureAudio(); startTutorial(); });
     $('helpClose').addEventListener('click', () => { $('help').hidden = true; });
+    $('helpPractice').addEventListener('click', () => { $('help').hidden = true; showPractice(); });
+    $('practiceBtn').addEventListener('click', showPractice);
+    $('practiceClose').addEventListener('click', () => { $('practice').hidden = true; });
+    $('practiceTut').addEventListener('click', () => { $('practice').hidden = true; ensureAudio(); startTutorial(); });
+    $('pickShot').addEventListener('click', () => { leaveFullscreen(); showMenu(); showPractice(); });
+    SHOT_TYPES.forEach((T) => {
+      const b = document.createElement('button');
+      b.dataset.shot = T.id;
+      b.innerHTML = `${T.title}<small>${T.sub}</small>`;
+      b.addEventListener('click', () => { ensureAudio(); startPractice(T.id); });
+      $('practiceShots').appendChild(b);
+    });
+    document.querySelectorAll('[data-wing]').forEach((b) => b.addEventListener('click', () => {
+      practiceWing = b.dataset.wing;
+      try { localStorage.setItem('ct.pwing', practiceWing); } catch (e) { /* storage is optional */ }
+      document.querySelectorAll('[data-wing]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    }));
     $('achBtn').addEventListener('click', () => showTrophies('ach'));
     $('statsBtn').addEventListener('click', () => showTrophies('stats'));
     $('achClose').addEventListener('click', () => { $('trophies').hidden = true; });
@@ -1728,6 +2358,8 @@
     $('histNewer').addEventListener('click', () => showHistory(statMode, histPage - 1));
     $('histOlder').addEventListener('click', () => showHistory(statMode, histPage + 1));
     $('quickBtn').addEventListener('click', quickMatch);
+    $('friendBtn').addEventListener('click', () => { leaveOnline(true); lobbyMode = null; lobby('Create a room and send its code to a friend, or join with the code they send you.', '', false, { friend: true }); });
+    $('lobbyRetry').addEventListener('click', () => { const f = lobbyRetry; if (f) f(); });
     showProfile();
     $('nameInput').addEventListener('input', () => {
       profile = { name: $('nameInput').value.slice(0, CT.Net.NAME_MAX), pic: profile.pic };
@@ -1741,8 +2373,15 @@
     $('joinBtn').addEventListener('click', () => { leaveOnline(true); lobbyMode = null; lobby('Enter the 4-letter code your friend sees.', '', true); $('codeInput').value = ''; $('codeInput').focus(); });
     $('lobbyGo').addEventListener('click', () => {
       const code = $('codeInput').value.toUpperCase().replace(/[^A-Z]/g, '');
-      if (code.length === 4) { if (lobbyMode === 'pad') joinPad(code); else joinRoom(code); }
+      if (code.length === 4) { if (lobbyMode === 'pad') joinPad(code); else joinRoom(code); return; }
+      // say why nothing happened
+      const el = $('lobbyText');
+      el.textContent = code.length ? `A code is 4 letters. That's ${code.length}.` : 'Type the 4-letter code first.';
+      el.classList.add('err'); el.classList.remove('busy');
+      $('codeInput').classList.add('bad');
+      $('codeInput').focus();
     });
+    $('codeInput').addEventListener('input', () => $('codeInput').classList.remove('bad'));
     $('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('lobbyGo').click(); });
     $('lobbyCancel').addEventListener('click', () => {
       if (lobbyMode === 'pad') { if (pad && !pad.linked) unlinkPad(); leavePad(); lobbyMode = null; }
@@ -1762,12 +2401,8 @@
     padEl.addEventListener('pointercancel', () => { padTouch = null; padFingers = 0; padTwo = false; });
     padStatus();
     window.addEventListener('pagehide', () => { if (net) retireMatch('me'); leaveOnline(true); unlinkPad(); leavePad(); });
-    $('mute').addEventListener('click', () => {
-      muted = !muted;
-      $('mute').setAttribute('aria-pressed', String(muted));
-      $('mute').textContent = muted ? 'Sound off' : 'Sound on';
-    });
-    pickChar('octopus');
+    document.addEventListener('focusout', () => setTimeout(reloadIfNewBuild, 0));
+    pickChar(humanChar);
     showMenu();
     setZen(zen);
     setFull(fullOn);

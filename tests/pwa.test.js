@@ -20,7 +20,10 @@ test('the service worker caches every script, image and icon the page uses', () 
     ...[...html.matchAll(/<link rel="(?:manifest|icon|apple-touch-icon)" href="([^"]+)"/g)].map((x) => x[1]),
   ];
   for (const f of used) assert.ok(list.includes(f), `${f} is not in sw.js SHELL`);
-  for (const f of fs.readdirSync(path.join(root, 'js'))) assert.ok(list.includes('js/' + f), `js/${f} is not in sw.js SHELL`);
+  // (the 3D graphics level's files are cached when first fetched instead: sw.js LAZY)
+  const lazy = new RegExp(/const LAZY = \/(.*)\/;/.exec(read('sw.js'))[1]);
+  for (const f of fs.readdirSync(path.join(root, 'js'))) assert.ok(list.includes('js/' + f) || lazy.test('/js/' + f), `js/${f} is not in sw.js SHELL`);
+  assert.ok(lazy.test('/vendor/three/three.module.min.js') && lazy.test('/vendor/three/addons/postprocessing/Pass.js'), 'three.js is cached for offline 3D');
   for (const f of fs.readdirSync(path.join(root, 'img'))) assert.ok(list.includes('img/' + f), `img/${f} is not in sw.js SHELL`);
   for (const f of list) if (f !== './') assert.ok(fs.existsSync(path.join(root, f)), `${f} in sw.js SHELL does not exist`);
 });
@@ -38,4 +41,13 @@ test('the privacy policy the Play Store listing links to is there and loads noth
   const html = read('privacy.html');
   assert.match(html, /<title>Privacy policy/);
   assert.ok(!/<(?:script|link rel="stylesheet")[^>]+https?:/.test(html), 'privacy.html loads something from another site');
+});
+
+test('a new build is downloaded before the reload, with a loader on the menu', () => {
+  const sw = read('sw.js'), main = read('js/main.js'), html = read('index.html');
+  assert.match(sw, /addEventListener\('message'[\s\S]*t === 'update'/, 'sw.js answers the page\'s update message');
+  assert.match(main, /postMessage\(\{ t: 'update' \}\)/, 'main.js asks the service worker to fetch the new build');
+  assert.match(main, /if \(!newBuild \|\| !fetched/, 'the page reloads only once the new build is in');
+  assert.match(html, /id="update"[^>]*role="status"/, 'the loader is announced');
+  assert.match(html, /#update \{[^}]*pointer-events: none/, 'the loader never blocks a touch');
 });

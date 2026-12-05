@@ -18,7 +18,7 @@ function loadRelay() {
     .replace('export default', 'exports.default =')
     .replace('export class Room', 'exports.Room = class Room');
   const sandbox = {
-    exports: {}, URL, crypto: globalThis.crypto,
+    exports: {}, URL, Date, crypto: globalThis.crypto,
     WebSocketPair: function () { const a = new FakeSocket(), b = new FakeSocket(); a.peer = b; return { 0: a, 1: b }; },
     Response: class { constructor(body, init) { this.body = body; Object.assign(this, init); } },
   };
@@ -51,6 +51,22 @@ function makeRoom() {
   return { room, join, seek };
 }
 
+
+test('relay: the room answers a ?ping echo itself and passes on everything else', async () => {
+  const { room, join } = makeRoom();
+  const host = await join('host', 'hostphone');
+  const guest = await join('guest', 'guestphone');
+  const echo = JSON.stringify({ t: 'echo', at: 12.5 });
+  room.webSocketMessage(guest, echo);
+  room.webSocketMessage(guest, 'hi');
+  assert.deepEqual(guest.sent, [echo], 'back to the phone that sent it');
+  assert.deepEqual(host.sent, ['hi'], 'and not on to the other phone');
+});
+
+test('relay: /where names the data centre that took the request', async () => {
+  const res = await loadRelay().default.fetch({ url: 'https://relay/where', cf: { colo: 'BOM' }, headers: new Map() }, {});
+  assert.deepEqual(JSON.parse(res.body), { colo: 'BOM' });
+});
 
 test('relay: a third phone with the room code is turned away, and the guest stays', async () => {
   const { room, join } = makeRoom();
@@ -126,14 +142,41 @@ function loadNet() {
   return sandbox.CT.Net;
 }
 
-test('profiles: only a short clean name and a small PNG picture get through', () => {
+test('profiles: only a short clean name and a small PNG or JPEG picture get through', () => {
   const { cleanProfile } = loadNet();
   const png = 'data:image/png;base64,iVBORw0KGgo=';
   assert.deepEqual({ ...cleanProfile({ name: '  Neon\n  Rahul  ', pic: png }) }, { name: 'Neon Rahul', pic: png });
   assert.equal(cleanProfile({ name: 'A'.repeat(40) }).name.length, 16);
+  const jpg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==';
+  assert.equal(cleanProfile({ pic: jpg }).pic, jpg, 'the 96x96 JPEG pictures');
   assert.equal(cleanProfile({ pic: 'javascript:alert(1)' }).pic, '');
   assert.equal(cleanProfile({ pic: 'data:image/svg+xml;base64,PHN2Zz4=' }).pic, '', 'no SVG');
   assert.equal(cleanProfile({ pic: 'data:image/png;base64,' + 'A'.repeat(20000) }).pic, '', 'too big');
   assert.deepEqual({ ...cleanProfile(null) }, { name: '', pic: '' });
   assert.deepEqual({ ...cleanProfile({ name: 7, pic: {} }) }, { name: '', pic: '' });
+});
+
+test('relay: a socket flooding the room is cut down to the limit, then closed', async () => {
+  const { room, join } = makeRoom();
+  const host = await join('host', 'hostphone');
+  const guest = await join('guest', 'guestphone');
+  const realNow = Date.now;
+  try {
+    let t = 1000000;
+    Date.now = () => t;
+    // a normal second: everything gets through
+    for (let i = 0; i < 40; i++) room.webSocketMessage(guest, '{"t":"in"}');
+    assert.equal(host.sent.length, 40);
+    // floods: only the limit gets through each second, and it is closed in the end
+    for (let sec = 0; sec < 6 && guest.closedWith === undefined; sec++) {
+      t += 1000;
+      const before = host.sent.length;
+      for (let i = 0; i < 1000; i++) room.webSocketMessage(guest, '{"t":"in"}');
+      assert.ok(host.sent.length - before <= 120, 'passed on ' + (host.sent.length - before));
+    }
+    assert.equal(guest.closedWith, 4008);
+    // the host was never affected
+    room.webSocketMessage(host, '{"t":"st"}');
+    assert.equal(host.closedWith, undefined);
+  } finally { Date.now = realNow; }
 });

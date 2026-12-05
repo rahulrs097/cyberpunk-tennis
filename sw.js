@@ -7,7 +7,7 @@
 // offline. A new build is therefore what loads as soon as there's a
 // connection, with nothing to bump. VERSION only needs a change if the
 // list of files below does, to start a clean cache.
-const VERSION = 'ct-1';
+const VERSION = 'ct-2';
 const SHELL = [
   './',
   'manifest.webmanifest',
@@ -15,6 +15,7 @@ const SHELL = [
   'js/characters.js',
   'js/match.js',
   'js/game.js',
+  'js/input.js',
   'js/achievements.js',
   'js/render.js',
   'js/vr.js',
@@ -22,12 +23,17 @@ const SHELL = [
   'js/net.js',
   'js/main.js',
   'img/billboard.jpg',
+  'sound/net-1.wav',
+  'sound/net-2.wav',
   'icons/icon.svg',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/apple-touch-icon.png',
 ];
 const SHELL_URLS = new Set(SHELL.map((p) => new URL(p, self.registration.scope).href));
+// The 3D graphics level's files: not fetched at install (most never use
+// them), but kept once they have been, so 3D works offline after that.
+const LAZY = /\/(js\/render3d\.js|vendor\/three\/.+\.js|models\/.+|sound\/(thunder-.+|rain-loop)\.mp3)$/;
 // Google Fonts: the stylesheet and the font files, kept once seen
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 
@@ -65,7 +71,7 @@ async function freshFirst(req) {
   const key = nav ? new URL('./', self.registration.scope).href : req;
   try {
     const res = await fetch(req, { cache: 'no-cache' });
-    if (res.ok && (nav || SHELL_URLS.has(stripSearch(req.url)) || isAd(req.url))) await cache.put(key, res.clone());
+    if (res.ok && (nav || SHELL_URLS.has(stripSearch(req.url)) || LAZY.test(new URL(req.url).pathname) || isAd(req.url))) await cache.put(key, res.clone());
     return res;
   } catch (err) {
     const hit = await cache.match(key, { ignoreSearch: true });
@@ -86,5 +92,67 @@ async function cachedFirst(req) {
 // the billboard's ads (ads/list.json and its pictures), kept once seen so
 // they still show offline
 function isAd(u) { return new URL(u).pathname.startsWith(new URL('ads/', self.registration.scope).pathname); }
+
+// A new build is live (the page asks: main.js checkBuild). Fetch every file
+// afresh into the cache, the page's own and the 3D files this phone has
+// used (so 3D still matches the rest offline), telling the page how far it
+// has got. The page reloads only once all of it is in, so the new build
+// opens at once and works offline. Any file failing (the connection gone)
+// stops it, and the old build carries on as it was.
+self.addEventListener('message', (e) => {
+  if (e.data && e.data.t === 'update') e.waitUntil(update(e.source));
+});
+
+async function update(client) {
+  const say = (m) => { if (client) client.postMessage(Object.assign({ t: 'update' }, m)); };
+  try {
+    const cache = await caches.open(VERSION);
+    const old = await cache.keys();
+    const urls = [...SHELL_URLS, ...old.map((r) => r.url).filter((u) => LAZY.test(new URL(u).pathname) || isAd(u))];
+    // each file weighed by its old copy's size (a guess where there is none)
+    // so the bar moves with the bytes: the 3D textures dwarf the scripts
+    const weight = await Promise.all(urls.map(async (u) => {
+      const hit = await cache.match(u);
+      return Math.max(4e3, (hit && +hit.headers.get('content-length')) || 3e4);
+    }));
+    const total = weight.reduce((a, b) => a + b, 0), got = weight.map(() => 0);
+    let last = 0;
+    const tell = (force) => {
+      const now = Date.now();
+      if (!force && now - last < 100) return;
+      last = now;
+      say({ p: Math.min(1, got.reduce((a, b) => a + b, 0) / total) });
+    };
+    tell(true);
+    let next = 0;
+    const one = async (i) => {
+      const res = await fetch(urls[i], { cache: 'no-cache' });
+      if (!res.ok) throw new Error(urls[i] + ' ' + res.status);
+      const len = +res.headers.get('content-length') || 0, parts = [];
+      let n = 0;
+      if (res.body) {
+        const rd = res.body.getReader();
+        for (;;) {
+          const { done, value } = await rd.read();
+          if (done) break;
+          parts.push(value); n += value.length;
+          got[i] = Math.min(weight[i], weight[i] * n / (len || Math.max(n * 2, weight[i])));
+          tell();
+        }
+      }
+      // (the body is already unzipped, so it mustn't still say it's zipped)
+      const head = new Headers(res.headers);
+      head.delete('content-encoding'); head.delete('content-length');
+      await cache.put(urls[i], new Response(new Blob(parts), { status: res.status, statusText: res.statusText, headers: head }));
+      got[i] = weight[i];
+      tell();
+    };
+    // four at a time
+    await Promise.all([0, 1, 2, 3].map(async () => { while (next < urls.length) await one(next++); }));
+    say({ p: 1, done: true });
+  } catch (err) {
+    say({ failed: true });
+  }
+}
 
 function stripSearch(u) { const x = new URL(u); x.search = ''; x.hash = ''; return x.href; }
