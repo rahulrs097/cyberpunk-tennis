@@ -1333,3 +1333,49 @@ test('a smash from the net beats a Pro CPU at the net unless it is hit at its bo
   assert.ok(!smashAtNetPlayer('pro', -3));
   assert.ok(smashAtNetPlayer('pro', 0.4), 'one at its body is blocked');
 });
+
+test('i lob you too: a lob hit off their lob that wins the point', () => {
+  const CT = loadEngine();
+  const win = { winner: 0, text: 'Winner', result: 'point', server: 1, shots: 4, tiebreak: false, games: [0, 0] };
+  const rally = (theirs, ours, p = win) => {
+    const t = CT.createAchievementTracker(0, 'club');
+    t.hit({ side: 1, kind: 'serve', kmh: 150 });
+    t.hit({ side: 0, kind: 'ground', wing: 'fh', spin: 'Topspin' });
+    t.hit({ side: 1, kind: 'ground', wing: 'fh', spin: theirs });
+    t.hit({ side: 0, kind: 'ground', wing: 'fh', spin: ours });
+    return plain(t.point(p).earned);
+  };
+  assert.deepEqual(rally('Lob', 'Lob'), ['lobBack']);
+  assert.deepEqual(rally('Topspin', 'Lob'), [], 'their ball was not a lob');
+  assert.deepEqual(rally('Lob', 'Topspin'), [], 'ours was not a lob');
+  assert.deepEqual(rally('Lob', 'Lob', { ...win, text: 'Out' }), [], 'not a winner');
+});
+
+test('match achievements: demolition, the machine, servebot, pushed to the limit', () => {
+  const CT = loadEngine();
+  // plays one set: `serve` and `rally` say how each of our points is won
+  const play = ({ won = 6, winners = 0, aces = 0, ue = 0, unreturned = 0, returned = 0, mode = 'pro' }) => {
+    const t = CT.createAchievementTracker(0, mode);
+    const earned = [];
+    const pt = (d) => { const r = t.point({ result: 'point', shots: 4, tiebreak: false, games: [0, 0], ...d }); earned.push(...r.earned); return r; };
+    for (let i = 0; i < winners; i++) pt({ winner: 0, text: 'Winner', server: 1 });
+    for (let i = 0; i < aces; i++) { t.hit({ side: 0, kind: 'serve', kmh: 150 }); pt({ winner: 0, text: 'Ace', server: 0, shots: 1 }); }
+    for (let i = 0; i < ue; i++) { t.hit({ side: 1, kind: 'ground' }); t.hit({ side: 0, kind: 'ground' }); pt({ winner: 1, text: 'Net', server: 1 }); }
+    // a return they miss, and a serve they return before losing the point
+    for (let i = 0; i < unreturned; i++) { t.hit({ side: 0, kind: 'serve' }); t.hit({ side: 1, kind: 'ground' }); pt({ winner: 0, text: 'Out', server: 0, shots: 2 }); }
+    for (let i = 0; i < returned; i++) { t.hit({ side: 0, kind: 'serve' }); t.hit({ side: 1, kind: 'ground' }); t.hit({ side: 0, kind: 'ground' }); t.hit({ side: 1, kind: 'ground' }); pt({ winner: 0, text: 'Out', server: 0 }); }
+    pt({ winner: won === 6 ? 0 : 1, text: 'Out', server: 1, result: 'set', games: [won, 6 - won + (won === 6 ? 0 : 6)] });
+    return earned.filter((id) => ['demolition', 'machine', 'servebot', 'limit'].includes(id));
+  };
+  assert.deepEqual(play({ winners: 24 }), ['machine']);
+  assert.deepEqual(play({ winners: 25 }), ['demolition', 'machine']);
+  assert.deepEqual(play({ winners: 30, won: 3 }), ['demolition'], 'demolition needs no win');
+  assert.deepEqual(play({ winners: 1, ue: 1, returned: 1 }), []);
+  assert.deepEqual(play({ ue: 1, returned: 1 }), ['limit']);
+  assert.deepEqual(play({ ue: 1, aces: 1, returned: 1 }), []);
+  assert.deepEqual(play({ ue: 1, aces: 1, unreturned: 1, returned: 1 }), ['servebot'], '2 of 3 unreturned');
+  assert.deepEqual(play({ ue: 1, unreturned: 1, returned: 1 }), ['limit'], 'half is not more than half');
+  assert.deepEqual(play({ ue: 1, won: 3, unreturned: 3 }), [], 'only for a win');
+  assert.deepEqual(play({ winners: 25, mode: 'club' }), [], 'Pro only');
+  assert.deepEqual(play({ ue: 1, aces: 1, unreturned: 1, returned: 1, mode: 'online' }), [], 'not online either');
+});
