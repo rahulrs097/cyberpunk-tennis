@@ -2402,6 +2402,9 @@
     fontsReady.then(() => { drawPortraits(); if (game) layout(); });
     drawPortraits();
     requestAnimationFrame(frame);
+    // show the page (index.html hides it while booting) once the first
+    // frame is drawn, so the set-up menu and the court appear together
+    requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove('boot')));
     window.__CT_GAME = () => game;   // handy for debugging in the console
     window.__cam = renderer.cam;
   }
