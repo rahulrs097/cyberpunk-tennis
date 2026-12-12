@@ -1,10 +1,15 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="boot">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cyberpunk Tennis</title>
 <meta name="theme-color" content="#05040c">
+<!-- Nothing shows until main.js has set the menu up and drawn the first
+     frame: the bare page (Club picked, empty portraits, no court) used to
+     flash first and then jump, which looked like the app reloading. If the
+     scripts never run, the page shows anyway after a few seconds. -->
+<script>setTimeout(function () { document.documentElement.classList.remove('boot'); }, 6000);</script>
 <!-- full screen when added to the home screen -->
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -36,6 +41,7 @@
     color-scheme: dark;
   }
   [hidden] { display: none !important; }
+  html.boot body > * { visibility: hidden; }
   html, body { height: 100%; margin: 0; }
   body {
     background: var(--void);
