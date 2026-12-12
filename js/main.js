@@ -63,6 +63,14 @@
   // play, and rain that starts after the first winner's thunder. Off: no rain at all.
   let stormOn = true;
   try { stormOn = localStorage.getItem('ct.storm') !== '0'; } catch (e) { /* storage is optional */ }
+  // Settings' 3D players toggle (Concrete 3D and Rain 3D): the players as 3D
+  // models (js/chars3d.js) instead of drawn cards. ?chars=3d / ?chars=flat set it too.
+  let models3d = false;
+  try {
+    const m = /[?&]chars=(3d|flat)\b/.exec(location.search);
+    if (m) localStorage.setItem('ct.chars3d', m[1] === '3d' ? '1' : '0');
+    models3d = localStorage.getItem('ct.chars3d') === '1';
+  } catch (e) { /* storage is optional */ }
   let ballLook = 'neon';
   try { if (localStorage.getItem('ct.ball') === 'real') ballLook = 'real'; } catch (e) { /* storage is optional */ }
   const THEME_NAME = { cyberpunk: 'Cyberpunk', concrete: 'Concrete 3D', rain: 'Rain 3D' };
@@ -2073,6 +2081,13 @@
     CT.setBall(renderer, value);
   }
 
+  function setModels(on) {
+    models3d = on;
+    try { localStorage.setItem('ct.chars3d', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
+    document.querySelectorAll('[data-models]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
+    renderer.chars3d = on;
+  }
+
   // Lens spacing in mm, from Settings' - and + or the headset's menu; in VR
   // the eyes move at once
   function setLens(mm) {
@@ -2291,6 +2306,8 @@
     setBall(ballLook);
     document.querySelectorAll('[data-storm]').forEach((b) => b.addEventListener('click', () => setStorm(!stormOn)));
     setStorm(stormOn);
+    document.querySelectorAll('[data-models]').forEach((b) => b.addEventListener('click', () => setModels(!models3d)));
+    setModels(models3d);
     document.querySelectorAll('[data-vr-lens-step]').forEach((b) => b.addEventListener('click', () => setLens(vrFit.lens + Number(b.dataset.vrLensStep))));
     setLens(vrFit.lens);
     for (const key of ['fov', 'gfx']) {

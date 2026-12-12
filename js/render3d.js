@@ -2,7 +2,8 @@
 // from the same camera as the flat view (render.js works the camera out
 // each frame and this copies it). Lamp light, bloom on the neon, a 3D
 // skyline. The players are today's vector characters, drawn each frame on a
-// card that stands on the court facing you; the ball, its trail and the
+// card that stands on the court facing you (or, with Settings > 3D players,
+// 3D models from js/chars3d.js); the ball, its trail and the
 // billboard are 3D too. The touch guides are drawn over it by render.js.
 // Nothing here feeds back into the game.
 //
@@ -16,7 +17,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { buildOctopus3d } from './octo3d.js';
+import { buildCharacter3d } from './chars3d.js';
 
 const CT = window.CT;
 const V = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
@@ -30,15 +31,6 @@ const LEVELS = [{ dpr: 1, bloom: false, small: true }, { dpr: 1, bloom: true, sa
 const MAX = { dpr: 2, bloom: true, samples: 4 };
 // ?3d=plain: the simple lit scenery instead of the baked rooftop
 const PLAIN = /[?&]3d=plain\b/.test(location.search);
-// Trial: the Octopus as a 3D model instead of a card. ?chars=3d turns it on
-// (and remembers it), ?chars=flat back off.
-const CHARS3D = (() => {
-  const m = /[?&]chars=(3d|flat)\b/.exec(location.search);
-  try {
-    if (m) localStorage.setItem('ct.chars3d', m[1] === '3d' ? '1' : '0');
-    return localStorage.getItem('ct.chars3d') === '1';
-  } catch (e) { return !!m && m[1] === '3d'; }
-})();
 // The baked rooftop (made in Blender: art/rooftop-bake/). Its light is in
 // the textures, so it needs no live lights.
 const BAKED = 'models/rooftop/';
@@ -1126,14 +1118,18 @@ function buildPlayer(scene, LAMPS) {
   scene.add(card, shadow, ring);
   const q = new THREE.Quaternion();
   let drawn = -1e9;
-  let model = null;   // the 3D Octopus (trial, ?chars=3d)
+  let model = null;   // the 3D model (Settings > 3D players, r.chars3d; js/chars3d.js)
   return {
     card, tex,
     refresh() { drawn = -1e9; },
     update(r, g, p, hidden, cam) {
       card.visible = shadow.visible = ring.visible = casts[0].pivot.visible = casts[1].pivot.visible = !hidden;
-      const as3d = CHARS3D && p.ch.id === 'octopus';
-      if (as3d && !model) { model = buildOctopus3d(p.ch.colors); scene.add(model.root); }
+      const as3d = !!r.chars3d && (p.ch.id === 'octopus' || p.ch.id === 'philosopher');
+      if (as3d && (!model || model.id !== p.ch.id)) {
+        if (model) { scene.remove(model.root); dispose(model.root); }
+        model = buildCharacter3d(p.ch.id, p.ch.colors);
+        scene.add(model.root);
+      }
       if (model) model.root.visible = as3d && !hidden;
       if (hidden) return;
       const R = CT.R2D;

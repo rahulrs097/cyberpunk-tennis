@@ -1,11 +1,10 @@
-// Trial (?chars=3d): the Octopus as a real 3D model in the 3D themes, in
-// place of the flat card. Built here from simple shapes in the same look as
-// the vector drawing in characters.js (purple mantle, dark visor with pink
-// eyes, teal collar and suckers, six walking tentacles and two arms) and
-// moved every frame from the same pose the card is drawn from (render.js
-// playerPose): walk cycle, ready position, backswing, ground strokes,
-// serve and smash. No bones and no model file: each tentacle is a tapered
-// tube whose points are worked out per frame, so it bends freely.
+// Settings > 3D players: the Octopus and the Philosopher as 3D models in
+// the 3D themes, in place of the flat cards. Built here from simple shapes
+// in the same look as the vector drawings in characters.js, and moved every
+// frame from the same pose the cards are drawn from (render.js playerPose):
+// walk cycle, ready position, backswing, ground strokes, serve and smash.
+// No bones and no model files: limbs and tentacles are tapered tubes whose
+// points are worked out per frame, so they bend freely.
 //
 // The rooftop is baked and has no live lights, so the skin is lit by a
 // painted matcap (key light from the lamps above) with a cyan rim, like
@@ -195,7 +194,7 @@ const mk = () => ({ h: new THREE.Vector3(), d: new THREE.Vector3(), n: new THREE
 const A0 = mk(), A1 = mk();
 
 // ---------------- the Octopus ----------------
-export function buildOctopus3d(colors) {
+function buildOctopus3d(colors) {
   const c = colors;
   const root = new THREE.Group();
   const purple = new THREE.Color(c.main).multiplyScalar(1.25), pale = new THREE.Color('#e7b8ff');
@@ -294,7 +293,7 @@ export function buildOctopus3d(colors) {
   }
 
   return {
-    root,
+    root, id: 'octopus',
     // pose: render.js playerPose; dir: running direction in the local frame (rx, fw)
     update(pose, dirRx, dirFw) {
       const t = pose.t, spd = pose.speed || 0, st = pose.stride != null ? pose.stride : t * 9;
@@ -399,4 +398,229 @@ export function buildOctopus3d(colors) {
       racket.position.copy(R.h).addScaledVector(Y, -0.04);
     },
   };
+}
+
+// ---------------- the Philosopher ----------------
+// Two-bone joint: from a to c with bone lengths l1, l2, bending towards hint.
+function joint3(out, a, c, l1, l2, hint) {
+  const dir = tv.subVectors(c, a);
+  let d = dir.length() || 1e-4;
+  dir.divideScalar(d);
+  d = Math.min(d, l1 + l2 - 1e-3);
+  const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+  const h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+  tw.copy(hint).addScaledVector(dir, -hint.dot(dir));
+  if (tw.lengthSq() < 1e-6) tw.set(0, -1, 0);
+  tw.normalize();
+  return out.copy(a).addScaledVector(dir, along).addScaledVector(tw, h);
+}
+// a limb through a joint: a quadratic curve that passes through j halfway
+function limbPts(pts, a, j, c) {
+  const n = pts.length;
+  const cx = 2 * j.x - (a.x + c.x) / 2, cy = 2 * j.y - (a.y + c.y) / 2, cz = 2 * j.z - (a.z + c.z) / 2;
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1), u = 1 - t;
+    pts[i].set(u * u * a.x + 2 * u * t * cx + t * t * c.x, u * u * a.y + 2 * u * t * cy + t * t * c.y, u * u * a.z + 2 * u * t * cz + t * t * c.z);
+  }
+  return pts;
+}
+
+function buildPhilosopher3d(colors) {
+  const c = colors;
+  const root = new THREE.Group();
+  const SKIN = new THREE.Color('#d49a74').multiplyScalar(1.15), HAIR = new THREE.Color('#3a2418'), BEARD = new THREE.Color('#47301f');
+  const skin = skinMat(c.glow, 0.35);
+  const cloth = skinMat(c.glow, 0.5);
+  const flat = (col) => { const m = new THREE.MeshMatcapMaterial({ matcap, color: col, toneMapped: false, side: THREE.DoubleSide }); return m; };
+  const colorGeo = (geo, fn) => {
+    const p = geo.attributes.position, col = new Float32Array(p.count * 3), cc = new THREE.Color();
+    for (let i = 0; i < p.count; i++) { fn(cc, p.getX(i), p.getY(i), p.getZ(i)); col.set([cc.r, cc.g, cc.b], i * 3); }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return geo;
+  };
+  const solid = (geo, col) => colorGeo(geo, (cc) => cc.copy(col));
+
+  // the body from the hips up turns and leans as one
+  const body = new THREE.Group();
+  root.add(body);
+  // chiton: white to lavender, belted, a gold hem
+  const white = new THREE.Color('#ffffff'), lav = new THREE.Color(c.main).multiplyScalar(0.92);
+  const prof = [[0.0, 0.6], [0.12, 0.6], [0.19, 0.56], [0.21, 0.5], [0.2, 0.32], [0.17, 0.08], [0.165, -0.04], [0.2, -0.13], [0.255, -0.24], [0.25, -0.25]];
+  const tg = colorGeo(new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 28),
+    (cc, x, y) => cc.copy(lav).lerp(white, smooth(clamp01((y + 0.25) / 0.85))));
+  const tunic = new THREE.Mesh(tg, cloth);
+  tunic.material.side = THREE.DoubleSide;
+  tunic.scale.set(1, 1, 0.72);
+  body.add(tunic);
+  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.168, 0.016, 6, 32), glowMat(c.accent, 1.5));
+  belt.rotation.x = Math.PI / 2; belt.scale.set(1, 0.72, 1); belt.position.y = -0.06;
+  const hem = new THREE.Mesh(new THREE.TorusGeometry(0.253, 0.012, 6, 40), glowMat(c.glow, 1.5));
+  hem.rotation.x = Math.PI / 2; hem.scale.set(1, 0.72, 1); hem.position.y = -0.245;
+  // the drape: over the left shoulder, across the chest to the right hip
+  const drape = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([L(-0.17, 0.57, 0.0), L(-0.1, 0.48, 0.15), L(0.04, 0.3, 0.15), L(0.15, 0.08, 0.13), L(0.18, -0.06, 0.1)]), 20, 0.016, 5), glowMat(c.glow, 1.4));
+  const drapeBack = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([L(-0.17, 0.57, 0.0), L(-0.08, 0.45, -0.15), L(0.06, 0.25, -0.15), L(0.15, 0.08, -0.13), L(0.18, -0.06, -0.1)]), 20, 0.016, 5), drape.material);
+  body.add(belt, hem, drape, drapeBack);
+  // neck and head
+  const neck = new THREE.Mesh(solid(new THREE.CylinderGeometry(0.045, 0.052, 0.16, 10), SKIN), skin);
+  neck.position.y = 0.64;
+  body.add(neck);
+  const head = new THREE.Group();
+  head.position.set(0, 0.8, 0.01);
+  body.add(head);
+  const face = new THREE.Mesh(solid(new THREE.SphereGeometry(1, 22, 16), SKIN), skin);
+  face.scale.set(0.108, 0.135, 0.118);
+  head.add(face);
+  // hair: a cap over the top and the back, falling to the shoulders
+  const hairMat = flat(HAIR);
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 10, 0, Math.PI * 2, 0, Math.PI * 0.34), hairMat);
+  const back = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 12, Math.PI / 2 + 0.95, Math.PI * 2 - 1.9, 0, Math.PI * 0.8), hairMat);
+  for (const h of [cap, back]) { h.scale.set(0.12, 0.148, 0.13); head.add(h); }
+  const fall = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), hairMat);
+  fall.scale.set(0.13, 0.15, 0.07); fall.position.set(0, -0.1, -0.075);
+  head.add(fall);
+  // beard on the lower face
+  const beard = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 10, Math.PI / 2 - 1.15, 2.3, Math.PI * 0.56, Math.PI * 0.4), flat(BEARD));
+  beard.scale.set(0.115, 0.15, 0.128);
+  head.add(beard);
+  // eyes: one dark, one cyber (his left), and brows
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6), new THREE.MeshBasicMaterial({ color: 0x120a20 }));
+  const eyeR = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6), glowMat(c.accent, 2.2));
+  eyeL.position.copy(L(0.042, 0.012, 0.108)); eyeR.position.copy(L(-0.042, 0.012, 0.108));
+  for (const e of [eyeL, eyeR]) { e.scale.set(0.02, 0.011, 0.01); head.add(e); }
+  const brows = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.012, 0.012), hairMat);
+  brows.position.set(0, 0.038, 0.11);
+  head.add(brows);
+  // headband and the glowing laurel wreath
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.124, 0.011, 6, 32), glowMat(c.accent, 1.5));
+  band.rotation.x = Math.PI / 2 - 0.15; band.scale.set(1, 1.08, 1); band.position.y = 0.05;
+  head.add(band);
+  const LEAVES = 11;
+  const leaves = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 5), glowMat(c.glow, 1.6), LEAVES);
+  for (let i = 0; i < LEAVES; i++) {
+    const a = Math.PI / 2 + 0.75 + (i / (LEAVES - 1)) * (Math.PI * 2 - 1.5);   // round the back, open at the brow
+    const pos = new THREE.Vector3(Math.cos(a) * 0.132, 0.085 + 0.012 * Math.sin(i * 2.1), Math.sin(a) * 0.142);
+    const qq = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.5 * (i % 2 ? 1 : -1), -a, 0.3));
+    leaves.setMatrixAt(i, new THREE.Matrix4().compose(pos, qq, new THREE.Vector3(0.035, 0.012, 0.016)));
+  }
+  head.add(leaves);
+
+  // limbs
+  const legs = [1, -1].map((s) => ({ s, thigh: new Tube(10, 10, skin, SKIN, SKIN), greave: new Tube(4, 8, glowMat(c.accent, 1.4), white, white), pts: Array.from({ length: 10 }, () => new THREE.Vector3()), g: Array.from({ length: 4 }, () => new THREE.Vector3()) }));
+  const sandMat = flat(new THREE.Color('#5a3820'));
+  const sandals = legs.map(() => { const m = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 6), sandMat); m.scale.set(0.055, 0.03, 0.1); root.add(m); return m; });
+  const arms = [1, -1].map((s) => ({ s, tube: new Tube(10, 10, skin, SKIN, SKIN), pts: Array.from({ length: 10 }, () => new THREE.Vector3()) }));
+  const gaunt = new Tube(4, 8, glowMat(c.accent, 1.4), white, white), gpts = Array.from({ length: 4 }, () => new THREE.Vector3());
+  const sleeve = new Tube(4, 10, cloth, white, white), spts = Array.from({ length: 4 }, () => new THREE.Vector3());
+  for (const l of legs) root.add(l.thigh.mesh, l.greave.mesh);
+  for (const a of arms) root.add(a.tube.mesh);
+  root.add(gaunt.mesh, sleeve.mesh);
+  const hands = [0, 1].map(() => { const m = new THREE.Mesh(solid(new THREE.SphereGeometry(1, 10, 8), SKIN), skin); m.scale.setScalar(0.045); root.add(m); return m; });
+  const racket = buildRacket(c.glow);
+  root.add(racket);
+
+  const hip = new THREE.Vector3(), knee = new THREE.Vector3(), foot = new THREE.Vector3(), hint = new THREE.Vector3();
+  const S = [new THREE.Vector3(), new THREE.Vector3()], el = new THREE.Vector3(), H = new THREE.Vector3(), O = new THREE.Vector3(), v = new THREE.Vector3();
+  const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), m4 = new THREE.Matrix4();
+  const ARM = 0.575;
+  return {
+    root, id: 'philosopher',
+    update(pose, dirRx, dirFw) {
+      const t = pose.t, spd = pose.speed || 0, st = pose.stride != null ? pose.stride : t * 9;
+      const swinging = pose.swing >= 0;
+      const e = swinging ? easeOut(Math.min(1, pose.swing)) : 0;
+      const over = swinging && (pose.wing === 'serve' || pose.wing === 'oh');
+      const s = swinging ? (pose.wing === 'bh' ? -1 : 1) : pose.prepWing === 'bh' ? -1 : 1;
+      const prep = !swinging && !pose.toss ? clamp01(pose.prep || 0) : 0;
+      let crouch = 0, coil = 0;
+      if (swinging && !over) { crouch = 0.08 * Math.sin(e * Math.PI); coil = Math.cos(e * Math.PI); }
+      else if (swinging) crouch = e < 0.3 ? lerp(0.02, -0.05, e / 0.3) : lerp(-0.05, 0.05, (e - 0.3) / 0.7);
+      else if (pose.toss) { crouch = 0.08; coil = 0.3; }
+      else if (prep > 0) { crouch = 0.06 * prep; coil = easeOut(prep); }
+
+      // hips: athletic crouch, a bounce per step
+      const bounce = spd * 0.05 * Math.abs(Math.sin(st));
+      const hipY = 0.93 - 0.05 * (1 - spd) - crouch + bounce;
+      body.position.set(Math.sin(t * 1.6) * 0.008 * (1 - spd), hipY, 0);
+      body.rotation.set(0.14 * spd * dirFw + 0.06 * crouch, -s * coil * 0.55, -0.12 * spd * dirRx, 'YXZ');
+      body.updateMatrix();
+      head.rotation.y = s * coil * 0.35;   // eyes stay on the ball as the shoulders turn
+      const blink = (t + 1.7) % 3.9 < 0.12 ? 0.3 : 1;
+      eyeL.scale.y = eyeR.scale.y = 0.011 * blink;
+
+      // legs: two bones, knees forward and a little out, feet stepping along the run
+      legs.forEach((l, i) => {
+        const ph = st + (i ? Math.PI : 0);
+        hip.set(-l.s * 0.09, 0, 0).applyMatrix4(body.matrix);
+        const sway = spd * 0.22 * Math.cos(ph), lift = spd * 0.15 * Math.max(0, Math.sin(ph));
+        set(foot, l.s * (0.15 + crouch * 0.6) + dirRx * sway, 0.035 + lift, 0.02 + dirFw * sway);
+        set(hint, l.s * 0.3, 0, 1);
+        joint3(knee, hip, foot, 0.47, 0.47, hint);
+        l.thigh.update(limbPts(l.pts, hip, knee, foot), 0.072, 0.045, hint.set(0, 0, -1));
+        for (let k = 0; k < 4; k++) l.g[k].lerpVectors(knee, foot, lerp(0.3, 0.82, k / 3));
+        l.greave.update(l.g, 0.056, 0.05, hint.set(0, 0, -1));
+        sandals[i].position.set(foot.x, 0.03 + lift * 0.9, foot.z + 0.03);
+        sandals[i].rotation.set(lift * 2, 0, 0);
+      });
+
+      // racket hand (the stroke, held within arm's reach) and its racket
+      const R = A0;
+      if (swinging && over) serveAt(pose.wing === 'oh' ? 0.15 + 0.85 * e : e, R);
+      else if (swinging) groundAt(s, e, R);
+      else if (pose.toss) { set(R.h, 0.3, 1.25 + Math.sin(t * 5) * 0.015, -0.06); set(R.d, 0.25, -0.6, -0.8).normalize(); set(R.n, 0, 0.15, 1); }
+      else {
+        readyAt(spd, t, st, R);
+        R.h.y += 0.1;
+        if (prep > 0) {
+          groundAt(s, 0, A1);
+          const qq = easeOut(prep);
+          R.h.lerp(A1.h, qq); R.h.y += 0.22 * Math.sin(qq * Math.PI);
+          R.d.lerp(A1.d, qq).normalize(); R.n.lerp(A1.n, qq);
+        }
+      }
+      S[0].copy(L(0.2, 0.55, 0)).applyMatrix4(body.matrix);
+      S[1].copy(L(-0.2, 0.55, 0)).applyMatrix4(body.matrix);
+      v.subVectors(R.h, S[0]);
+      H.copy(S[0]).addScaledVector(v, Math.min(1, ARM / (v.length() || 1)));
+      // the free hand: balances, tosses, or rests on the racket's throat between points
+      if (pose.toss) set(O, -0.1, 2.05 + Math.sin(t * 5) * 0.02, 0.25);
+      else if (swinging && over) { const u = clamp01(e * 1.8); set(O, -lerp(0.1, 0.2, u), lerp(2.0, 1.0, u), lerp(0.3, 0.25, u)); }
+      else if (swinging) {
+        if (s > 0) set(O, lerp(-0.2, -0.45, e), lerp(1.2, 1.05, e), lerp(0.45, -0.1, e));
+        else set(O, lerp(0.05, 0.4, e), lerp(1.2, 1.25, e), lerp(0.3, -0.25, e));
+      } else if (prep <= 0.3 && spd < 0.3) O.copy(H).addScaledVector(R.d, 0.3);
+      else {
+        set(O, -0.4, 1.0 + Math.sin(t * 4) * 0.02 - Math.sin(st) * 0.08 * spd, 0.2);
+        if (prep > 0) { set(v, s > 0 ? -0.15 : 0.1, 1.2, s > 0 ? 0.5 : 0.35); O.lerp(v, prep); }
+      }
+      v.subVectors(O, S[1]);
+      O.copy(S[1]).addScaledVector(v, Math.min(1, ARM / (v.length() || 1)));
+      [[arms[0], H, 1], [arms[1], O, -1]].forEach(([a, hand, sd], i) => {
+        set(hint, sd * 0.6, -1, -0.2);
+        joint3(el, S[i], hand, 0.3, 0.29, hint);
+        a.tube.update(limbPts(a.pts, S[i], el, hand), 0.05, 0.038, hint.set(0, 1, 0));
+        hands[i].position.copy(hand);
+        if (i === 0) {
+          for (let k = 0; k < 4; k++) gpts[k].lerpVectors(el, hand, lerp(0.35, 0.95, k / 3));
+          gaunt.update(gpts, 0.05, 0.046, hint.set(0, 1, 0));
+        } else {
+          for (let k = 0; k < 4; k++) spts[k].lerpVectors(S[1], el, lerp(-0.1, 0.5, k / 3));
+          sleeve.update(spts, 0.07, 0.06, hint.set(0, 1, 0));
+        }
+      });
+
+      Y.copy(R.d).normalize();
+      Z.copy(R.n).addScaledVector(Y, -R.n.dot(Y));
+      if (Z.lengthSq() < 1e-4) Z.set(0, 0, 1).addScaledVector(Y, -Y.z);
+      Z.normalize();
+      X.crossVectors(Y, Z);
+      m4.makeBasis(X, Y, Z);
+      racket.quaternion.setFromRotationMatrix(m4);
+      racket.position.copy(H).addScaledVector(Y, -0.04);
+    },
+  };
+}
+
+// one of the two players as a 3D model: { root, id, update(pose, dirRx, dirFw) }
+export function buildCharacter3d(id, colors) {
+  return id === 'octopus' ? buildOctopus3d(colors) : buildPhilosopher3d(colors);
 }
