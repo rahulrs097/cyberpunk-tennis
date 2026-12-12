@@ -1,0 +1,402 @@
+// Trial (?chars=3d): the Octopus as a real 3D model in the 3D themes, in
+// place of the flat card. Built here from simple shapes in the same look as
+// the vector drawing in characters.js (purple mantle, dark visor with pink
+// eyes, teal collar and suckers, six walking tentacles and two arms) and
+// moved every frame from the same pose the card is drawn from (render.js
+// playerPose): walk cycle, ready position, backswing, ground strokes,
+// serve and smash. No bones and no model file: each tentacle is a tapered
+// tube whose points are worked out per frame, so it bends freely.
+//
+// The rooftop is baked and has no live lights, so the skin is lit by a
+// painted matcap (key light from the lamps above) with a cyan rim, like
+// the steel posts. Nothing here feeds back into the game.
+import * as THREE from 'three';
+
+const CT = window.CT;
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const easeOut = (x) => 1 - (1 - x) * (1 - x);
+const smooth = (x) => x * x * (3 - 2 * x);
+
+// Local frame of the model: rx to its right, up, fw towards the net.
+// three.js: +z is forward, so its right hand is -x.
+const L = (rx, up, fw) => new THREE.Vector3(-rx, up, fw);
+const set = (v, rx, up, fw) => v.set(-rx, up, fw);
+
+// ---------------- materials ----------------
+let matcap = null;
+function paintMatcap() {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, 128, 128);
+  const ball = g.createRadialGradient(52, 40, 4, 64, 64, 66);
+  ball.addColorStop(0, '#ffffff'); ball.addColorStop(0.35, '#c9c4d6'); ball.addColorStop(0.75, '#5d5870'); ball.addColorStop(1, '#25222f');
+  g.fillStyle = ball; g.beginPath(); g.arc(64, 64, 63, 0, Math.PI * 2); g.fill();
+  const hot = (x, y, r, c) => { const h = g.createRadialGradient(x, y, 0, x, y, r); h.addColorStop(0, c); h.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = h; g.fillRect(0, 0, 128, 128); };
+  hot(44, 28, 20, 'rgba(255,236,210,0.9)');    // the floodlight's sheen
+  hot(104, 70, 26, 'rgba(255,120,200,0.35)');  // pink lamp from the side
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+// matcap skin with vertex colours and a glowing fresnel rim (the drawing's rim light)
+function skinMat(rim, rimK = 1) {
+  matcap = matcap || paintMatcap();
+  const m = new THREE.MeshMatcapMaterial({ matcap, vertexColors: true, toneMapped: false });
+  m.onBeforeCompile = (s) => {
+    s.uniforms.rim = { value: new THREE.Color(rim).multiplyScalar(rimK) };
+    s.fragmentShader = 'uniform vec3 rim;\n' + s.fragmentShader.replace('#include <opaque_fragment>',
+      'float fr = 1.0 - abs(dot(normal, normalize(vViewPosition)));\noutgoingLight += rim * fr * fr * fr;\n#include <opaque_fragment>');
+  };
+  return m;
+}
+const glowMat = (hex, k) => new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k), toneMapped: false });
+
+// ---------------- a tapered tube, rebuilt in place each frame ----------------
+// n points along the middle; r(i) its radius; the sucker side (-normal,
+// carried along the tube) is paler, as on a real octopus arm.
+class Tube {
+  constructor(n, rad, mat, top, under) {
+    this.n = n; this.rad = rad;
+    const nv = n * rad + 1;
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3);
+    const idx = [];
+    for (let i = 0; i < n - 1; i++) {
+      for (let j = 0; j < rad; j++) {
+        const a = i * rad + j, b = i * rad + (j + 1) % rad, c = a + rad, d = b + rad;
+        idx.push(a, c, b, b, c, d);
+      }
+    }
+    const tip = n * rad;
+    for (let j = 0; j < rad; j++) idx.push((n - 1) * rad + j, tip, (n - 1) * rad + (j + 1) % rad);
+    // colour round the ring: skin on top, pale underneath
+    const A = new THREE.Color(top), B = new THREE.Color(under), c = new THREE.Color();
+    for (let i = 0; i < nv; i++) {
+      const j = i % rad, u = i === tip ? 0 : smooth(clamp01((-Math.cos(j / rad * Math.PI * 2) - 0.2) / 0.6));
+      const along = i === tip ? 1 : Math.floor(i / rad) / (n - 1);
+      c.copy(A).lerp(B, u).multiplyScalar(lerp(0.8, 1.15, along));
+      col.set([c.r, c.g, c.b], i * 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    this.mesh = new THREE.Mesh(geo, mat);
+    this.mesh.frustumCulled = false;
+    this.T = []; this.N = []; this.B = [];
+    for (let i = 0; i < n; i++) { this.T.push(new THREE.Vector3()); this.N.push(new THREE.Vector3()); this.B.push(new THREE.Vector3()); }
+  }
+  // pts: n Vector3s; r0 -> r1 radius; ref: the way the sucker side faces at the base (-N)
+  update(pts, r0, r1, ref) {
+    const { n, rad, T, N, B } = this;
+    const pos = this.mesh.geometry.attributes.position, nor = this.mesh.geometry.attributes.normal;
+    for (let i = 0; i < n; i++) T[i].subVectors(pts[Math.min(n - 1, i + 1)], pts[Math.max(0, i - 1)]).normalize();
+    N[0].copy(ref).negate().addScaledVector(T[0], ref.dot(T[0])).normalize();
+    for (let i = 1; i < n; i++) N[i].copy(N[i - 1]).addScaledVector(T[i], -N[i - 1].dot(T[i])).normalize();
+    const pa = pos.array, na = nor.array;
+    for (let i = 0; i < n; i++) {
+      B[i].crossVectors(T[i], N[i]);
+      const r = lerp(r0, r1, i / (n - 1)), p = pts[i];
+      for (let j = 0; j < rad; j++) {
+        const a = j / rad * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+        const nx = N[i].x * ca + B[i].x * sa, ny = N[i].y * ca + B[i].y * sa, nz = N[i].z * ca + B[i].z * sa;
+        const k = (i * rad + j) * 3;
+        pa[k] = p.x + nx * r; pa[k + 1] = p.y + ny * r; pa[k + 2] = p.z + nz * r;
+        na[k] = nx; na[k + 1] = ny; na[k + 2] = nz;
+      }
+    }
+    const e = pts[n - 1], k = n * rad * 3;
+    pa[k] = e.x + T[n - 1].x * r1; pa[k + 1] = e.y + T[n - 1].y * r1; pa[k + 2] = e.z + T[n - 1].z * r1;
+    na[k] = T[n - 1].x; na[k + 1] = T[n - 1].y; na[k + 2] = T[n - 1].z;
+    pos.needsUpdate = true; nor.needsUpdate = true;
+  }
+}
+
+function cubicPt(out, a, b, c, d, t) {
+  const u = 1 - t;
+  return out.set(0, 0, 0).addScaledVector(a, u * u * u).addScaledVector(b, 3 * u * u * t).addScaledVector(c, 3 * u * t * t).addScaledVector(d, t * t * t);
+}
+
+// ---------------- the racket ----------------
+function buildRacket(glow) {
+  const g = new THREE.Group();
+  const dark = new THREE.MeshBasicMaterial({ color: 0x1a1530 });
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.017, 0.3, 8), dark);
+  handle.position.y = 0.09;
+  const frame = glowMat(glow, 1.6);
+  const throatL = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.011, 0.16, 6), frame);
+  const throatR = throatL.clone();
+  throatL.position.set(-0.04, 0.3, 0); throatL.rotation.z = 0.32;
+  throatR.position.set(0.04, 0.3, 0); throatR.rotation.z = -0.32;
+  const head = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.011, 6, 32), frame);
+  head.scale.set(0.95, 1.25, 1);
+  head.position.y = 0.53;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 64;
+  const c = cv.getContext('2d');
+  c.strokeStyle = 'rgba(160,255,240,0.55)'; c.lineWidth = 1.5;
+  for (let i = 4; i < 64; i += 6) { c.beginPath(); c.moveTo(i, 0); c.lineTo(i, 64); c.moveTo(0, i); c.lineTo(64, i); c.stroke(); }
+  const strings = new THREE.Mesh(new THREE.CircleGeometry(0.13, 24), new THREE.MeshBasicMaterial({
+    map: new THREE.CanvasTexture(cv), color: new THREE.Color(glow), transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, toneMapped: false,
+  }));
+  strings.scale.copy(head.scale);
+  strings.position.copy(head.position);
+  g.add(handle, throatL, throatR, head, strings);
+  return g;
+}
+
+// ---------------- the stroke, in 3D ----------------
+// Where the racket hand is (h), the way the shaft points from it (d) and the
+// way the strings face (n), at progress e (0..1) of a stroke, in the model's
+// local frame before the shoulders turn. s = 1 for the right side.
+const K_SERVE = [
+  // e, hand (rx, up, fw), shaft
+  [0.0, [0.30, 1.20, -0.08], [0.25, -0.6, -0.8]],
+  [0.3, [0.26, 1.95, -0.20], [0.1, -1.0, -0.35]],    // trophy: racket hanging down the back
+  [0.5, [0.20, 2.45, 0.22], [0.0, 1.0, 0.3]],        // contact, high up
+  [0.75, [0.0, 1.55, 0.62], [-0.3, -0.35, 1.0]],
+  [1.0, [-0.38, 0.98, 0.28], [-0.6, -0.8, 0.15]],
+];
+const tv = new THREE.Vector3(), tw = new THREE.Vector3();
+function serveAt(e, out) {
+  let i = 0;
+  while (i < K_SERVE.length - 2 && e > K_SERVE[i + 1][0]) i++;
+  const [e0, h0, d0] = K_SERVE[i], [e1, h1, d1] = K_SERVE[i + 1];
+  const u = smooth(clamp01((e - e0) / (e1 - e0)));
+  set(out.h, lerp(h0[0], h1[0], u), lerp(h0[1], h1[1], u), lerp(h0[2], h1[2], u));
+  set(out.d, lerp(d0[0], d1[0], u), lerp(d0[1], d1[1], u), lerp(d0[2], d1[2], u)).normalize();
+  set(out.n, 0, 0.15, 1);
+  return out;
+}
+function groundAt(s, e, out) {
+  const phi = lerp(2.3, -1.6, e);                      // round the body: back, beside, across
+  const rad = 0.6 + 0.14 * Math.sin(e * Math.PI);
+  const up = 0.82 + 0.85 * e * e;                       // low through the ball, high finish
+  const sx = Math.sin(phi), cz = Math.cos(phi);
+  set(out.h, s * sx * rad, up, cz * rad);
+  // radial (outwards), and the way the hand is moving (phi falling)
+  set(tv, s * sx, 0, cz);
+  set(tw, -s * cz, 0, sx);
+  const k = lerp(-0.9, 0.7, e), lift = lerp(-0.35, 1.7, e * e);
+  out.d.copy(tv).addScaledVector(tw, k).add(tw.set(0, lift, 0)).normalize();
+  set(out.n, -s * cz, 0.1, sx);
+  return out;
+}
+function readyAt(spd, t, st, out) {
+  const bob = Math.sin(t * 6) * 0.03 * (1 - spd) + Math.sin(st) * 0.07 * spd;
+  set(out.h, 0.36, 0.98 + bob - 0.05 * spd, 0.45);
+  set(out.d, -0.45, lerp(0.85, 0.5, spd), 0.5).normalize();
+  set(out.n, 1, 0, 0.2);
+  return out;
+}
+const mk = () => ({ h: new THREE.Vector3(), d: new THREE.Vector3(), n: new THREE.Vector3() });
+const A0 = mk(), A1 = mk();
+
+// ---------------- the Octopus ----------------
+export function buildOctopus3d(colors) {
+  const c = colors;
+  const root = new THREE.Group();
+  const purple = new THREE.Color(c.main).multiplyScalar(1.25), pale = new THREE.Color('#e7b8ff');
+  const skin = skinMat(c.glow, 0.9);
+
+  // mantle: a lathe of the drawing's outline, darker towards the tentacles
+  const body = new THREE.Group();
+  root.add(body);
+  const prof = new THREE.CatmullRomCurve3([[0, -0.04], [0.2, -0.01], [0.27, 0.1], [0.33, 0.33], [0.33, 0.58], [0.27, 0.82], [0.15, 0.97], [0, 1.03]].map(([r, y]) => new THREE.Vector3(r, y, 0)));
+  const pts = prof.getPoints(28).map((p) => new THREE.Vector2(Math.max(0, p.x), p.y));
+  pts[pts.length - 1].x = 0;
+  const mg = new THREE.LatheGeometry(pts, 32);
+  {
+    const p = mg.attributes.position, col = new Float32Array(p.count * 3), hi = new THREE.Color(c.main).lerp(new THREE.Color('#ffffff'), 0.3).multiplyScalar(1.2), dk = new THREE.Color(c.dark).multiplyScalar(1.4), cc = new THREE.Color();
+    for (let i = 0; i < p.count; i++) {
+      const y = p.getY(i);
+      if (y > 0.5) cc.copy(purple).lerp(hi, (y - 0.5) / 0.53); else cc.copy(dk).lerp(purple, smooth(clamp01(y / 0.5)));
+      col.set([cc.r, cc.g, cc.b], i * 3);
+    }
+    mg.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  }
+  const mantle = new THREE.Mesh(mg, skin);
+  mantle.scale.set(1, 1, 0.9);
+  body.add(mantle);
+  // visor band across the front, with two eye lights
+  const vp = prof.getPoints(28).filter((p) => p.y > 0.29 && p.y < 0.46).map((p) => new THREE.Vector2(p.x * 1.035, p.y));
+  const visor = new THREE.Mesh(new THREE.LatheGeometry(vp, 20, -0.95, 1.9), new THREE.MeshMatcapMaterial({ matcap, color: 0x2a2140, toneMapped: false }));
+  visor.scale.copy(mantle.scale);
+  body.add(visor);
+  const eyeMat = glowMat(c.accent, 2.2);
+  const eyes = [-1, 1].map((sd) => {
+    const e = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), eyeMat);
+    e.scale.set(0.05, 0.03, 0.02);
+    body.add(e);
+    return e;
+  });
+  // the collar where the tentacles join, glowing
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.245, 0.022, 8, 40), glowMat(c.glow, 1.5));
+  collar.rotation.x = Math.PI / 2;
+  collar.scale.set(1, 0.9, 1);
+  collar.position.y = 0.03;
+  body.add(collar);
+  // pulsing chromatophore spots
+  const spotMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(c.accent), toneMapped: false, transparent: true });
+  const SPOTS = [[-0.6, 0.62, 0.02], [0.62, 0.58, 0.018], [-0.4, 0.82, 0.016], [0.42, 0.85, 0.02], [0.05, 0.93, 0.015], [-0.75, 0.22, 0.016], [0.72, 0.2, 0.018],
+    [2.6, 0.7, 0.02], [-2.5, 0.62, 0.02], [2.9, 0.9, 0.016], [-2.85, 0.86, 0.015], [2.2, 0.35, 0.018], [-2.2, 0.3, 0.016], [1.6, 0.5, 0.017], [-1.55, 0.72, 0.017]];
+  const spots = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), spotMat, SPOTS.length);
+  SPOTS.forEach(([az, y, r], i) => {
+    const rr = prof.getPoint(clamp01(y / 1.03)).x;
+    spots.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(Math.sin(az) * rr, y, Math.cos(az) * rr * 0.9), new THREE.Quaternion(), new THREE.Vector3().setScalar(r * 1.1)));
+  });
+  spots.frustumCulled = false;
+  body.add(spots);
+  // circuitry down the back: a glowing seam
+  const seam = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(prof.getPoints(20).filter((p) => p.y > 0.2 && p.y < 0.96).map((p) => new THREE.Vector3(0, p.y, -p.x * 0.9 - 0.006))), 16, 0.009, 5), glowMat(c.glow, 1.4));
+  body.add(seam);
+
+  // tentacles: six to walk on, two arms
+  const N = 12, RAD = 9;
+  const legs = [-2.75, -1.75, -0.6, 0.6, 1.75, 2.75].map((az, i) => ({ az, i, tube: new Tube(N, RAD, skin, purple, pale), pts: Array.from({ length: N }, () => new THREE.Vector3()) }));
+  const arms = [1, -1].map((s) => ({ s, tube: new Tube(N, RAD, skin, purple, pale), pts: Array.from({ length: N }, () => new THREE.Vector3()) }));
+  for (const t of [...legs, ...arms]) root.add(t.tube.mesh);
+  // glowing suckers: one instanced mesh for all of them
+  const SUCK = [0.3, 0.48, 0.66, 0.82];
+  const suckers = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), glowMat(c.glow, 1.7), legs.length * SUCK.length + arms.length * 3);
+  suckers.frustumCulled = false;
+  root.add(suckers);
+  const racket = buildRacket(c.glow);
+  root.add(racket);
+
+  // scratch
+  const v = new THREE.Vector3(), w = new THREE.Vector3(), out = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), cc = new THREE.Vector3(), d = new THREE.Vector3();
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+  const sh = [new THREE.Vector3(), new THREE.Vector3()], X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3();
+  let nS = 0;
+  const addSucker = (tube, f, r) => {
+    const i = Math.round(f * (tube.n - 1));
+    const p = tube.mesh.geometry.attributes.position, rr = lerp(0.95, 0.75, f);
+    // the ring's -N vertex (j = rad/2) is the sucker side
+    const k = (i * tube.rad + Math.floor(tube.rad / 2)) * 3;
+    v.set(p.array[k], p.array[k + 1], p.array[k + 2]);
+    m4.compose(v, q.identity(), sc.setScalar(r * rr));
+    suckers.setMatrixAt(nS++, m4);
+  };
+
+  // An arm tentacle from the shoulder to the hand, sagging under its own weight
+  function arm(t, from, to, outward) {
+    a.copy(from);
+    d.copy(to);
+    const len = a.distanceTo(d);
+    b.copy(from).add(v.copy(outward).multiplyScalar(0.18)).add(w.set(0, -0.12, 0));
+    cc.copy(to).add(w.set(0, -0.12 - len * 0.12, 0)).add(v.copy(outward).multiplyScalar(0.08));
+    for (let i = 0; i < N; i++) cubicPt(t.pts[i], a, b, cc, d, i / (N - 1));
+    t.tube.update(t.pts, 0.075, 0.03, w.set(0, -1, 0));
+  }
+
+  return {
+    root,
+    // pose: render.js playerPose; dir: running direction in the local frame (rx, fw)
+    update(pose, dirRx, dirFw) {
+      const t = pose.t, spd = pose.speed || 0, st = pose.stride != null ? pose.stride : t * 9;
+      const swinging = pose.swing >= 0;
+      const e = swinging ? easeOut(Math.min(1, pose.swing)) : 0;
+      const over = swinging && (pose.wing === 'serve' || pose.wing === 'oh');
+      const s = swinging ? (pose.wing === 'bh' ? -1 : 1) : pose.prepWing === 'bh' ? -1 : 1;
+      const prep = !swinging && !pose.toss ? clamp01(pose.prep || 0) : 0;
+      // crouch and coil, as the drawing's swingState
+      let crouch = 0, coil = 0;
+      if (swinging && !over) { crouch = 0.08 * Math.sin(e * Math.PI); coil = Math.cos(e * Math.PI); }
+      else if (swinging) crouch = e < 0.3 ? lerp(0.02, -0.05, e / 0.3) : lerp(-0.05, 0.05, (e - 0.3) / 0.7);
+      else if (pose.toss) { crouch = 0.08; coil = 0.3; }
+      else if (prep > 0) { crouch = 0.06 * prep; coil = easeOut(prep); }
+
+      // the mantle hops once a step and squashes as it lands
+      const hop = spd * 0.07 * Math.abs(Math.sin(st));
+      const sq = Math.sin(t * 2.2) * 0.02 * (1 - spd) + spd * 0.05 * Math.cos(2 * st);
+      const bottom = 0.95 - crouch * 0.8 + hop;
+      body.position.set(0, bottom, 0);
+      body.scale.set(1 + sq, 1 - sq, 1 + sq);
+      body.rotation.set(0.16 * spd * dirFw + 0.05 * crouch, -s * coil * 0.45, -0.16 * spd * dirRx, 'YXZ');
+      body.updateMatrix();
+      // eyes look where he's heading, and blink
+      const look = Math.max(-0.12, Math.min(0.12, -dirRx * spd * 0.12 + Math.sin(t * 0.7) * 0.03));
+      const blink = t % 4.3 < 0.12 ? 0.25 : 1;
+      eyes.forEach((ey, i) => {
+        const az = (i ? 0.3 : -0.3) - look, rr = prof.getPoint(0.37 / 1.03).x * 1.05;
+        ey.position.set(Math.sin(az) * rr, 0.375, Math.cos(az) * rr * 0.9);
+        ey.rotation.y = az;
+        ey.scale.y = 0.03 * blink;
+      });
+      spotMat.opacity = 0.55 + 0.35 * Math.sin(t * 3.1);
+
+      // six walking tentacles; alternate ones step together
+      nS = 0;
+      for (const L6 of legs) {
+        const { az, i } = L6;
+        const ph = st + (i % 2) * Math.PI + az * 0.3;
+        const lift = spd * 0.16 * Math.max(0, Math.sin(ph));
+        const swayK = spd * 0.26 * Math.cos(ph);
+        const wave = Math.sin(t * 2.4 + i * 1.1) * 0.04 * (1 - spd * 0.5);
+        const ox = Math.sin(az), oz = Math.cos(az);
+        // base on the mantle's rim (moves with it)
+        a.set(ox * 0.19, 0.02, oz * 0.19 * 0.9).applyMatrix4(body.matrix);
+        const reach = 0.7 + wave + crouch * 0.6;
+        // feet trail and reach along the run (three.js x is the model's left)
+        d.set(ox * reach - dirRx * swayK, lift, oz * reach + dirFw * swayK);
+        b.set(a.x + ox * 0.32, a.y - 0.08, a.z + oz * 0.32);
+        cc.set(d.x + ox * 0.06, 0.32 + lift * 0.5, d.z + oz * 0.06);
+        const P = L6.pts;
+        for (let k = 0; k < N - 2; k++) cubicPt(P[k], a, b, cc, d, k / (N - 3));
+        // the tip flicks outwards along the ground
+        P[N - 2].set(d.x + ox * 0.07, d.y + 0.012, d.z + oz * 0.07);
+        P[N - 1].set(d.x + ox * 0.11, d.y + 0.05 + Math.abs(wave) * 0.4, d.z + oz * 0.11);
+        L6.tube.update(P, 0.1, 0.017, w.set(0, -1, 0));
+        for (const f of SUCK) addSucker(L6.tube, f, 0.026);
+      }
+
+      // racket hand and its racket
+      const R = A0;
+      if (swinging && over) serveAt(pose.wing === 'oh' ? 0.15 + 0.85 * e : e, R);
+      else if (swinging) groundAt(s, e, R);
+      else if (pose.toss) { set(R.h, 0.32, 1.22 + Math.sin(t * 5) * 0.015, -0.06); set(R.d, 0.25, -0.6, -0.8).normalize(); set(R.n, 0, 0.15, 1); }
+      else {
+        readyAt(spd, t, st, R);
+        if (prep > 0) {
+          groundAt(s, 0, A1);
+          const qq = easeOut(prep);
+          R.h.lerp(A1.h, qq); R.h.y += 0.22 * Math.sin(qq * Math.PI);
+          R.d.lerp(A1.d, qq).normalize(); R.n.lerp(A1.n, qq);
+        }
+      }
+      // the free arm: balances, points at the ball, tosses
+      const off = out;
+      if (pose.toss) set(off, -0.1, 2.0 + Math.sin(t * 5) * 0.02, 0.28);
+      else if (swinging && over) { const u = clamp01(e * 1.8); set(off, -lerp(0.1, 0.2, u), lerp(2.0, 1.0, u), lerp(0.3, 0.25, u)); }
+      else if (swinging) {
+        if (s > 0) set(off, lerp(-0.2, -0.5, e), lerp(1.15, 1.0, e), lerp(0.5, -0.15, e));
+        else set(off, lerp(0.05, 0.45, e), lerp(1.15, 1.2, e), lerp(0.35, -0.25, e));
+      } else {
+        set(off, -0.48 - 0.05 * spd, 0.92 + Math.sin(t * 4) * 0.03 - Math.sin(st) * 0.08 * spd, 0.12);
+        if (prep > 0) { set(v, s > 0 ? -0.15 : 0.1, 1.15, s > 0 ? 0.55 : 0.4); off.lerp(v, prep); }
+      }
+      // shoulders turn with the mantle
+      sh[0].set(-0.24, 0.22, 0.02).applyMatrix4(body.matrix);
+      sh[1].set(0.24, 0.22, 0.02).applyMatrix4(body.matrix);
+      arm(arms[0], sh[0], R.h, w.set(-1, 0, 0.3).normalize().clone());
+      arm(arms[1], sh[1], off, w.set(1, 0, 0.3).normalize().clone());
+      for (const t2 of arms) for (const f of [0.45, 0.65, 0.85]) addSucker(t2.tube, f, 0.02);
+      suckers.count = nS;
+      suckers.instanceMatrix.needsUpdate = true;
+
+      // the racket: handle in the hand, shaft along d, strings facing n
+      Y.copy(R.d).normalize();
+      Z.copy(R.n).addScaledVector(Y, -R.n.dot(Y));
+      if (Z.lengthSq() < 1e-4) Z.set(0, 0, 1).addScaledVector(Y, -Y.z);
+      Z.normalize();
+      X.crossVectors(Y, Z);
+      m4.makeBasis(X, Y, Z);
+      racket.quaternion.setFromRotationMatrix(m4);
+      racket.position.copy(R.h).addScaledVector(Y, -0.04);
+    },
+  };
+}

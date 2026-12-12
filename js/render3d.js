@@ -16,6 +16,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { buildOctopus3d } from './octo3d.js';
 
 const CT = window.CT;
 const V = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
@@ -29,6 +30,15 @@ const LEVELS = [{ dpr: 1, bloom: false, small: true }, { dpr: 1, bloom: true, sa
 const MAX = { dpr: 2, bloom: true, samples: 4 };
 // ?3d=plain: the simple lit scenery instead of the baked rooftop
 const PLAIN = /[?&]3d=plain\b/.test(location.search);
+// Trial: the Octopus as a 3D model instead of a card. ?chars=3d turns it on
+// (and remembers it), ?chars=flat back off.
+const CHARS3D = (() => {
+  const m = /[?&]chars=(3d|flat)\b/.exec(location.search);
+  try {
+    if (m) localStorage.setItem('ct.chars3d', m[1] === '3d' ? '1' : '0');
+    return localStorage.getItem('ct.chars3d') === '1';
+  } catch (e) { return !!m && m[1] === '3d'; }
+})();
 // The baked rooftop (made in Blender: art/rooftop-bake/). Its light is in
 // the textures, so it needs no live lights.
 const BAKED = 'models/rooftop/';
@@ -1116,18 +1126,30 @@ function buildPlayer(scene, LAMPS) {
   scene.add(card, shadow, ring);
   const q = new THREE.Quaternion();
   let drawn = -1e9;
+  let model = null;   // the 3D Octopus (trial, ?chars=3d)
   return {
     card, tex,
     refresh() { drawn = -1e9; },
     update(r, g, p, hidden, cam) {
       card.visible = shadow.visible = ring.visible = casts[0].pivot.visible = casts[1].pivot.visible = !hidden;
+      const as3d = CHARS3D && p.ch.id === 'octopus';
+      if (as3d && !model) { model = buildOctopus3d(p.ch.colors); scene.add(model.root); }
+      if (model) model.root.visible = as3d && !hidden;
       if (hidden) return;
       const R = CT.R2D;
       const pos = R.proj(r, p.x, p.y, 0);
       const pose = R.playerPose(r, g, p, pos.behind ? { x: 0, y: 0, s: 1 } : pos);
+      if (as3d) {
+        card.visible = false;
+        const f = p.fwd || 1, run = p.moving ? 1 : 0;
+        model.root.position.copy(V(p.x, p.y, 0));
+        model.root.rotation.y = f > 0 ? Math.PI : 0;
+        model.root.scale.setScalar(R.SPRITE_SCALE);
+        model.update(pose, run * (p.dirX || 0) * f, run * (p.dirY || 0) * f);
+      }
       // the drawing (and its upload) at 30 fps; the card still moves every frame
       const t = performance.now();
-      if (t - drawn >= 30) {
+      if (!as3d && t - drawn >= 30) {
         drawn = t;
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, cv.width, cv.height);
