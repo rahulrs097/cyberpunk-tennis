@@ -1354,8 +1354,8 @@ test('i lob you too: a lob hit off their lob that wins the point', () => {
 test('match achievements: demolition, the machine, servebot, pushed to the limit', () => {
   const CT = loadEngine();
   // plays one set: `serve` and `rally` say how each of our points is won
-  const play = ({ won = 6, winners = 0, aces = 0, ue = 0, unreturned = 0, returned = 0 }) => {
-    const t = CT.createAchievementTracker(0, 'club');
+  const play = ({ won = 6, winners = 0, aces = 0, ue = 0, unreturned = 0, returned = 0, mode = 'pro' }) => {
+    const t = CT.createAchievementTracker(0, mode);
     const earned = [];
     const pt = (d) => { const r = t.point({ result: 'point', shots: 4, tiebreak: false, games: [0, 0], ...d }); earned.push(...r.earned); return r; };
     for (let i = 0; i < winners; i++) pt({ winner: 0, text: 'Winner', server: 1 });
@@ -1376,4 +1376,6 @@ test('match achievements: demolition, the machine, servebot, pushed to the limit
   assert.deepEqual(play({ ue: 1, aces: 1, unreturned: 1, returned: 1 }), ['servebot'], '2 of 3 unreturned');
   assert.deepEqual(play({ ue: 1, unreturned: 1, returned: 1 }), ['limit'], 'half is not more than half');
   assert.deepEqual(play({ ue: 1, won: 3, unreturned: 3 }), [], 'only for a win');
+  assert.deepEqual(play({ winners: 25, mode: 'club' }), [], 'Pro only');
+  assert.deepEqual(play({ ue: 1, aces: 1, unreturned: 1, returned: 1, mode: 'online' }), [], 'not online either');
 });

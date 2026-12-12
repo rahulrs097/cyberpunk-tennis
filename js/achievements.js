@@ -29,10 +29,10 @@
     { id: 'tentacle', name: 'The Tentacle', desc: 'Hit a winner from outside the court, past the sideline', char: 'octopus' },
     { id: 'thought', name: 'The Thought', desc: 'Hit a forehand, a backhand, a volley and a smash in one rally, and win it with a winner', char: 'philosopher' },
     { id: 'lobBack', name: 'I Lob You Too', desc: 'Lob a lob back for a winner' },
-    { id: 'demolition', name: 'Demolition', desc: 'Hit 25 winners in one match' },
-    { id: 'machine', name: 'The Machine', desc: 'Win a match without an unforced error' },
-    { id: 'servebot', name: 'Servebot', desc: 'Win a match with more than half your serves unreturned' },
-    { id: 'limit', name: 'Pushed to the Limit', desc: 'Win a match without a single winner or ace' },
+    { id: 'demolition', name: 'Demolition', desc: 'Hit 25 winners in one match', pro: true },
+    { id: 'machine', name: 'The Machine', desc: 'Win a match without an unforced error', pro: true },
+    { id: 'servebot', name: 'Servebot', desc: 'Win a match with more than half your serves unreturned', pro: true },
+    { id: 'limit', name: 'Pushed to the Limit', desc: 'Win a match without a single winner or ace', pro: true },
     { id: 'goldenSet', name: 'Golden Set', desc: 'Win a match without losing a single point', pro: true },
   ];
   const BY_ID = Object.fromEntries(ACHIEVEMENTS.map((a) => [a.id, a]));
