@@ -2,10 +2,14 @@
 // the tutorial, VR), so it can be installed as an app. Online matches still
 // need the network; the relay's WebSockets never come through here.
 //
-// Fresh first: every file is asked of the network (revalidated, so an
-// unchanged file costs a 304) and the cache is only the fallback when
-// offline. A new build is therefore what loads as soon as there's a
-// connection, with nothing to bump. VERSION only needs a change if the
+// Saved copy first (Rahul, 2026-12-13: "since everything is downloaded it
+// should run snappy"): the game opens from the files kept here, with no
+// wait on the network, and the network is only asked for a file that
+// isn't kept yet. New builds come in the background: the page asks the
+// server which build is live (main.js checkBuild) and compares it with
+// the build kept here (BUILD_KEY, answered at sw-build); when they differ
+// it asks for `update` below, which downloads the whole new build here
+// before the page reloads into it. VERSION only needs a change if the
 // list of files below does, to start a clean cache.
 const VERSION = 'ct-2';
 const SHELL = [
@@ -40,7 +44,12 @@ const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
     const cache = await caches.open(VERSION);
-    await cache.addAll(SHELL.map((p) => new Request(new URL(p, self.registration.scope), { cache: 'reload' })));
+    // (which build these files are: asked first, so a release landing
+    // half-way through is caught by the next check rather than missed)
+    const v = await liveBuild();
+    // the shell, and the 3D files already kept, so they all match
+    await refresh(cache, await keptUrls(cache));
+    if (v) await cache.put(BUILD_KEY, buildResponse(v));
     await self.skipWaiting();
   })());
 });
@@ -52,16 +61,6 @@ self.addEventListener('activate', (e) => {
   })());
 });
 
-// Slow connections. On a weak signal a request can hang for many seconds
-// before it fails, and the game used to wait for each file in turn, with
-// the start-up loader spinning. Now the page itself waits at most
-// SLOW_MS for the network: then the copy kept here opens it, and every
-// file that page asks for comes from here too, so the build stays whole.
-// (The network's answer still lands in the cache when it comes, and the
-// new-build check brings in anything newer once the page is up.)
-const SLOW_MS = 2500;
-const offlinePages = new Set();   // ids of pages opened from the cache
-
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -69,46 +68,37 @@ self.addEventListener('fetch', (e) => {
   if (url.origin === self.location.origin) {
     if (url.pathname.includes('/room/') || url.pathname.endsWith('/sw.js')) return;
     if (url.pathname.endsWith('/version') || url.pathname.endsWith('/where')) return;
-    e.respondWith(freshFirst(req, e));
+    if (req.url.split('?')[0] === BUILD_KEY) { e.respondWith(keptBuild()); return; }
+    e.respondWith(savedFirst(req));
   } else if (FONT_HOSTS.includes(url.hostname)) {
     e.respondWith(cachedFirst(req));
   }
 });
 
-async function freshFirst(req, e) {
+async function savedFirst(req) {
   const cache = await caches.open(VERSION);
   const nav = req.mode === 'navigate';
   // the page is one file whatever its query (?ping, ?lag=200)
   const key = nav ? new URL('./', self.registration.scope).href : req;
-  const keep = nav || SHELL_URLS.has(stripSearch(req.url)) || LAZY.test(new URL(req.url).pathname);
-  // a page that was opened from the cache gets its files from the cache
-  if (!nav && offlinePages.has(e.clientId)) {
-    const hit = await cache.match(key, { ignoreSearch: true });
-    if (hit) return hit;
-  }
-  const net = fetch(req, { cache: 'no-cache' }).then(async (res) => {
-    if (res.ok && keep) await cache.put(key, res.clone());
-    return res;
-  });
-  if (!nav) {
-    try { return await net; } catch (err) {
-      const hit = await cache.match(key, { ignoreSearch: true });
-      if (hit) return hit;
-      throw err;
-    }
-  }
-  // the page: the network if it answers within SLOW_MS, else the copy here
-  let timer;
-  const slow = new Promise((res) => { timer = setTimeout(res, SLOW_MS, 'slow'); });
-  const first = await Promise.race([net.then((r) => r, () => 'failed'), slow]);
-  clearTimeout(timer);
-  if (first !== 'slow' && first !== 'failed') return first;
   const hit = await cache.match(key, { ignoreSearch: true });
-  if (!hit) return net;
-  if (e.resultingClientId) offlinePages.add(e.resultingClientId);
-  // (let the network's answer still land in the cache for next time)
-  e.waitUntil(net.catch(() => {}));
-  return hit;
+  if (hit) return hit;
+  const res = await fetch(req, { cache: 'no-cache' });
+  if (res.ok && (nav || SHELL_URLS.has(stripSearch(req.url)) || LAZY.test(new URL(req.url).pathname))) await cache.put(key, res.clone());
+  return res;
+}
+
+// The build the kept files are, as /version named it when they came in.
+const BUILD_KEY = new URL('sw-build', self.registration.scope).href;
+const buildResponse = (v) => new Response(JSON.stringify({ v }), { headers: { 'content-type': 'application/json' } });
+async function keptBuild() {
+  const hit = await (await caches.open(VERSION)).match(BUILD_KEY);
+  return hit || buildResponse(null);
+}
+async function liveBuild() {
+  try {
+    const res = await fetch(new URL('version', self.registration.scope), { cache: 'no-store' });
+    return res.ok ? (await res.json()).v || null : null;
+  } catch (e) { return null; }
 }
 
 async function cachedFirst(req) {
@@ -127,59 +117,71 @@ async function cachedFirst(req) {
 // opens at once and works offline. Any file failing (the connection gone)
 // stops it, and the old build carries on as it was.
 self.addEventListener('message', (e) => {
-  if (e.data && e.data.t === 'update') e.waitUntil(update(e.source));
+  if (e.data && e.data.t === 'update') e.waitUntil(update(e.source, e.data.v));
 });
 
-async function update(client) {
+async function update(client, v) {
   const say = (m) => { if (client) client.postMessage(Object.assign({ t: 'update' }, m)); };
   try {
     const cache = await caches.open(VERSION);
-    const old = await cache.keys();
-    const urls = [...SHELL_URLS, ...old.map((r) => r.url).filter((u) => LAZY.test(new URL(u).pathname))];
-    // each file weighed by its old copy's size (a guess where there is none)
-    // so the bar moves with the bytes: the 3D textures dwarf the scripts
-    const weight = await Promise.all(urls.map(async (u) => {
-      const hit = await cache.match(u);
-      return Math.max(4e3, (hit && +hit.headers.get('content-length')) || 3e4);
-    }));
-    const total = weight.reduce((a, b) => a + b, 0), got = weight.map(() => 0);
-    let last = 0;
-    const tell = (force) => {
-      const now = Date.now();
-      if (!force && now - last < 100) return;
-      last = now;
-      say({ p: Math.min(1, got.reduce((a, b) => a + b, 0) / total) });
-    };
-    tell(true);
-    let next = 0;
-    const one = async (i) => {
-      const res = await fetch(urls[i], { cache: 'no-cache' });
-      if (!res.ok) throw new Error(urls[i] + ' ' + res.status);
-      const len = +res.headers.get('content-length') || 0, parts = [];
-      let n = 0;
-      if (res.body) {
-        const rd = res.body.getReader();
-        for (;;) {
-          const { done, value } = await rd.read();
-          if (done) break;
-          parts.push(value); n += value.length;
-          got[i] = Math.min(weight[i], weight[i] * n / (len || Math.max(n * 2, weight[i])));
-          tell();
-        }
-      }
-      // (the body is already unzipped, so it mustn't still say it's zipped)
-      const head = new Headers(res.headers);
-      head.delete('content-encoding'); head.delete('content-length');
-      await cache.put(urls[i], new Response(new Blob(parts), { status: res.status, statusText: res.statusText, headers: head }));
-      got[i] = weight[i];
-      tell();
-    };
-    // four at a time
-    await Promise.all([0, 1, 2, 3].map(async () => { while (next < urls.length) await one(next++); }));
+    await refresh(cache, await keptUrls(cache), (p) => say({ p }));
+    // (only now are the kept files the new build)
+    if (v) await cache.put(BUILD_KEY, buildResponse(v));
     say({ p: 1, done: true });
   } catch (err) {
     say({ failed: true });
   }
+}
+
+// the page's own files, and the 3D files this phone has used
+async function keptUrls(cache) {
+  const old = await cache.keys();
+  return [...SHELL_URLS, ...old.map((r) => r.url).filter((u) => LAZY.test(new URL(u).pathname))];
+}
+
+// Fetch these files afresh into the cache, four at a time, telling
+// progress(0-1) how far it has got. Throws if any fails.
+async function refresh(cache, urls, progress) {
+  // each file weighed by its old copy's size (a guess where there is none)
+  // so the bar moves with the bytes: the 3D textures dwarf the scripts
+  const weight = await Promise.all(urls.map(async (u) => {
+    const hit = await cache.match(u);
+    return Math.max(4e3, (hit && +hit.headers.get('content-length')) || 3e4);
+  }));
+  const total = weight.reduce((a, b) => a + b, 0), got = weight.map(() => 0);
+  let last = 0;
+  const tell = (force) => {
+    const now = Date.now();
+    if (!force && now - last < 100) return;
+    last = now;
+    if (progress) progress(Math.min(1, got.reduce((a, b) => a + b, 0) / total));
+  };
+  tell(true);
+  let next = 0;
+  const one = async (i) => {
+    const res = await fetch(urls[i], { cache: 'no-cache' });
+    if (!res.ok) throw new Error(urls[i] + ' ' + res.status);
+    const len = +res.headers.get('content-length') || 0, parts = [];
+    let n = 0;
+    if (res.body) {
+      const rd = res.body.getReader();
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        parts.push(value); n += value.length;
+        got[i] = Math.min(weight[i], weight[i] * n / (len || Math.max(n * 2, weight[i])));
+        tell();
+      }
+    }
+    // (the body is already unzipped, so it mustn't still say it's zipped)
+    const head = new Headers(res.headers);
+    head.delete('content-encoding'); head.delete('content-length');
+    await cache.put(urls[i], new Response(new Blob(parts), { status: res.status, statusText: res.statusText, headers: head }));
+    got[i] = weight[i];
+    tell();
+  };
+  // four at a time
+  await Promise.all([0, 1, 2, 3].map(async () => { while (next < urls.length) await one(next++); }));
 }
 
 function stripSearch(u) { const x = new URL(u); x.search = ''; x.hash = ''; return x.href; }
