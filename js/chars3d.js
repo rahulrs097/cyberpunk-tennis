@@ -221,15 +221,48 @@ function buildOctopus3d(colors) {
   const mantle = new THREE.Mesh(mg, skin);
   mantle.scale.set(1, 1, 0.9);
   body.add(mantle);
-  // visor band across the front, with two eye lights
-  const vp = prof.getPoints(28).filter((p) => p.y > 0.29 && p.y < 0.46).map((p) => new THREE.Vector2(p.x * 1.035, p.y));
-  const visor = new THREE.Mesh(new THREE.LatheGeometry(vp, 20, -0.95, 1.9), new THREE.MeshMatcapMaterial({ matcap, color: 0x2a2140, toneMapped: false }));
-  visor.scale.copy(mantle.scale);
-  body.add(visor);
+  // A point on the mantle's skin at height y, round by az (0 = front),
+  // pushed out by off along the surface (the lathe is 0.9 deep front to back)
+  const radAt = (y) => {
+    for (let i = 1; i < pts.length; i++) {
+      const p0 = pts[i - 1], p1 = pts[i];
+      if (y >= p0.y && y <= p1.y) return lerp(p0.x, p1.x, (y - p0.y) / (p1.y - p0.y || 1));
+    }
+    return 0;
+  };
+  const onSkin = (out, y, az, off) => {
+    const r = radAt(y) + off;
+    return out.set(Math.sin(az) * r, y, Math.cos(az) * r * 0.9);
+  };
+  // the visor: a dark oval lying on the skin across the front, as in the
+  // drawing (0.47 m wide, 0.16 m tall), with the two eye lights inside it
+  const VY = 0.375, VAZ = 0.72, VH = 0.08;
+  {
+    const RINGS = 6, SEG = 28, pos = [], idx = [], v3 = new THREE.Vector3();
+    pos.push(...onSkin(v3, VY, 0, 0.006).toArray());
+    for (let k = 1; k <= RINGS; k++) {
+      for (let j = 0; j < SEG; j++) {
+        const th = j / SEG * Math.PI * 2, rho = k / RINGS;
+        pos.push(...onSkin(v3, VY + Math.sin(th) * rho * VH, Math.cos(th) * rho * VAZ, 0.006).toArray());
+      }
+    }
+    for (let j = 0; j < SEG; j++) idx.push(0, 1 + j, 1 + (j + 1) % SEG);
+    for (let k = 1; k < RINGS; k++) {
+      for (let j = 0; j < SEG; j++) {
+        const a0 = 1 + (k - 1) * SEG + j, a1 = 1 + (k - 1) * SEG + (j + 1) % SEG, b0 = a0 + SEG, b1 = a1 + SEG;
+        idx.push(a0, b0, a1, a1, b0, b1);
+      }
+    }
+    const vg = new THREE.BufferGeometry();
+    vg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    vg.setIndex(idx);
+    vg.computeVertexNormals();
+    const visor = new THREE.Mesh(vg, new THREE.MeshMatcapMaterial({ matcap, color: 0x231a38, toneMapped: false, side: THREE.DoubleSide }));
+    body.add(visor);
+  }
   const eyeMat = glowMat(c.accent, 2.2);
-  const eyes = [-1, 1].map((sd) => {
+  const eyes = [-1, 1].map(() => {
     const e = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), eyeMat);
-    e.scale.set(0.05, 0.03, 0.02);
     body.add(e);
     return e;
   });
@@ -320,13 +353,14 @@ function buildOctopus3d(colors) {
       body.rotation.set(0.16 * spd * dirFw + 0.05 * crouch, -s * coil * 0.45, -0.16 * spd * dirRx, 'YXZ');
       body.updateMatrix();
       // eyes look where he's heading, and blink
-      const look = Math.max(-0.12, Math.min(0.12, -dirRx * spd * 0.12 + Math.sin(t * 0.7) * 0.03));
+      const look = Math.max(-0.18, Math.min(0.18, -dirRx * spd * 0.18 + Math.sin(t * 0.7) * 0.04));
       const blink = t % 4.3 < 0.12 ? 0.25 : 1;
       eyes.forEach((ey, i) => {
-        const az = (i ? 0.3 : -0.3) - look, rr = prof.getPoint(0.37 / 1.03).x * 1.05;
-        ey.position.set(Math.sin(az) * rr, 0.375, Math.cos(az) * rr * 0.9);
-        ey.rotation.y = az;
-        ey.scale.y = 0.03 * blink;
+        // (inside the visor: 0.09 m either side of its middle, as drawn)
+        const az = (i ? 0.29 : -0.29) - look;
+        onSkin(ey.position, VY, az, 0.01);
+        ey.rotation.y = Math.atan2(Math.sin(az), Math.cos(az) * 0.9);
+        ey.scale.set(0.048, 0.03 * blink, 0.012);
       });
       spotMat.opacity = 0.55 + 0.35 * Math.sin(t * 3.1);
 
@@ -430,7 +464,7 @@ function limbPts(pts, a, j, c) {
 function buildPhilosopher3d(colors) {
   const c = colors;
   const root = new THREE.Group();
-  const SKIN = new THREE.Color('#d49a74').multiplyScalar(1.15), HAIR = new THREE.Color('#3a2418'), BEARD = new THREE.Color('#47301f');
+  const SKIN = new THREE.Color('#d49a74').multiplyScalar(1.15), HAIR = new THREE.Color('#d6dae3'), BEARD = new THREE.Color('#bcc1cc');   // silver (Rahul)
   const skin = skinMat(c.glow, 0.35);
   const cloth = skinMat(c.glow, 0.5);
   const flat = (col) => { const m = new THREE.MeshMatcapMaterial({ matcap, color: col, toneMapped: false, side: THREE.DoubleSide }); return m; };
