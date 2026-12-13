@@ -2063,6 +2063,9 @@
     $('courtPill').textContent = 'Court: ' + THEME_NAME[value];
     CT.setTheme(renderer, value);
     updateRain();
+    // settings that only a 3D theme uses are greyed out under the others
+    document.querySelectorAll('[data-storm]').forEach((b) => { b.disabled = value !== 'rain'; });
+    document.querySelectorAll('[data-models]').forEach((b) => { b.disabled = value === 'cyberpunk'; });
   }
 
   function setStorm(on) {

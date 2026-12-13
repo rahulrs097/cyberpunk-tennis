@@ -292,6 +292,10 @@
   .seg.toggles button[aria-pressed="true"]::after { content: 'On'; }
   .seg.toggles button[aria-pressed="false"]::after { content: 'Off'; }
   .seg.toggles button[aria-pressed="false"] { color: var(--muted); }
+  /* (not used by the chosen theme: greyed out, and says which theme it's for) */
+  .seg.toggles button:disabled { opacity: 0.35; }
+  .seg.toggles button[data-storm]:disabled::after { content: 'Rain 3D'; }
+  .seg.toggles button[data-models]:disabled::after { content: '3D themes'; }
   .seg.tabs button { min-height: 44px; font-size: 12px; letter-spacing: 0.02em; padding: 0 2px; min-width: 0; }
   /* five graphics levels: each button only as wide as its word */
   .seg.tabs.gfx { gap: 5px; }
