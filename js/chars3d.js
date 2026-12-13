@@ -657,7 +657,8 @@ class Motion {
     // ---- the feet ----
     const cy = Math.cos(this.hipYaw), sy = Math.sin(this.hipYaw);
     const stance = 0.17 + crouch * 0.6 + (this.split > 0 ? 0.06 : 0);
-    const lead = 0.16;
+    // (feet land just ahead of the body, not out in front of it)
+    const lead = 0.04;
     const want0 = [0, 1].map((i) => {
       const sd = i ? -1 : 1;   // 0: right foot, 1: left
       let x = out.shift.x - sd * stance * cy + vl.x * lead, z = out.shift.z + sd * stance * sy + vl.z * lead + (i ? 0.03 : -0.03);
@@ -674,11 +675,12 @@ class Motion {
     if (this.split > 0.29 && !F.some((f) => f.air)) {
       F.forEach((f, i) => { f.air = true; f.t = 0; f.dur = 0.24; f.h = 0.05; f.from.copy(f.w); });
     }
-    const dur = Math.max(0.13, 0.27 - spdW * 0.025), h = Math.min(0.16, 0.06 + spdW * 0.02);
+    // quicker, shorter steps the faster he goes, as a tennis player does
+    const dur = Math.max(0.11, 0.24 - spdW * 0.028), h = Math.min(0.13, 0.05 + spdW * 0.016);
     const errs = F.map((f, i) => Math.hypot(f.w.x - want0[i].x, f.w.z - want0[i].z) / scale);
-    const thr = spdW > 0.3 ? 0.05 : 0.11;
+    const thr = spdW > 0.3 ? 0.04 : 0.1;
     const airborne = F.filter((f) => f.air);
-    const canStart = airborne.length === 0 || (airborne.length === 1 && airborne[0].t > 0.5 && spdW > 2.5);
+    const canStart = airborne.length === 0 || (airborne.length === 1 && airborne[0].t > 0.35 && spdW > 1.5);
     if (canStart) {
       const i = errs[0] >= errs[1] ? 0 : 1;
       const f = F[i];
