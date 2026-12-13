@@ -657,28 +657,40 @@ class Motion {
     // ---- the feet ----
     const cy = Math.cos(this.hipYaw), sy = Math.sin(this.hipYaw);
     const stance = 0.17 + crouch * 0.6 + (this.split > 0 ? 0.06 : 0);
-    // (feet land just ahead of the body, not out in front of it)
-    const lead = 0.04;
-    const want0 = [0, 1].map((i) => {
+    const spdW = v;
+    // Running forwards: long strides, each foot landing ahead of the body and
+    // pushing off behind it. Backwards and sideways: short quick steps.
+    const vlen = Math.hypot(vl.x, vl.z);
+    const fwdness = vlen > 0.2 ? clamp01(vl.z / vlen) : 0;
+    const stride = Math.min(0.9, 0.3 + 0.12 * spdW);
+    const reachAhead = fwdness * stride * 0.45;
+    const ux = vlen > 0.2 ? vl.x / vlen : 0, uz = vlen > 0.2 ? vl.z / vlen : 0;
+    const neutral = [0, 1].map((i) => {
       const sd = i ? -1 : 1;   // 0: right foot, 1: left
-      let x = out.shift.x - sd * stance * cy + vl.x * lead, z = out.shift.z + sd * stance * sy + vl.z * lead + (i ? 0.03 : -0.03);
+      let x = out.shift.x - sd * stance * cy + vl.x * 0.04 * (1 - fwdness), z = out.shift.z + sd * stance * sy + vl.z * 0.04 * (1 - fwdness) + (i ? 0.03 : -0.03);
       if (lungeTo && ((s > 0) === (i === 0))) { x = lungeTo.x; z = lungeTo.z; }
-      return root.localToWorld(new THREE.Vector3(x, 0, z));
+      return new THREE.Vector3(x, 0, z);
     });
+    const want0 = neutral.map((n) => root.localToWorld(n.clone()));
+    const land = neutral.map((n) => root.localToWorld(n.clone().add(this.tw2.set(ux * reachAhead, 0, uz * reachAhead))));
     const F = this.feet;
-    if (!this.ready || F.some((f, i) => f.w.distanceTo(want0[i]) > 2.5 * scale)) {
+    // a jump in place (a new point, or a reposition): the feet come along at once
+    const rp = root.position;
+    const jumped = this.lastRoot && Math.hypot(rp.x - this.lastRoot.x, rp.z - this.lastRoot.z) > 0.5;
+    this.lastRoot = (this.lastRoot || new THREE.Vector3()).copy(rp);
+    if (!this.ready || jumped || F.some((f, i) => f.w.distanceTo(want0[i]) > 1.6 * scale)) {
       F.forEach((f, i) => { f.w.copy(want0[i]); f.air = false; });
       this.ready = true;
     }
-    const spdW = v;
     // the split step: both feet off the ground together, landing wider
     if (this.split > 0.29 && !F.some((f) => f.air)) {
-      F.forEach((f, i) => { f.air = true; f.t = 0; f.dur = 0.24; f.h = 0.05; f.from.copy(f.w); });
+      F.forEach((f) => { f.air = true; f.t = 0; f.dur = 0.24; f.h = 0.05; f.from.copy(f.w); });
     }
-    // quicker, shorter steps the faster he goes, as a tennis player does
-    const dur = Math.max(0.11, 0.24 - spdW * 0.028), h = Math.min(0.13, 0.05 + spdW * 0.016);
+    const short = Math.max(0.11, 0.24 - spdW * 0.028);
+    const long = spdW > 0.5 ? Math.max(0.13, Math.min(0.32, stride * scale / spdW * 0.9)) : short;
+    const dur = lerp(short, long, fwdness), h = Math.min(0.13, 0.05 + spdW * 0.016);
     const errs = F.map((f, i) => Math.hypot(f.w.x - want0[i].x, f.w.z - want0[i].z) / scale);
-    const thr = spdW > 0.3 ? 0.04 : 0.1;
+    const thr = spdW > 0.3 ? lerp(0.04, stride * 0.5, fwdness) : 0.1;
     const airborne = F.filter((f) => f.air);
     const canStart = airborne.length === 0 || (airborne.length === 1 && airborne[0].t > 0.35 && spdW > 1.5);
     if (canStart) {
@@ -690,12 +702,19 @@ class Motion {
       let lift = 0;
       if (f.air) {
         f.t = Math.min(1, f.t + dt / f.dur);
-        // aim a little past where it should be, as a runner does
-        f.w.lerpVectors(f.from, want0[i], smooth(f.t));
+        f.w.lerpVectors(f.from, land[i], smooth(f.t));
         lift = f.h * Math.sin(Math.PI * f.t);
         if (f.t >= 1) f.air = false;
       }
       const loc = root.worldToLocal(this.tw.copy(f.w));
+      // never further from the hips than the leg can reach: a foot left
+      // behind is dragged along rather than stretching the leg
+      const dx = loc.x - out.shift.x, dz = loc.z - out.shift.z, dd = Math.hypot(dx, dz), MAXR = 0.6;
+      if (dd > MAXR) {
+        loc.x = out.shift.x + dx * MAXR / dd; loc.z = out.shift.z + dz * MAXR / dd;
+        f.w.copy(root.localToWorld(this.tw2.set(loc.x, 0, loc.z)));
+        if (f.air) f.from.copy(f.w);
+      }
       const o = out.feet[i];
       o.x = loc.x; o.z = loc.z; o.lift = lift; o.yaw = this.hipYaw + (i ? 0.12 : -0.12);
     });
