@@ -701,7 +701,7 @@ class Motion {
     // (a sprinting tennis player takes about 3.5-4 steps a second; the stride
     // grows with speed to match, and the back heel lifts to reach it)
     const stride = Math.min(1.15, Math.max(0.3, spdW / 3.8 / scale));
-    const reachAhead = fwdness * stride * 0.45;
+    const reachAhead = fwdness * stride * 0.2;
     const ux = vlen > 0.2 ? vl.x / vlen : 0, uz = vlen > 0.2 ? vl.z / vlen : 0;
     const neutral = [0, 1].map((i) => {
       const sd = i ? -1 : 1;   // 0: right foot, 1: left
@@ -735,7 +735,11 @@ class Motion {
     if (canStart) {
       const i = errs[0] >= errs[1] ? 0 : 1;
       const f = F[i];
-      if (!f.air && errs[i] > thr) { f.air = true; f.t = 0; f.dur = dur; f.h = h; f.from.copy(f.w); f.to.copy(land[i]); }
+      // (running, a foot lifts only once the body is over the other one, so
+      // both feet are never out in front of it)
+      const o = F[1 - i], ol = root.worldToLocal(this.tw.copy(o.w));
+      const otherAhead = spdW > 1 && fwdness > 0.4 && !o.air && ((ol.x - out.shift.x) * ux + (ol.z - out.shift.z) * uz) > 0.06;
+      if (!f.air && errs[i] > thr && !otherAhead) { f.air = true; f.t = 0; f.dur = dur; f.h = h; f.from.copy(f.w); f.to.copy(land[i]); }
     }
     F.forEach((f, i) => {
       let lift = 0;
