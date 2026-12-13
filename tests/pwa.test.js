@@ -40,8 +40,16 @@ test('the manifest makes the game installable', () => {
 test('a new build is downloaded before the reload, with a loader on the menu', () => {
   const sw = read('sw.js'), main = read('js/main.js'), html = read('index.html');
   assert.match(sw, /addEventListener\('message'[\s\S]*t === 'update'/, 'sw.js answers the page\'s update message');
-  assert.match(main, /postMessage\(\{ t: 'update' \}\)/, 'main.js asks the service worker to fetch the new build');
+  assert.match(main, /postMessage\(\{ t: 'update'[,}]/, 'main.js asks the service worker to fetch the new build');
   assert.match(main, /if \(!newBuild \|\| !fetched/, 'the page reloads only once the new build is in');
   assert.match(html, /id="update"[^>]*role="status"/, 'the loader is announced');
   assert.match(html, /#update \{[^}]*pointer-events: none/, 'the loader never blocks a touch');
+});
+
+test('the app opens from its saved copy and checks for a new build in the background', () => {
+  const sw = read('sw.js'), main = read('js/main.js');
+  const saved = /async function savedFirst[\s\S]*?\n}/.exec(sw)[0];
+  assert.ok(saved.indexOf('cache.match') < saved.indexOf('fetch('), 'the saved copy is used before the network');
+  assert.match(sw, /BUILD_KEY, buildResponse\(v\)/, 'the service worker remembers which build it keeps');
+  assert.match(main, /fetch\('sw-build'/, 'the page compares the live build with the one it opened');
 });
