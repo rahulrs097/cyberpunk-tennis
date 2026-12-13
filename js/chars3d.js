@@ -900,8 +900,9 @@ function buildPhilosopher3d(colors) {
         hip.set(body.position.x - side * 0.1 * cy, M.hipY - 0.02, body.position.z + side * 0.1 * sy);
         const f = M.feet[i];
         foot.set(f.x, ANKLE + f.lift, f.z);
-        // knee forward (the way the foot points) and a little out
-        hint.set(Math.sin(f.yaw) - side * 0.35 * Math.cos(f.yaw), 0, Math.cos(f.yaw) + side * 0.35 * Math.sin(f.yaw));
+        // knee straight forward, the way the hips face (barely out at all, so
+        // it never bows sideways, e.g. backpedalling, seen from the front)
+        hint.set(Math.sin(M.hipYaw) - side * 0.06 * Math.cos(M.hipYaw), 0.15, Math.cos(M.hipYaw) + side * 0.06 * Math.sin(M.hipYaw));
         joint3(knee, hip, foot, THIGH, SHIN, hint);
         for (let k = 0; k < 6; k++) { l.tp[k].lerpVectors(hip, knee, k / 5); l.sp[k].lerpVectors(knee, foot, k / 5); }
         l.thigh.update(l.tp, thighR, 0, hint.set(0, 0, -1));
