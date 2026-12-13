@@ -87,7 +87,8 @@ class Tube {
     this.T = []; this.N = []; this.B = [];
     for (let i = 0; i < n; i++) { this.T.push(new THREE.Vector3()); this.N.push(new THREE.Vector3()); this.B.push(new THREE.Vector3()); }
   }
-  // pts: n Vector3s; r0 -> r1 radius; ref: the way the sucker side faces at the base (-N)
+  // pts: n Vector3s; r0 -> r1 radius (or r0 a function of 0..1 along); ref:
+  // the way the sucker side faces at the base (-N)
   update(pts, r0, r1, ref) {
     const { n, rad, T, N, B } = this;
     const pos = this.mesh.geometry.attributes.position, nor = this.mesh.geometry.attributes.normal;
@@ -97,7 +98,7 @@ class Tube {
     const pa = pos.array, na = nor.array;
     for (let i = 0; i < n; i++) {
       B[i].crossVectors(T[i], N[i]);
-      const r = lerp(r0, r1, i / (n - 1)), p = pts[i];
+      const r = typeof r0 === 'function' ? r0(i / (n - 1)) : lerp(r0, r1, i / (n - 1)), p = pts[i];
       for (let j = 0; j < rad; j++) {
         const a = j / rad * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
         const nx = N[i].x * ca + B[i].x * sa, ny = N[i].y * ca + B[i].y * sa, nz = N[i].z * ca + B[i].z * sa;
@@ -106,6 +107,7 @@ class Tube {
         na[k] = nx; na[k + 1] = ny; na[k + 2] = nz;
       }
     }
+    if (typeof r0 === 'function') r1 = r0(1);
     const e = pts[n - 1], k = n * rad * 3;
     pa[k] = e.x + T[n - 1].x * r1; pa[k + 1] = e.y + T[n - 1].y * r1; pa[k + 2] = e.z + T[n - 1].z * r1;
     na[k] = T[n - 1].x; na[k + 1] = T[n - 1].y; na[k + 2] = T[n - 1].z;
@@ -505,13 +507,33 @@ function buildPhilosopher3d(colors) {
   head.add(leaves);
 
   // limbs
-  const legs = [1, -1].map((s) => ({ s, thigh: new Tube(10, 10, skin, SKIN, SKIN), greave: new Tube(4, 8, glowMat(c.accent, 1.4), white, white), pts: Array.from({ length: 10 }, () => new THREE.Vector3()), g: Array.from({ length: 4 }, () => new THREE.Vector3()) }));
+  // legs: a thigh and a shin, each straight, with a knee and a calf, a
+  // glowing greave down the shin and a sandal on a real foot
+  const pts6 = () => Array.from({ length: 6 }, () => new THREE.Vector3());
+  const legs = [1, -1].map((s) => ({ s, thigh: new Tube(6, 12, skin, SKIN, SKIN), shin: new Tube(6, 12, skin, SKIN, SKIN), greave: new Tube(4, 10, glowMat(c.accent, 1.4), white, white), tp: pts6(), sp: pts6(), g: Array.from({ length: 4 }, () => new THREE.Vector3()) }));
+  const kneeGeo = solid(new THREE.SphereGeometry(1, 12, 8), SKIN);
+  const knees = legs.map(() => { const m = new THREE.Mesh(kneeGeo, skin); m.scale.setScalar(0.052); root.add(m); return m; });
   const sandMat = flat(new THREE.Color('#5a3820'));
-  const sandals = legs.map(() => { const m = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 6), sandMat); m.scale.set(0.055, 0.03, 0.1); root.add(m); return m; });
+  const strapMat = flat(new THREE.Color('#8a5c34'));
+  const sandals = legs.map(() => {
+    const g = new THREE.Group();
+    const foot = new THREE.Mesh(solid(new THREE.SphereGeometry(1, 14, 8), SKIN), skin);
+    foot.scale.set(0.045, 0.032, 0.105); foot.position.set(0, 0.034, 0.055);
+    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.018, 0.25), sandMat);
+    sole.position.set(0, 0.009, 0.05);
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.008, 5, 16), strapMat);
+    strap.position.set(0, 0.05, 0.08); strap.rotation.x = 0.5; strap.scale.set(1, 0.75, 1);
+    g.add(foot, sole, strap);
+    root.add(g);
+    return g;
+  });
+  const THIGH = 0.44, SHIN = 0.42, ANKLE = 0.075;
+  const thighR = (u) => lerp(0.078, 0.054, u);
+  const shinR = (u) => 0.042 + 0.016 * Math.sin(Math.PI * Math.min(1, u * 1.6)) * (1 - u * 0.4) - 0.008 * u;   // the calf
   const arms = [1, -1].map((s) => ({ s, tube: new Tube(10, 10, skin, SKIN, SKIN), pts: Array.from({ length: 10 }, () => new THREE.Vector3()) }));
   const gaunt = new Tube(4, 8, glowMat(c.accent, 1.4), white, white), gpts = Array.from({ length: 4 }, () => new THREE.Vector3());
   const sleeve = new Tube(4, 10, cloth, white, white), spts = Array.from({ length: 4 }, () => new THREE.Vector3());
-  for (const l of legs) root.add(l.thigh.mesh, l.greave.mesh);
+  for (const l of legs) root.add(l.thigh.mesh, l.shin.mesh, l.greave.mesh);
   for (const a of arms) root.add(a.tube.mesh);
   root.add(gaunt.mesh, sleeve.mesh);
   const hands = [0, 1].map(() => { const m = new THREE.Mesh(solid(new THREE.SphereGeometry(1, 10, 8), SKIN), skin); m.scale.setScalar(0.045); root.add(m); return m; });
@@ -539,7 +561,8 @@ function buildPhilosopher3d(colors) {
 
       // hips: athletic crouch, a bounce per step
       const bounce = spd * 0.05 * Math.abs(Math.sin(st));
-      const hipY = 0.93 - 0.05 * (1 - spd) - crouch + bounce;
+      // (an athletic stance: knees always a little bent)
+      const hipY = 0.87 - 0.04 * (1 - spd) - crouch * 1.3 + bounce;
       body.position.set(Math.sin(t * 1.6) * 0.008 * (1 - spd), hipY, 0);
       body.rotation.set(0.14 * spd * dirFw + 0.06 * crouch, -s * coil * 0.55, -0.12 * spd * dirRx, 'YXZ');
       body.updateMatrix();
@@ -550,16 +573,20 @@ function buildPhilosopher3d(colors) {
       // legs: two bones, knees forward and a little out, feet stepping along the run
       legs.forEach((l, i) => {
         const ph = st + (i ? Math.PI : 0);
-        hip.set(-l.s * 0.09, 0, 0).applyMatrix4(body.matrix);
-        const sway = spd * 0.22 * Math.cos(ph), lift = spd * 0.15 * Math.max(0, Math.sin(ph));
-        set(foot, l.s * (0.15 + crouch * 0.6) + dirRx * sway, 0.035 + lift, 0.02 + dirFw * sway);
-        set(hint, l.s * 0.3, 0, 1);
-        joint3(knee, hip, foot, 0.47, 0.47, hint);
-        l.thigh.update(limbPts(l.pts, hip, knee, foot), 0.072, 0.045, hint.set(0, 0, -1));
-        for (let k = 0; k < 4; k++) l.g[k].lerpVectors(knee, foot, lerp(0.3, 0.82, k / 3));
-        l.greave.update(l.g, 0.056, 0.05, hint.set(0, 0, -1));
-        sandals[i].position.set(foot.x, 0.03 + lift * 0.9, foot.z + 0.03);
-        sandals[i].rotation.set(lift * 2, 0, 0);
+        hip.set(-l.s * 0.1, 0, 0).applyMatrix4(body.matrix);
+        const sway = spd * 0.26 * Math.cos(ph), lift = spd * 0.17 * Math.max(0, Math.sin(ph));
+        set(foot, l.s * (0.17 + crouch * 0.8) + dirRx * sway, ANKLE + lift, dirFw * sway);
+        set(hint, l.s * 0.35, 0, 1);
+        joint3(knee, hip, foot, THIGH, SHIN, hint);
+        for (let k = 0; k < 6; k++) { l.tp[k].lerpVectors(hip, knee, k / 5); l.sp[k].lerpVectors(knee, foot, k / 5); }
+        l.thigh.update(l.tp, thighR, 0, hint.set(0, 0, -1));
+        l.shin.update(l.sp, shinR, 0, hint.set(0, 0, -1));
+        knees[i].position.copy(knee);
+        for (let k = 0; k < 4; k++) l.g[k].lerpVectors(knee, foot, lerp(0.22, 0.8, k / 3));
+        l.greave.update(l.g, (u) => shinR(lerp(0.22, 0.8, u)) + 0.008, 0, hint.set(0, 0, -1));
+        // the foot rolls off the toe as it lifts
+        sandals[i].position.set(foot.x, lift, foot.z);
+        sandals[i].rotation.set(-lift * 1.8, l.s * -0.12, 0);
       });
 
       // racket hand (the stroke, held within arm's reach) and its racket
