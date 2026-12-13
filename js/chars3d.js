@@ -327,10 +327,15 @@ function buildOctopus3d(colors) {
     t.tube.update(t.pts, 0.075, 0.03, w.set(0, -1, 0));
   }
 
+  // the racket meeting the real ball and the turn come from Motion (below),
+  // as for the Philosopher; his tentacles keep their own walk
+  const mo = new Motion(1.37);
+  const REACH = 1.25;   // a tentacle arm reaches further than a human one
   return {
     root, id: 'octopus',
     // pose: render.js playerPose; dir: running direction in the local frame (rx, fw)
-    update(pose, dirRx, dirFw) {
+    update(pose, dirRx, dirFw, info) {
+      const M = info ? mo.step(pose, root, info, REACH) : null;
       const t = pose.t, spd = pose.speed || 0, st = pose.stride != null ? pose.stride : t * 9;
       const swinging = pose.swing >= 0;
       const e = swinging ? easeOut(Math.min(1, pose.swing)) : 0;
@@ -343,6 +348,7 @@ function buildOctopus3d(colors) {
       else if (swinging) crouch = e < 0.3 ? lerp(0.02, -0.05, e / 0.3) : lerp(-0.05, 0.05, (e - 0.3) / 0.7);
       else if (pose.toss) { crouch = 0.08; coil = 0.3; }
       else if (prep > 0) { crouch = 0.06 * prep; coil = easeOut(prep); }
+      if (M) crouch = M.crouch;
 
       // the mantle hops once a step and squashes as it lands
       const hop = spd * 0.07 * Math.abs(Math.sin(st));
@@ -350,7 +356,7 @@ function buildOctopus3d(colors) {
       const bottom = 0.95 - crouch * 0.8 + hop;
       body.position.set(0, bottom, 0);
       body.scale.set(1 + sq, 1 - sq, 1 + sq);
-      body.rotation.set(0.16 * spd * dirFw + 0.05 * crouch, -s * coil * 0.45, -0.16 * spd * dirRx, 'YXZ');
+      body.rotation.set(0.16 * spd * dirFw + 0.05 * crouch, M ? M.torsoYaw * 0.55 : -s * coil * 0.45, -0.16 * spd * dirRx, 'YXZ');
       body.updateMatrix();
       // eyes look where he's heading, and blink
       const look = Math.max(-0.18, Math.min(0.18, -dirRx * spd * 0.18 + Math.sin(t * 0.7) * 0.04));
@@ -417,12 +423,23 @@ function buildOctopus3d(colors) {
       // shoulders turn with the mantle
       sh[0].set(-0.24, 0.22, 0.02).applyMatrix4(body.matrix);
       sh[1].set(0.24, 0.22, 0.02).applyMatrix4(body.matrix);
+      if (M) {
+        // the racket where the stroke meets the ball, within a tentacle's reach
+        v.subVectors(M.hand, sh[0]);
+        R.h.copy(sh[0]).addScaledVector(v, Math.min(1, REACH / (v.length() || 1)));
+        if (!M.offOnRacket) off.copy(M.off);
+      }
       arm(arms[0], sh[0], R.h, w.set(-1, 0, 0.3).normalize().clone());
       arm(arms[1], sh[1], off, w.set(1, 0, 0.3).normalize().clone());
       for (const t2 of arms) for (const f of [0.45, 0.65, 0.85]) addSucker(t2.tube, f, 0.02);
       suckers.count = nS;
       suckers.instanceMatrix.needsUpdate = true;
 
+      if (M) {
+        racket.quaternion.copy(M.q);
+        racket.position.copy(R.h).addScaledVector(M.shaft, -0.04);
+        return;
+      }
       // the racket: handle in the hand, shaft along d, strings facing n
       Y.copy(R.d).normalize();
       Z.copy(R.n).addScaledVector(Y, -R.n.dot(Y));
