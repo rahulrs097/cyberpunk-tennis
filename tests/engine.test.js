@@ -1379,3 +1379,26 @@ test('match achievements: demolition, the machine, servebot, pushed to the limit
   assert.deepEqual(play({ winners: 25, mode: 'club' }), [], 'Pro only');
   assert.deepEqual(play({ ue: 1, aces: 1, unreturned: 1, returned: 1, mode: 'online' }), [], 'not online either');
 });
+
+test("opponent stats: a tracker for side 1 counts their points, aces and double faults, and the record keeps them apart", () => {
+  const CT = loadEngine();
+  const m = CT.createMatch(1);
+  const me = CT.createAchievementTracker(0, 'club'), them = CT.createAchievementTracker(1, 'club');
+  const rec = { earned: {}, stats: {} };
+  // side 1 serves: ace, double fault, ace, winner (them), winner (me)
+  for (const [w, text] of [[1, 'Ace'], [0, 'Double fault'], [1, 'Ace'], [1, 'Winner'], [0, 'Winner']]) {
+    const server = CT.currentServer(m);
+    assert.equal(server, 1);
+    const result = CT.awardPoint(m, w);
+    const d = { winner: w, text, result, server, shots: text === 'Winner' ? 4 : 1, tiebreak: false, games: m.games.slice() };
+    CT.recordAchievements(rec, me.point(d), 'club');
+    CT.recordOppStats(rec, them.point(d), 'club');
+  }
+  const t = them.state().totals, u = me.state().totals;
+  assert.equal(t.points, 3); assert.equal(t.aces, 2); assert.equal(t.doubleFaults, 1); assert.equal(t.winners, 1);
+  assert.equal(u.points, 2); assert.equal(u.aces, 0); assert.equal(u.winners, 1);
+  const o = CT.oppStats(rec, 'club'), s = CT.achievementStats(rec, 'club');
+  assert.equal(o.aces, 2); assert.equal(o.points, 3); assert.equal(s.aces, 0); assert.equal(s.points, 2);
+  assert.equal(CT.oppStats(rec, 'all').aces, 2);
+  assert.equal(CT.oppStats(rec, 'pro').aces, 0);
+});

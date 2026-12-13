@@ -2271,11 +2271,16 @@
         ctx.fillText(text, CT.clamp(c.cx, half, r.W - half), y);
       };
       line(v.prompt, 900, u * 0.075, c.cy - u * 0.12);
+      // the pause menu's score, between the title and the choices
+      if (v.score) { ctx.shadowBlur = 0; ctx.fillStyle = PAL.ball; line(v.score, 600, u * 0.04, c.cy - u * 0.065); ctx.shadowBlur = 12; ctx.fillStyle = '#eae6ff'; }
       if (v.sub) {
         ctx.shadowBlur = 0;
         ctx.fillStyle = '#9d95c9';
         // below the settings row when there is one
-        line(v.sub, 500, u * 0.045, c.cy + u * (v.menu && v.menu.items.some((it) => it.row === 1) ? 0.28 : 0.16));
+        const y = c.cy + u * (v.menu && v.menu.items.some((it) => it.row === 1) ? 0.28 : 0.16);
+        line(v.sub, 500, u * 0.045, y);
+        // and the match stats under it
+        if (v.stats) { ctx.fillStyle = PAL.ball; line(v.stats, 600, u * 0.04, y + u * 0.07); }
       }
     }
     ctx.restore();

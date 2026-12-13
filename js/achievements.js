@@ -212,7 +212,8 @@
 
   // ---------------- saved record ----------------
   // { earned: { id: { n: times earned, at: first earned (ms since 1970) } },
-  //   stats: { all | chill | club | pro | online: STAT_KEYS } }
+  //   stats: { all | chill | club | pro | online: STAT_KEYS },
+  //   opp: the same for your opponents (no played/won/streaks; kept since 2026-12-13) }
   const KEY = 'ct.achievements';
   const STAT_KEYS = ['played', 'won', 'streak', 'bestStreak', 'games', 'points', 'aces', 'doubleFaults', 'winners', 'unforcedErrors', 'longestRally', 'fastestServe'];
   const blankStats = () => Object.fromEntries(STAT_KEYS.map((k) => [k, 0]));
@@ -223,13 +224,15 @@
     if (!v || typeof v !== 'object') v = {};
     if (!v.earned || typeof v.earned !== 'object') v.earned = {};
     if (!v.stats || typeof v.stats !== 'object') v.stats = {};
+    if (!v.opp || typeof v.opp !== 'object') v.opp = {};
     return v;
   }
   function save(rec) {
     try { localStorage.setItem(KEY, JSON.stringify(rec)); } catch (e) { /* storage is optional */ }
   }
-  function statsFor(rec, mode) {
-    const s = rec.stats[mode] || (rec.stats[mode] = {});
+  function statsFor(rec, mode, opp) {
+    const all = opp ? rec.opp || (rec.opp = {}) : rec.stats;
+    const s = all[mode] || (all[mode] = {});
     for (const k of STAT_KEYS) if (typeof s[k] !== 'number') s[k] = 0;
     return s;
   }
@@ -259,12 +262,23 @@
     if (changed) save(rec);
     return fresh;
   }
+  // The same for the opponent's tracker (`side` the other player): only its
+  // stats, no achievements or results.
+  function recordOpp(rec, res, mode) {
+    let changed = false;
+    for (const s of [statsFor(rec, 'all', true), statsFor(rec, mode, true)]) {
+      for (const k in res.stats || {}) { s[k] += res.stats[k]; changed = true; }
+      for (const k in res.best || {}) if (res.best[k] > s[k]) { s[k] = res.best[k]; changed = true; }
+    }
+    if (changed) save(rec);
+  }
 
   // ---------------- match history ----------------
   // Finished matches, newest first, saved under 'ct.history' (the last
   // HISTORY_MAX of them). Each is { at (ms since 1970), mode (CPU level id
   // or 'online'), me, opp (character ids), won, games: [ours, theirs],
-  // tiebreak: [ours, theirs] or null, totals: this match's stats }.
+  // tiebreak: [ours, theirs] or null, totals: this match's stats,
+  // oppTotals: the opponent's (from 2026-12-13 on) }.
   // A match that was quit before the end isn't in it.
   const HISTORY_KEY = 'ct.history', HISTORY_MAX = 50;
   function loadHistory() {
@@ -286,5 +300,7 @@
   CT.createAchievementTracker = createTracker;
   CT.loadAchievements = load;
   CT.recordAchievements = record;
+  CT.recordOppStats = recordOpp;
   CT.achievementStats = (rec, mode) => (rec.stats[mode] ? statsFor(rec, mode) : blankStats());
+  CT.oppStats = (rec, mode) => (rec.opp && rec.opp[mode] ? statsFor(rec, mode, true) : blankStats());
 })();
