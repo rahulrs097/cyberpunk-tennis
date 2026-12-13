@@ -291,6 +291,12 @@
   #pauseMenu .sheet { margin: auto auto 0; }
   #pauseMenu .btns { flex-direction: column; }
   #pauseScore { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .hist .vs-stats { margin: 0 10px 10px; width: calc(100% - 20px); }
+  .vs-stats { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .vs-stats th, .vs-stats td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: center; }
+  .vs-stats th:first-child { text-align: left; font-weight: 400; color: var(--muted); }
+  .vs-stats td { font: 700 15px var(--display); color: var(--ink); width: 26%; }
+  .vs-stats tr:first-child th { font: 700 11px var(--ui); letter-spacing: 0.08em; text-transform: uppercase; color: var(--cyan); border-bottom-color: var(--cyan); }
   /* Back stays in reach at the foot of a long list */
   .btns.sticky { position: sticky; bottom: 0; padding: 10px 0 2px; background: linear-gradient(to bottom, rgba(5, 4, 12, 0), rgba(5, 4, 12, 0.96) 35%); }
   .ach { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
@@ -559,7 +565,7 @@
       <button data-stats="pro" aria-pressed="false">Pro</button>
       <button data-stats="online" aria-pressed="false">Online</button>
     </div>
-    <dl class="stats" id="statList"></dl>
+    <table class="vs-stats" id="statList"></table>
     <div class="label">Match history</div>
     <p class="lede" id="histEmpty">No matches here yet.</p>
     <ul class="ach hist" id="histList"></ul>
@@ -685,7 +691,7 @@
   <div class="sheet">
     <div class="title"><b id="pauseTitle">Paused</b></div>
     <p class="lede" id="pauseScore"></p>
-    <dl class="end-stats" id="pauseStats" hidden></dl>
+    <table class="vs-stats" id="pauseStats" hidden></table>
     <p class="lede" id="pauseNote" hidden>An online match can't pause: play carries on behind this menu.</p>
     <div class="seg toggles">
       <button data-auto aria-pressed="true">Automove</button>

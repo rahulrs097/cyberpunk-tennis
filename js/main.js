@@ -82,6 +82,8 @@
   // match in progress (none in the tutorial)
   const ach = CT.loadAchievements();
   let tracker = null;
+  // the same for your opponent, only for the pause menu's stats table
+  let oppTracker = null;
   // New players get a "start here" card for the tutorial on the menu, a
   // ghost finger on their serves and a tip between points. That stops once
   // the tutorial is done or a match is finished ('ct.seen').
@@ -690,12 +692,13 @@
   function track(type, d) {
     if (!tracker || (type !== 'point' && type !== 'hit' && type !== 'parked')) return;
     const res = tracker[type](d);
+    if (oppTracker) CT.recordOppStats(ach, oppTracker[type](d), tracker.mode);
     const fresh = CT.recordAchievements(ach, res, tracker.mode);
     achNew.push(...fresh);
     if (res.over) lastTotals = res.over.totals;
     if (res.over && game) {
       CT.addHistory({ at: Date.now(), mode: tracker.mode, me: game.players[me].ch.id, opp: game.players[1 - me].ch.id,
-        won: res.over.won, games: res.over.games, tiebreak: res.over.tiebreak, totals: res.over.totals });
+        won: res.over.won, games: res.over.games, tiebreak: res.over.tiebreak, totals: res.over.totals, oppTotals: oppTracker && oppTracker.state().totals });
     }
     if (res.earned.includes('rocket')) achData.rocket = { kmh: res.best.fastestServe };
     const show = res.earned.filter((id) => fresh.includes(id) || !CT.achievement(id).common);
@@ -781,26 +784,26 @@
   // score and stats so far (why: me, opp, lost or replaced). A CPU match
   // quit from the pause menu stays saved to resume, so it only retires
   // when a new match replaces it; an online one retires when it's left.
-  function retiredEntry(why, mode, myId, oppId, m, side, totals) {
+  function retiredEntry(why, mode, myId, oppId, m, side, totals, oppTotals) {
     if (!m || m.over || !totals || !totals.played) return;
     const o = 1 - side, inGame = m.tiebreak || m.points[0] + m.points[1];
     CT.addHistory({ at: Date.now(), mode, me: myId, opp: oppId, won: false, retired: why,
       games: [m.games[side], m.games[o]], tiebreak: null,
-      score: inGame ? (m.tiebreak ? [m.points[side], m.points[o]] : [CT.pointLabel(m, side), CT.pointLabel(m, o)]) : null, totals });
+      score: inGame ? (m.tiebreak ? [m.points[side], m.points[o]] : [CT.pointLabel(m, side), CT.pointLabel(m, o)]) : null, totals, oppTotals });
   }
   function retireMatch(why) {
-    if (tracker && game && !tut) retiredEntry(why, tracker.mode, game.players[me].ch.id, game.players[1 - me].ch.id, game.match, me, tracker.state().totals);
-    tracker = null;
+    if (tracker && game && !tut) retiredEntry(why, tracker.mode, game.players[me].ch.id, game.players[1 - me].ch.id, game.match, me, tracker.state().totals, oppTracker && oppTracker.state().totals);
+    tracker = null; oppTracker = null;
   }
   function retireSaved() {
     const s = loadSaved();
-    if (s) retiredEntry('replaced', s.level, s.p0, s.p1, s.game.match, 0, s.tracker && s.tracker.totals);
+    if (s) retiredEntry('replaced', s.level, s.p0, s.p1, s.game.match, 0, s.tracker && s.tracker.totals, s.oppTracker && s.oppTracker.totals);
   }
 
   function saveMatch() {
     if (game.match.over) { clearSaved(); return; }
     const s = { p0: game.players[0].ch.id, p1: game.players[1].ch.id, level: savedLevel,
-      game: CT.saveGameState(game), tracker: tracker && tracker.state() };
+      game: CT.saveGameState(game), tracker: tracker && tracker.state(), oppTracker: oppTracker && oppTracker.state() };
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) { /* storage is optional */ }
   }
   function clearSaved() {
@@ -833,7 +836,7 @@
     // you're who you were in the saved match, so Rematch keeps it too
     pickChar(s.p0);
     beginMatch({ p0: s.p0, p1: s.p1, control: ['human', 'cpu'], autoMove: [autoMove, false], ...CT.levelOpts(s.level),
-      resume: s.game, trackerState: s.tracker, mode: s.level });
+      resume: s.game, trackerState: s.tracker, oppTrackerState: s.oppTracker, mode: s.level });
   }
 
   function endMatch(winner) {
@@ -1682,7 +1685,7 @@
     tut = null;
     canSave = false;
     showSaved();
-    tracker = null;
+    tracker = null; oppTracker = null;
     achQueue = [];
     $('lobby').hidden = true;
     CT.Music.setPlaying(false);
@@ -1838,6 +1841,7 @@
     // refreshed below once it exists. The host also forwards every event.
     let g = null;
     tracker = tut || cfg.drill ? null : CT.createAchievementTracker(me, net ? 'online' : cfg.mode || level, cfg.trackerState, cfg['p' + me]);
+    oppTracker = tracker && CT.createAchievementTracker(1 - me, tracker.mode, cfg.oppTrackerState, cfg['p' + (1 - me)]);
     achQueue = []; achNew = [];
     g = CT.createGame({ ...cfg, firstServer: cfg.firstServer === 1 ? 1 : 0, onEvent: (t, d) => {
       if (!g || game !== g) return;
@@ -2028,6 +2032,31 @@
     updateRain();
   }
 
+  // A table of you against them: rows of [label, yours, theirs]; a row
+  // without theirs (a shared or a you-only number) spans both columns.
+  function vsTable(tb, them, rows) {
+    tb.textContent = '';
+    const tr = (cells, head) => {
+      const row = document.createElement('tr');
+      cells.forEach((c, i) => {
+        const cell = document.createElement(head || !i ? 'th' : 'td');
+        cell.textContent = c;
+        if (cells.length === 2 && i === 1) cell.colSpan = 2;
+        row.append(cell);
+      });
+      tb.append(row);
+    };
+    tr(['', 'You', them], true);
+    for (const r of rows) tr(r[2] === undefined ? r.slice(0, 2) : r);
+  }
+  // one match's rows (t: your totals, u: theirs, if known)
+  function matchStatRows(t, u) {
+    const them = (k, f) => (u ? (f ? f(u[k]) : u[k] || 0) : '–');
+    const kmh = (v) => (v ? v + ' km/h' : '–');
+    return [['Points won', t.points || 0, them('points')], ['Winners', t.winners || 0, them('winners')], ['Unforced errors', t.unforcedErrors || 0, them('unforcedErrors')],
+      ['Aces', t.aces || 0, them('aces')], ['Double faults', t.doubleFaults || 0, them('doubleFaults')],
+      ['Fastest serve', kmh(t.fastestServe), them('fastestServe', kmh)], ['Longest rally', t.longestRally ? t.longestRally + ' shots' : '–']];
+  }
   let pauseStatsLine = '';   // the pause menu's stats, for the headset
   let quitArmed = 0;   // when Quit was first tapped in an online match
   function setPaused(v) {
@@ -2038,21 +2067,15 @@
       const m = game.match, o = 1 - me, name = (side) => (side === me ? 'You' : (net && net.opp && net.opp.name) || game.players[side].ch.name);
       const pts = m.tiebreak || m.points[0] + m.points[1] ? ' · ' + CT.pointLabel(m, me) + '–' + CT.pointLabel(m, o) : '';
       $('pauseScore').textContent = tut && tut.practice ? `Practice: ${tut.practice.title} · ${tut.made} of ${tut.tried} made` : tut ? `Lesson ${tut.i + 1} of ${LESSONS.length}: ${LESSONS[tut.i].title}` : `${name(me)} ${m.games[me]}–${m.games[o]} ${name(o)}${pts}`;
-      // this match's numbers so far (yours), as on the end screen
-      const t = !tut && tracker && tracker.state().totals, dl = $('pauseStats');
-      dl.textContent = '';
-      dl.hidden = !t;
+      // this match's numbers so far, you against them, a row per stat
+      const t = !tut && tracker && tracker.state().totals, u = t && oppTracker && oppTracker.state().totals;
+      $('pauseStats').hidden = !t;
       pauseStatsLine = '';
       if (t) {
-        const rows = [['Points', t.played ? t.points + '/' + t.played : '–'], ['Winners', t.winners], ['Errors', t.unforcedErrors], ['Aces', t.aces],
-          ['Dbl faults', t.doubleFaults], ['Rally', t.longestRally || '–'], ['Serve', t.fastestServe || '–']];
-        for (const [k, v] of rows) {
-          const box = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
-          dt.textContent = k; dd.textContent = v;
-          box.append(dt, dd); dl.append(box);
-        }
-        // (the headset has room for one line)
-        pauseStatsLine = rows.slice(0, 4).map(([k, v]) => k.toUpperCase() + ' ' + v).join(' · ');
+        const rows = matchStatRows(t, u);
+        vsTable($('pauseStats'), name(o), rows);
+        // (the headset has room for one line: you–them)
+        pauseStatsLine = rows.slice(0, 4).map(([k, a, b]) => k.replace('Unforced errors', 'Errors').replace('Points won', 'Points').toUpperCase() + ' ' + a + '–' + b).join(' · ');
       }
       $('pauseTitle').textContent = net ? 'Menu' : 'Paused';
       $('pauseNote').hidden = !net;
@@ -2142,10 +2165,12 @@
   // ---------------- achievements screen ----------------
   // Unlocked achievements come first; locked ones follow, greyed out, with
   // how to earn them.
+  // [label, yours, theirs (none: spans both columns)]
   const STAT_ROWS = [['Matches', (s) => s.played], ['Won', (s) => s.won + (s.played ? ' (' + Math.round(100 * s.won / s.played) + '%)' : '')],
-    ['Win streak', (s) => s.streak], ['Best streak', (s) => s.bestStreak], ['Games won', (s) => s.games], ['Points won', (s) => s.points],
-    ['Aces', (s) => s.aces], ['Double faults', (s) => s.doubleFaults], ['Winners', (s) => s.winners], ['Unforced errors', (s) => s.unforcedErrors], ['Longest rally', (s) => s.longestRally ? s.longestRally + ' shots' : '–'],
-    ['Fastest serve', (s) => s.fastestServe ? s.fastestServe + ' km/h' : '–']];
+    ['Win streak', (s) => s.streak], ['Best streak', (s) => s.bestStreak], ['Games won', (s) => s.games, (o) => o.games], ['Points won', (s) => s.points, (o) => o.points],
+    ['Aces', (s) => s.aces, (o) => o.aces], ['Double faults', (s) => s.doubleFaults, (o) => o.doubleFaults], ['Winners', (s) => s.winners, (o) => o.winners],
+    ['Unforced errors', (s) => s.unforcedErrors, (o) => o.unforcedErrors], ['Longest rally', (s) => s.longestRally ? s.longestRally + ' shots' : '–'],
+    ['Fastest serve', (s) => s.fastestServe ? s.fastestServe + ' km/h' : '–', (o) => o.fastestServe ? o.fastestServe + ' km/h' : '–']];
   let statMode = 'all';
   const GOLDEN = 1000;
   // The menu has separate Achievements and Stats buttons; both open this
@@ -2181,13 +2206,8 @@
   function showStats(mode) {
     statMode = mode;
     document.querySelectorAll('[data-stats]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.stats === mode)));
-    const s = CT.achievementStats(ach, mode), dl = $('statList');
-    dl.textContent = '';
-    for (const [label, f] of STAT_ROWS) {
-      const dt = document.createElement('dt'); dt.textContent = label;
-      const dd = document.createElement('dd'); dd.textContent = f(s);
-      dl.append(dt, dd);
-    }
+    const s = CT.achievementStats(ach, mode), o = CT.oppStats(ach, mode);
+    vsTable($('statList'), 'Opponents', STAT_ROWS.map(([label, f, g]) => [label, f(s), g ? g(o) : undefined]));
     showHistory(mode);
   }
   // Finished matches, newest first, for the same tab as the stats.
@@ -2223,9 +2243,7 @@
       const d = new Date(h.at);
       const info = [['Date', isNaN(d) ? '–' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })],
         ['Players', name(h.me) + ' vs ' + name(h.opp)],
-        ...(h.retired ? [['Retired', RETIRED[h.retired] || '–'], ...(h.score ? [['Game score', h.score.join('–')]] : [])] : []), ['Points won', t.played ? t.points + ' of ' + t.played : '–'],
-        ['Winners', t.winners || 0], ['Unforced errors', t.unforcedErrors || 0], ['Aces', t.aces || 0], ['Double faults', t.doubleFaults || 0],
-        ['Longest rally', t.longestRally ? t.longestRally + ' shots' : '–'], ['Fastest serve', t.fastestServe ? t.fastestServe + ' km/h' : '–']];
+        ...(h.retired ? [['Retired', RETIRED[h.retired] || '–'], ...(h.score ? [['Game score', h.score.join('–')]] : [])] : []), ['Points played', t.played || '–']];
       const dl = document.createElement('dl');
       dl.className = 'stats';
       dl.hidden = true;
@@ -2234,8 +2252,13 @@
         const dd = document.createElement('dd'); dd.textContent = v;
         dl.append(dt, dd);
       }
-      row.addEventListener('click', () => { dl.hidden = !dl.hidden; row.setAttribute('aria-expanded', String(!dl.hidden)); });
-      li.append(row, dl);
+      // then you against them (matches from before 2026-12-13 have only yours)
+      const tb = document.createElement('table');
+      tb.className = 'vs-stats';
+      tb.hidden = true;
+      vsTable(tb, name(h.opp), matchStatRows(t, h.oppTotals));
+      row.addEventListener('click', () => { dl.hidden = tb.hidden = !dl.hidden; row.setAttribute('aria-expanded', String(!dl.hidden)); });
+      li.append(row, dl, tb);
       list.append(li);
     }
     $('histEmpty').hidden = rows.length > 0;
