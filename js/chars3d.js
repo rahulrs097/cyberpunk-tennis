@@ -329,7 +329,7 @@ function buildOctopus3d(colors) {
 
   // the racket meeting the real ball and the turn come from Motion (below),
   // as for the Philosopher; his tentacles keep their own walk
-  const mo = new Motion(1.37);
+  const mo = new Motion(1.37, true);   // a two-handed backhand
   const REACH = 1.25;   // a tentacle arm reaches further than a human one
   return {
     root, id: 'octopus',
@@ -428,6 +428,8 @@ function buildOctopus3d(colors) {
         v.subVectors(M.hand, sh[0]);
         R.h.copy(sh[0]).addScaledVector(v, Math.min(1, REACH / (v.length() || 1)));
         if (!M.offOnRacket) off.copy(M.off);
+        // (two hands on the backhand)
+        if (M.grip > 0.001) off.lerp(v.copy(R.h).addScaledVector(M.shaft, 0.3), M.grip);
       }
       arm(arms[0], sh[0], R.h, w.set(-1, 0, 0.3).normalize().clone());
       arm(arms[1], sh[1], off, w.set(1, 0, 0.3).normalize().clone());
@@ -478,9 +480,13 @@ const poseFrom = (P, A) => { P.h.copy(A.h); quatOf(P.q, A.d, A.n); return P; };
 const blendPose = (out, a, b, u) => { out.h.lerpVectors(a.h, b.h, u); out.q.slerpQuaternions(a.q, b.q, u); return out; };
 
 class Motion {
-  constructor(shoulderY) {
+  // twoHanded: both hands stay on the racket through a backhand; otherwise
+  // the free hand holds the throat on the backswing and lets go to swing
+  constructor(shoulderY, twoHanded = false) {
     this.shY = shoulderY;
-    this.feet = [0, 1].map(() => ({ w: new THREE.Vector3(), from: new THREE.Vector3(), air: false, t: 0, dur: 0.2, h: 0.08 }));
+    this.twoHanded = twoHanded;
+    this.grip = 0; this.shiftS = new THREE.Vector3();
+    this.feet = [0, 1].map(() => ({ w: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), air: false, t: 0, dur: 0.2, h: 0.08 }));
     this.ready = false;
     this.lastHitter = null; this.split = 0;
     this.wing = null; this.over = false; this.locked = false;
@@ -491,7 +497,7 @@ class Motion {
     this.hipYaw = 0; this.torsoYaw = 0; this.headYaw = 0; this.runTurn = 0;
     this.out = {
       feet: [{ x: 0, z: 0, lift: 0, yaw: 0 }, { x: 0, z: 0, lift: 0, yaw: 0 }],
-      hand: new THREE.Vector3(), q: new THREE.Quaternion(), shaft: new THREE.Vector3(), off: new THREE.Vector3(), shift: new THREE.Vector3(),
+      hand: new THREE.Vector3(), q: new THREE.Quaternion(), shaft: new THREE.Vector3(), off: new THREE.Vector3(), shift: new THREE.Vector3(), grip: 0,
     };
     this.bl = new THREE.Vector3(); this.bv = new THREE.Vector3(); this.vl = new THREE.Vector3();
     this.tw = new THREE.Vector3(); this.tw2 = new THREE.Vector3();
@@ -575,7 +581,8 @@ class Motion {
     if (swinging && pose.wing) s = pose.wing === 'bh' ? -1 : 1;
     const serve = swinging ? pose.wing === 'serve' : !!pose.toss;
     const over = swinging ? (pose.wing === 'oh' || pose.wing === 'serve') : this.over && this.wing != null;
-    let coil = 0, crouch = 0, offOnRacket = false;
+    let coil = 0, crouch = 0, offOnRacket = false, grip = 0;
+    const bhGround = s < 0 && !over && !serve;
     const cur = this.cur;
     readyAt(spdN, pose.t, pose.stride != null ? pose.stride : pose.t * 9, A0);
     A0.h.y += 0.1;
@@ -589,6 +596,7 @@ class Motion {
         else if (this.wing == null) { (over ? serveAt(0.5, A1) : groundAt(s, 0.35, A1)); poseFrom(this.contact, A1); }
       }
       blendPose(cur, this.contact, this.finish, e);
+      if (bhGround && this.twoHanded) grip = 1;
       coil = over ? 0.6 * (1 - e) - 0.3 * e : -0.7 * e;
       crouch = over ? 0.04 * Math.sin(e * Math.PI) : 0.07 * Math.sin(e * Math.PI) + 0.05 * (1 - e);
     } else if (pose.toss) {
@@ -612,11 +620,13 @@ class Motion {
         const q = smooth(clamp01((0.8 - tta) / 0.42));
         blendPose(cur, this.rdy, this.back, q);
         cur.h.y += 0.15 * Math.sin(q * Math.PI);   // the loop of the backswing
+        if (bhGround) grip = 1;   // the free hand takes the racket back by its throat
         coil = q; crouch = 0.08 * q;
       } else {
         const u = smooth(clamp01(1 - Math.max(0, tta) / 0.24));
         blendPose(cur, this.back, this.contact, u);
         if (!over) cur.h.y -= 0.12 * Math.sin(u * Math.PI);   // low to high
+        if (bhGround) grip = this.twoHanded ? 1 : 1 - smooth(clamp01(u * 2.5));   // one hand: let go and swing
         coil = 1 - u; crouch = 0.08 + 0.02 * u;
       }
     } else {
@@ -633,16 +643,21 @@ class Motion {
     out.q.copy(sm.q);
     out.shaft.set(0, 1, 0).applyQuaternion(sm.q);
     out.offOnRacket = offOnRacket;
+    this.grip += (grip - this.grip) * (dt <= 0 ? 1 : 1 - Math.exp(-dt * 25));
+    out.grip = this.grip;
     // the free hand: points at the ball on the backswing, balances, tosses
     if (pose.toss) set(out.off, -0.1, 2.05, 0.25);
     else if (swinging && over) { const u = clamp01(e * 1.8); set(out.off, -lerp(0.1, 0.2, u), lerp(2.0, 1.0, u), lerp(0.3, 0.25, u)); }
     else if (swinging) {
       if (s > 0) set(out.off, lerp(-0.2, -0.45, e), lerp(1.2, 1.05, e), lerp(0.45, -0.1, e));
-      else set(out.off, lerp(0.05, 0.4, e), lerp(1.2, 1.25, e), lerp(0.3, -0.25, e));
+      // (a one-handed backhand: the free arm goes back the other way, the
+      // chest staying side-on; a two-hander's is on the racket anyway)
+      else set(out.off, lerp(-0.42, -0.5, e), lerp(1.12, 1.18, e), lerp(-0.12, -0.38, e));
     } else if (incoming && tta < 0.8) {
       const q = clamp01((0.8 - tta) / 0.42);
       set(this.tw, -0.4, 1.0, 0.2); set(out.off, s > 0 ? -0.15 : 0.1, 1.2, s > 0 ? 0.55 : 0.4);
       out.off.lerpVectors(this.tw, out.off, q);
+      if (bhGround && tta < 0.24) set(out.off, -0.42, 1.12, -0.12);
     } else set(out.off, -0.42, 1.0 + Math.sin(pose.t * 4) * 0.02, 0.2);
 
     // a lunge: a ball beyond reach pulls the body (and that foot) towards it
@@ -657,6 +672,10 @@ class Motion {
         lungeTo = { x: px * Math.min(1, 0.85 / dd), z: pz * Math.min(1, 0.85 / dd) };
       }
     }
+
+    // (eased, so the body leans into a lunge instead of jumping there)
+    this.shiftS.lerp(out.shift, dt <= 0 ? 1 : 1 - Math.exp(-dt * 10));
+    out.shift.copy(this.shiftS);
 
     // ---- the turn ----
     // sprinting sideways: the hips (and some of the chest) turn into the run
@@ -703,7 +722,7 @@ class Motion {
     }
     // the split step: both feet off the ground together, landing wider
     if (this.split > 0.29 && !F.some((f) => f.air)) {
-      F.forEach((f) => { f.air = true; f.t = 0; f.dur = 0.24; f.h = 0.05; f.from.copy(f.w); });
+      F.forEach((f, i) => { f.air = true; f.t = 0; f.dur = 0.24; f.h = 0.05; f.from.copy(f.w); f.to.copy(land[i]); });
     }
     const short = Math.max(0.145, 0.25 - spdW * 0.022);
     const long = spdW > 0.5 ? Math.max(0.13, Math.min(0.32, stride * scale / spdW * 0.9)) : short;
@@ -716,13 +735,18 @@ class Motion {
     if (canStart) {
       const i = errs[0] >= errs[1] ? 0 : 1;
       const f = F[i];
-      if (!f.air && errs[i] > thr) { f.air = true; f.t = 0; f.dur = dur; f.h = h; f.from.copy(f.w); }
+      if (!f.air && errs[i] > thr) { f.air = true; f.t = 0; f.dur = dur; f.h = h; f.from.copy(f.w); f.to.copy(land[i]); }
     }
     F.forEach((f, i) => {
       let lift = 0;
       if (f.air) {
         f.t = Math.min(1, f.t + dt / f.dur);
-        f.w.lerpVectors(f.from, land[i], smooth(f.t));
+        // (aimed where it was going when it lifted, and steered only so fast
+        // towards a new spot, e.g. a lunge, so it never jumps mid-step)
+        this.tw2.subVectors(land[i], f.to);
+        const mv = this.tw2.length(), cap = (spdW + 4) * dt;
+        f.to.addScaledVector(this.tw2, mv > cap ? cap / mv : 1);
+        f.w.lerpVectors(f.from, f.to, smooth(f.t));
         lift = f.h * Math.sin(Math.PI * f.t);
         if (f.t >= 1) f.air = false;
       }
@@ -939,6 +963,7 @@ function buildPhilosopher3d(colors) {
       H.copy(S[0]).addScaledVector(v, Math.min(1, ARM / (v.length() || 1)));
       O.copy(M.off);
       if (M.offOnRacket) O.copy(H).addScaledVector(M.shaft, 0.3);
+      else if (M.grip > 0.001) O.lerp(v.copy(H).addScaledVector(M.shaft, 0.3), M.grip);
       v.subVectors(O, S[1]);
       O.copy(S[1]).addScaledVector(v, Math.min(1, ARM / (v.length() || 1)));
       [[arms[0], H, 1], [arms[1], O, -1]].forEach(([a, hand, sd], i) => {
