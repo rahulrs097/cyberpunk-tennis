@@ -1118,14 +1118,14 @@
     if (down !== vr.pad) { vr.pad = down; if (down) vrPress(); else vrRelease(); }
     v.charge = vr.press === null ? 0 : Math.min(1, (performance.now() - vr.press) / 1000 / CT.VR.POWER_HOLD);
     // (no countdown beeps before a shot: Rahul found them noisy, 2026-11-24)
-    v.prompt = ''; v.sub = '';
+    v.prompt = ''; v.sub = ''; v.score = ''; v.stats = '';
     // held upright it isn't in a headset, so a button on the screen gets you out
     const upright = window.innerHeight > window.innerWidth;
     if ($('vrExit').hidden === upright) $('vrExit').hidden = !upright;
     v.menu = vr.home || vr.end || paused ? { items: vrMenuItems(), sel: vrMenuChoice().id } : null;
     if (vr.home) { v.prompt = 'CYBERPUNK TENNIS'; v.sub = 'Turn to choose, press to pick · look down for settings'; }
     else if (vr.end) { v.prompt = vr.end.title + ' ' + vr.end.score; v.sub = (vr.end.note ? vr.end.note + ' · ' : '') + 'Turn to choose, press to pick'; }
-    else if (paused) { v.prompt = 'PAUSED'; v.sub = 'Turn to choose, press to pick · look down for settings'; }
+    else if (paused) { v.prompt = 'PAUSED'; v.score = $('pauseScore').textContent.toUpperCase(); v.stats = pauseStatsLine; v.sub = 'Turn to choose, press to pick · look down for settings'; }
     else if (upright) { v.prompt = 'TURN SIDEWAYS'; v.sub = 'For a VR headset. No headset? Exit VR'; }
     else if (vr.wait) { v.prompt = 'LOOK DOWN THE COURT'; v.sub = pad && pad.linked ? 'Tap the pad to play · ' + padLinkText() : 'Press the button to play'; }
     else if (pose.pitch < CT.VR.PAUSE_PITCH) { v.prompt = 'PAUSE?'; v.sub = 'Press to pause'; }
@@ -2028,6 +2028,7 @@
     updateRain();
   }
 
+  let pauseStatsLine = '';   // the pause menu's stats, for the headset
   let quitArmed = 0;   // when Quit was first tapped in an online match
   function setPaused(v) {
     if (!game || game.phase === 'matchOver') return;
@@ -2037,6 +2038,22 @@
       const m = game.match, o = 1 - me, name = (side) => (side === me ? 'You' : (net && net.opp && net.opp.name) || game.players[side].ch.name);
       const pts = m.tiebreak || m.points[0] + m.points[1] ? ' · ' + CT.pointLabel(m, me) + '–' + CT.pointLabel(m, o) : '';
       $('pauseScore').textContent = tut && tut.practice ? `Practice: ${tut.practice.title} · ${tut.made} of ${tut.tried} made` : tut ? `Lesson ${tut.i + 1} of ${LESSONS.length}: ${LESSONS[tut.i].title}` : `${name(me)} ${m.games[me]}–${m.games[o]} ${name(o)}${pts}`;
+      // this match's numbers so far (yours), as on the end screen
+      const t = !tut && tracker && tracker.state().totals, dl = $('pauseStats');
+      dl.textContent = '';
+      dl.hidden = !t;
+      pauseStatsLine = '';
+      if (t) {
+        const rows = [['Points', t.played ? t.points + '/' + t.played : '–'], ['Winners', t.winners], ['Errors', t.unforcedErrors], ['Aces', t.aces],
+          ['Dbl faults', t.doubleFaults], ['Rally', t.longestRally || '–'], ['Serve', t.fastestServe || '–']];
+        for (const [k, v] of rows) {
+          const box = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
+          dt.textContent = k; dd.textContent = v;
+          box.append(dt, dd); dl.append(box);
+        }
+        // (the headset has room for one line)
+        pauseStatsLine = rows.slice(0, 4).map(([k, v]) => k.toUpperCase() + ' ' + v).join(' · ');
+      }
       $('pauseTitle').textContent = net ? 'Menu' : 'Paused';
       $('pauseNote').hidden = !net;
       quitArmed = 0;
