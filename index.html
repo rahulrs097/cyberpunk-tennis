@@ -5,11 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cyberpunk Tennis</title>
 <meta name="theme-color" content="#05040c">
-<!-- Only the loader (#boot) shows until main.js has set the menu up and drawn the first
-     frame: the bare page (Club picked, empty portraits, no court) used to
-     flash first and then jump, which looked like the app reloading. If the
-     scripts never run, the page shows anyway after a few seconds. -->
-<script>setTimeout(function () { document.documentElement.classList.remove('boot'); }, 6000);</script>
+<!-- Only the loader (#boot) shows until main.js has set the menu up and drawn
+     the first frame: the bare page (Club picked, empty portraits, no court)
+     used to flash first and then jump, which looked like the app reloading.
+     The loader stays up as long as the game takes to start (on a weak signal
+     that can be a while); only if a script fails, or after 30 s, does the
+     page show anyway. -->
+<script>
+(function () {
+  var show = function () { document.documentElement.classList.remove('boot'); };
+  window.addEventListener('error', function (e) {
+    // (a script that failed to load, or one that threw; not a picture or a font)
+    var t = e.target;
+    if (t && t.tagName && t.tagName !== 'SCRIPT') return;
+    if (document.documentElement.classList.contains('boot')) show(); }, true);
+  setTimeout(show, 30000);
+})();
+</script>
 <!-- full screen when added to the home screen -->
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">

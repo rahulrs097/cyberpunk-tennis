@@ -52,32 +52,63 @@ self.addEventListener('activate', (e) => {
   })());
 });
 
+// Slow connections. On a weak signal a request can hang for many seconds
+// before it fails, and the game used to wait for each file in turn, with
+// the start-up loader spinning. Now the page itself waits at most
+// SLOW_MS for the network: then the copy kept here opens it, and every
+// file that page asks for comes from here too, so the build stays whole.
+// (The network's answer still lands in the cache when it comes, and the
+// new-build check brings in anything newer once the page is up.)
+const SLOW_MS = 2500;
+const offlinePages = new Set();   // ids of pages opened from the cache
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin === self.location.origin) {
     if (url.pathname.includes('/room/') || url.pathname.endsWith('/sw.js')) return;
-    e.respondWith(freshFirst(req));
+    if (url.pathname.endsWith('/version') || url.pathname.endsWith('/where')) return;
+    e.respondWith(freshFirst(req, e));
   } else if (FONT_HOSTS.includes(url.hostname)) {
     e.respondWith(cachedFirst(req));
   }
 });
 
-async function freshFirst(req) {
+async function freshFirst(req, e) {
   const cache = await caches.open(VERSION);
   const nav = req.mode === 'navigate';
   // the page is one file whatever its query (?ping, ?lag=200)
   const key = nav ? new URL('./', self.registration.scope).href : req;
-  try {
-    const res = await fetch(req, { cache: 'no-cache' });
-    if (res.ok && (nav || SHELL_URLS.has(stripSearch(req.url)) || LAZY.test(new URL(req.url).pathname))) await cache.put(key, res.clone());
-    return res;
-  } catch (err) {
+  const keep = nav || SHELL_URLS.has(stripSearch(req.url)) || LAZY.test(new URL(req.url).pathname);
+  // a page that was opened from the cache gets its files from the cache
+  if (!nav && offlinePages.has(e.clientId)) {
     const hit = await cache.match(key, { ignoreSearch: true });
     if (hit) return hit;
-    throw err;
   }
+  const net = fetch(req, { cache: 'no-cache' }).then(async (res) => {
+    if (res.ok && keep) await cache.put(key, res.clone());
+    return res;
+  });
+  if (!nav) {
+    try { return await net; } catch (err) {
+      const hit = await cache.match(key, { ignoreSearch: true });
+      if (hit) return hit;
+      throw err;
+    }
+  }
+  // the page: the network if it answers within SLOW_MS, else the copy here
+  let timer;
+  const slow = new Promise((res) => { timer = setTimeout(res, SLOW_MS, 'slow'); });
+  const first = await Promise.race([net.then((r) => r, () => 'failed'), slow]);
+  clearTimeout(timer);
+  if (first !== 'slow' && first !== 'failed') return first;
+  const hit = await cache.match(key, { ignoreSearch: true });
+  if (!hit) return net;
+  if (e.resultingClientId) offlinePages.add(e.resultingClientId);
+  // (let the network's answer still land in the cache for next time)
+  e.waitUntil(net.catch(() => {}));
+  return hit;
 }
 
 async function cachedFirst(req) {
