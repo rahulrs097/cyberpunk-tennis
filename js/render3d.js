@@ -1141,7 +1141,7 @@ function buildPlayer(scene, LAMPS) {
         model.root.position.copy(V(p.x, p.y, 0));
         model.root.rotation.y = f > 0 ? Math.PI : 0;
         model.root.scale.setScalar(R.SPRITE_SCALE);
-        model.update(pose, run * (p.dirX || 0) * f, run * (p.dirY || 0) * f);
+        model.update(pose, run * (p.dirX || 0) * f, run * (p.dirY || 0) * f, { g, p });
       }
       // the drawing (and its upload) at 30 fps; the card still moves every frame
       const t = performance.now();

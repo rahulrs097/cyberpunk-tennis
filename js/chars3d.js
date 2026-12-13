@@ -436,6 +436,281 @@ function buildOctopus3d(colors) {
   };
 }
 
+// ---------------- 3D-only movement ----------------
+// What the flat sprites can't do: feet that stay planted on the court and
+// step (side shuffles, crossovers when sprinting, a split step as the
+// opponent hits, a lunge to a wide ball), the whole body turning side-on
+// for the backswing and unwinding through the ball, and the racket meeting
+// the real ball where it is, not on a fixed arc. All in the model's own
+// frame (three.js units, before its 1.15 scale); the feet are kept in
+// world space so they don't slide.
+const SHOULDER_PH = 1.42;   // shoulder height of the Philosopher at rest
+const UPV = new THREE.Vector3(0, 1, 0);
+const CONTACT_Z = 0.42;     // where a ground stroke is met, in front of the body
+const quatOf = (q, d, n) => {
+  const Y = new THREE.Vector3().copy(d).normalize();
+  const Z = new THREE.Vector3().copy(n).addScaledVector(Y, -n.dot(Y));
+  if (Z.lengthSq() < 1e-4) Z.set(0, 0, 1).addScaledVector(Y, -Y.z);
+  Z.normalize();
+  const X = new THREE.Vector3().crossVectors(Y, Z);
+  return q.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+};
+const STILL = { g: { ball: null, phase: '' }, p: { moving: false, v: 0, dirX: 0, dirY: 0, side: 0, ch: { speed: 5, overheadZ: 2.4 } } };
+const mkPose = () => ({ h: new THREE.Vector3(), q: new THREE.Quaternion() });
+const poseFrom = (P, A) => { P.h.copy(A.h); quatOf(P.q, A.d, A.n); return P; };
+const blendPose = (out, a, b, u) => { out.h.lerpVectors(a.h, b.h, u); out.q.slerpQuaternions(a.q, b.q, u); return out; };
+
+class Motion {
+  constructor(shoulderY) {
+    this.shY = shoulderY;
+    this.feet = [0, 1].map(() => ({ w: new THREE.Vector3(), from: new THREE.Vector3(), air: false, t: 0, dur: 0.2, h: 0.08 }));
+    this.ready = false;
+    this.lastHitter = null; this.split = 0;
+    this.wing = null; this.over = false; this.locked = false;
+    this.wasSwing = false;
+    this.contact = mkPose(); this.back = mkPose(); this.finish = mkPose(); this.cur = mkPose(); this.tmpP = mkPose(); this.rdy = mkPose();
+    this.lastT = null;
+    this.pc = new THREE.Vector3();
+    this.hipYaw = 0; this.torsoYaw = 0; this.headYaw = 0; this.runTurn = 0;
+    this.out = {
+      feet: [{ x: 0, z: 0, lift: 0, yaw: 0 }, { x: 0, z: 0, lift: 0, yaw: 0 }],
+      hand: new THREE.Vector3(), q: new THREE.Quaternion(), shaft: new THREE.Vector3(), off: new THREE.Vector3(), shift: new THREE.Vector3(),
+    };
+    this.bl = new THREE.Vector3(); this.bv = new THREE.Vector3(); this.vl = new THREE.Vector3();
+    this.tw = new THREE.Vector3(); this.tw2 = new THREE.Vector3();
+  }
+  // where the ball will be after dt (local frame, local gravity), bouncing once
+  predict(out, p, vel, dt, gl) {
+    let y = p.y, vy = vel.y, tt = dt;
+    if (y > 0.04 && y + vy * tt - 0.5 * gl * tt * tt < 0.04) {
+      const tb = (vy + Math.sqrt(Math.max(0, vy * vy + 2 * gl * (y - 0.04)))) / gl;
+      if (tb > 0 && tb < tt) { vy = -(vy - gl * tb) * 0.72; y = 0.04; tt -= tb; }
+    }
+    return out.set(p.x + vel.x * dt, Math.max(0.05, y + vy * tt - 0.5 * gl * tt * tt), p.z + vel.z * dt);
+  }
+  // the racket held so its head meets point pc (a ground stroke, or overhead)
+  contactAt(P, pc, over, s) {
+    const d = this.tw, n = this.tw2;
+    if (over) d.set(0, 1, 0.3);
+    else {
+      d.set(pc.x, 0, pc.z);
+      if (d.lengthSq() < 1e-4) d.set(-s, 0, 0.3);
+      d.normalize();
+      // a low ball: racket head dropped; a high one: level
+      d.y = Math.max(-0.75, Math.min(0.35, (pc.y - 1.0) * 0.9));
+    }
+    d.normalize();
+    n.set(0, 0.05, 1);
+    P.h.copy(pc).addScaledVector(d, -0.57);
+    quatOf(P.q, d, n);
+    return P;
+  }
+  step(pose, root, info, armLen) {
+    const { g, p } = info;
+    const out = this.out, b = g.ball, scale = root.scale.x, yaw = root.rotation.y;
+    let dt = this.lastT == null ? 0 : pose.t - this.lastT;
+    this.lastT = pose.t;
+    if (!(dt > 0 && dt < 0.1)) dt = 0;
+    root.updateMatrixWorld();
+    // the player's run, in the model's frame
+    const v = p.moving ? p.v : 0;
+    this.vl.set(p.dirX * v, 0, -p.dirY * v).applyAxisAngle(UPV, -yaw).divideScalar(scale);
+    const vl = this.vl, spdN = Math.min(1, v / p.ch.speed);
+    // the ball, in the model's frame
+    const bl = this.bl, bv = this.bv;
+    let haveBall = false;
+    if (b && b.active && b.pos) {
+      root.worldToLocal(bl.set(b.pos.x, b.pos.z, -b.pos.y));
+      bv.set(b.vel.x, b.vel.z, -b.vel.y).applyAxisAngle(UPV, -yaw).divideScalar(scale);
+      haveBall = true;
+    }
+    const gl = 9.8 / scale;
+    // a split step each time the opponent strikes
+    if (haveBall && b.lastHitter !== this.lastHitter) {
+      if (b.lastHitter != null && b.lastHitter !== p.side && g.phase === 'rally') this.split = 0.3;
+      this.lastHitter = b.lastHitter;
+      this.locked = false; this.wing = null;
+    }
+    this.split = Math.max(0, this.split - dt);
+
+    // ---- the stroke ----
+    const swinging = pose.swing >= 0;
+    const e = swinging ? easeOut(Math.min(1, pose.swing)) : 0;
+    let tta = Infinity;
+    const incoming = haveBall && g.phase === 'rally' && b.inFlight && b.lastHitter !== p.side && bv.z < -1;
+    if (incoming) {
+      tta = (bl.z - CONTACT_Z) / -bv.z;
+      if (tta < 1.2) {
+        this.predict(this.pc, bl, bv, Math.max(0, tta), gl);
+        // (relative to where his run is taking him)
+        this.pc.addScaledVector(vl, -Math.min(tta, 0.3));
+        // forehand or backhand: picked as the backswing starts, and changed
+        // only by a clear change of side until the last moment
+        if (tta < 0.8 && !this.locked) {
+          const wing = this.pc.x < 0 ? 1 : -1;   // (three.js -x is his right)
+          if (this.wing == null || Math.abs(this.pc.x) > 0.15) this.wing = wing;
+          this.over = this.pc.y > (p.ch.overheadZ / scale);
+          if (tta < 0.3) this.locked = true;
+        }
+      }
+    }
+    let s = this.wing != null ? this.wing : pose.prepWing === 'bh' ? -1 : 1;
+    if (swinging && pose.wing) s = pose.wing === 'bh' ? -1 : 1;
+    const serve = swinging ? pose.wing === 'serve' : !!pose.toss;
+    const over = swinging ? (pose.wing === 'oh' || pose.wing === 'serve') : this.over && this.wing != null;
+    let coil = 0, crouch = 0, offOnRacket = false;
+    const cur = this.cur;
+    readyAt(spdN, pose.t, pose.stride != null ? pose.stride : pose.t * 9, A0);
+    A0.h.y += 0.1;
+    poseFrom(this.rdy, A0);
+    if (over) { serveAt(0.3, A1); poseFrom(this.back, A1); serveAt(1, A1); poseFrom(this.finish, A1); }
+    else { groundAt(s, 0, A1); poseFrom(this.back, A1); groundAt(s, 1, A1); poseFrom(this.finish, A1); }
+    if (swinging) {
+      if (!this.wasSwing) {
+        // met now: the follow-through starts from the real ball
+        if (haveBall && Math.hypot(bl.x, bl.z) < 1.8) this.contactAt(this.contact, bl, over, s);
+        else if (this.wing == null) { (over ? serveAt(0.5, A1) : groundAt(s, 0.35, A1)); poseFrom(this.contact, A1); }
+      }
+      blendPose(cur, this.contact, this.finish, e);
+      coil = over ? 0.6 * (1 - e) - 0.3 * e : -0.7 * e;
+      crouch = over ? 0.04 * Math.sin(e * Math.PI) : 0.07 * Math.sin(e * Math.PI) + 0.05 * (1 - e);
+    } else if (pose.toss) {
+      // the toss: racket drops back to the trophy as the ball climbs
+      serveAt(0, A1); poseFrom(this.tmpP, A1);
+      const u = haveBall ? smooth(clamp01((bl.y - 1.3) / 1.1)) : 0;
+      blendPose(cur, this.tmpP, this.back, u);
+      // and whips up to the ball in the last moment as it falls
+      if (haveBall && bv.y < 0) {
+        const ct = 2.35, tt = (bl.y - ct) / -bv.y;
+        if (tt < 0.16) {
+          this.pc.set(bl.x, ct, bl.z);
+          this.contactAt(this.contact, this.pc, true, 1);
+          blendPose(cur, this.back, this.contact, smooth(clamp01(1 - tt / 0.16)));
+        }
+      }
+      coil = 0.6 * u; crouch = 0.12 * u;
+    } else if (incoming && tta < 0.8) {
+      this.contactAt(this.contact, this.pc, over, s);
+      if (tta > 0.24) {
+        const q = smooth(clamp01((0.8 - tta) / 0.42));
+        blendPose(cur, this.rdy, this.back, q);
+        cur.h.y += 0.15 * Math.sin(q * Math.PI);   // the loop of the backswing
+        coil = q; crouch = 0.08 * q;
+      } else {
+        const u = smooth(clamp01(1 - Math.max(0, tta) / 0.24));
+        blendPose(cur, this.back, this.contact, u);
+        if (!over) cur.h.y -= 0.12 * Math.sin(u * Math.PI);   // low to high
+        coil = 1 - u; crouch = 0.08 + 0.02 * u;
+      }
+    } else {
+      cur.h.copy(this.rdy.h); cur.q.copy(this.rdy.q);
+      offOnRacket = spdN < 0.3;
+    }
+    this.wasSwing = swinging;
+    // eased towards (quick in the stroke itself), so a change of wing or a
+    // new ball never snaps the racket round
+    const sm = this.sm || (this.sm = { h: cur.h.clone(), q: cur.q.clone() });
+    const k = dt <= 0 ? 1 : 1 - Math.exp(-dt * (swinging || (incoming && tta < 0.24) || pose.toss ? 60 : 16));
+    sm.h.lerp(cur.h, k); sm.q.slerp(cur.q, k);
+    out.hand.copy(sm.h);
+    out.q.copy(sm.q);
+    out.shaft.set(0, 1, 0).applyQuaternion(sm.q);
+    out.offOnRacket = offOnRacket;
+    // the free hand: points at the ball on the backswing, balances, tosses
+    if (pose.toss) set(out.off, -0.1, 2.05, 0.25);
+    else if (swinging && over) { const u = clamp01(e * 1.8); set(out.off, -lerp(0.1, 0.2, u), lerp(2.0, 1.0, u), lerp(0.3, 0.25, u)); }
+    else if (swinging) {
+      if (s > 0) set(out.off, lerp(-0.2, -0.45, e), lerp(1.2, 1.05, e), lerp(0.45, -0.1, e));
+      else set(out.off, lerp(0.05, 0.4, e), lerp(1.2, 1.25, e), lerp(0.3, -0.25, e));
+    } else if (incoming && tta < 0.8) {
+      const q = clamp01((0.8 - tta) / 0.42);
+      set(this.tw, -0.4, 1.0, 0.2); set(out.off, s > 0 ? -0.15 : 0.1, 1.2, s > 0 ? 0.55 : 0.4);
+      out.off.lerpVectors(this.tw, out.off, q);
+    } else set(out.off, -0.42, 1.0 + Math.sin(pose.t * 4) * 0.02, 0.2);
+
+    // a lunge: a ball beyond reach pulls the body (and that foot) towards it
+    out.shift.set(0, 0, 0);
+    let lungeTo = null;
+    if ((incoming && tta < 0.5) || (swinging && e < 0.4)) {
+      const px = incoming ? this.pc.x : bl.x, pz = incoming ? this.pc.z : bl.z, dd = Math.hypot(px, pz);
+      if (dd > 0.8 && dd < 2.6) {
+        const k = Math.min(0.32, dd - 0.8) / dd;
+        out.shift.set(px * k, 0, pz * k * 0.5);
+        crouch += Math.min(0.12, (dd - 0.8) * 0.12);
+        lungeTo = { x: px * Math.min(1, 0.85 / dd), z: pz * Math.min(1, 0.85 / dd) };
+      }
+    }
+
+    // ---- the turn ----
+    // sprinting sideways: the hips (and some of the chest) turn into the run
+    const side = Math.abs(vl.x) > 1.4 && spdN > 0.55 && !(incoming && tta < 0.5) && !swinging;
+    const want = side ? Math.sign(vl.x) * 0.9 * clamp01((Math.abs(vl.x) - 1.4) / 1.5) : 0;
+    this.runTurn += (want - this.runTurn) * (1 - Math.exp(-dt * 8));
+    const torso = -s * coil * (over ? 0.9 : 1.15) + this.runTurn * 0.5;
+    this.torsoYaw += (torso - this.torsoYaw) * (1 - Math.exp(-dt * 18));
+    this.hipYaw = this.torsoYaw * 0.5 + this.runTurn * 0.5;
+    // the head keeps the ball in view
+    let hy = this.torsoYaw * 0.3;
+    if (haveBall) hy = Math.max(this.torsoYaw - 1.1, Math.min(this.torsoYaw + 1.1, Math.atan2(bl.x, Math.max(0.3, bl.z))));
+    this.headYaw += (hy - this.headYaw) * (1 - Math.exp(-dt * 10));
+
+    // ---- the feet ----
+    const cy = Math.cos(this.hipYaw), sy = Math.sin(this.hipYaw);
+    const stance = 0.17 + crouch * 0.6 + (this.split > 0 ? 0.06 : 0);
+    const lead = 0.16;
+    const want0 = [0, 1].map((i) => {
+      const sd = i ? -1 : 1;   // 0: right foot, 1: left
+      let x = out.shift.x - sd * stance * cy + vl.x * lead, z = out.shift.z + sd * stance * sy + vl.z * lead + (i ? 0.03 : -0.03);
+      if (lungeTo && ((s > 0) === (i === 0))) { x = lungeTo.x; z = lungeTo.z; }
+      return root.localToWorld(new THREE.Vector3(x, 0, z));
+    });
+    const F = this.feet;
+    if (!this.ready || F.some((f, i) => f.w.distanceTo(want0[i]) > 2.5 * scale)) {
+      F.forEach((f, i) => { f.w.copy(want0[i]); f.air = false; });
+      this.ready = true;
+    }
+    const spdW = v;
+    // the split step: both feet off the ground together, landing wider
+    if (this.split > 0.29 && !F.some((f) => f.air)) {
+      F.forEach((f, i) => { f.air = true; f.t = 0; f.dur = 0.24; f.h = 0.05; f.from.copy(f.w); });
+    }
+    const dur = Math.max(0.13, 0.27 - spdW * 0.025), h = Math.min(0.16, 0.06 + spdW * 0.02);
+    const errs = F.map((f, i) => Math.hypot(f.w.x - want0[i].x, f.w.z - want0[i].z) / scale);
+    const thr = spdW > 0.3 ? 0.05 : 0.11;
+    const airborne = F.filter((f) => f.air);
+    const canStart = airborne.length === 0 || (airborne.length === 1 && airborne[0].t > 0.5 && spdW > 2.5);
+    if (canStart) {
+      const i = errs[0] >= errs[1] ? 0 : 1;
+      const f = F[i];
+      if (!f.air && errs[i] > thr) { f.air = true; f.t = 0; f.dur = dur; f.h = h; f.from.copy(f.w); }
+    }
+    F.forEach((f, i) => {
+      let lift = 0;
+      if (f.air) {
+        f.t = Math.min(1, f.t + dt / f.dur);
+        // aim a little past where it should be, as a runner does
+        f.w.lerpVectors(f.from, want0[i], smooth(f.t));
+        lift = f.h * Math.sin(Math.PI * f.t);
+        if (f.t >= 1) f.air = false;
+      }
+      const loc = root.worldToLocal(this.tw.copy(f.w));
+      const o = out.feet[i];
+      o.x = loc.x; o.z = loc.z; o.lift = lift; o.yaw = this.hipYaw + (i ? 0.12 : -0.12);
+    });
+
+    // ---- the hips ----
+    const air = F.reduce((a, f) => a + (f.air ? Math.sin(Math.PI * f.t) : 0), 0);
+    const hop = this.split > 0 ? 0.05 * Math.sin(Math.PI * (1 - this.split / 0.3)) : 0;
+    out.hipY = 0.87 - 0.04 * (1 - spdN) - crouch * 1.3 + air * 0.025 * spdN + hop;
+    out.crouch = crouch;
+    out.spd = spdN;
+    out.runRx = -vl.x / (p.ch.speed / scale || 1);
+    out.runFw = vl.z / (p.ch.speed / scale || 1);
+    out.torsoYaw = this.torsoYaw; out.hipYaw = this.hipYaw; out.headYaw = this.headYaw;
+    return out;
+  }
+}
+
 // ---------------- the Philosopher ----------------
 // Two-bone joint: from a to c with bone lengths l1, l2, bending towards hint.
 function joint3(out, a, c, l1, l2, hint) {
@@ -576,41 +851,31 @@ function buildPhilosopher3d(colors) {
 
   const hip = new THREE.Vector3(), knee = new THREE.Vector3(), foot = new THREE.Vector3(), hint = new THREE.Vector3();
   const S = [new THREE.Vector3(), new THREE.Vector3()], el = new THREE.Vector3(), H = new THREE.Vector3(), O = new THREE.Vector3(), v = new THREE.Vector3();
-  const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), m4 = new THREE.Matrix4();
   const ARM = 0.575;
+  const mo = new Motion(SHOULDER_PH);
   return {
     root, id: 'philosopher',
-    update(pose, dirRx, dirFw) {
-      const t = pose.t, spd = pose.speed || 0, st = pose.stride != null ? pose.stride : t * 9;
-      const swinging = pose.swing >= 0;
-      const e = swinging ? easeOut(Math.min(1, pose.swing)) : 0;
-      const over = swinging && (pose.wing === 'serve' || pose.wing === 'oh');
-      const s = swinging ? (pose.wing === 'bh' ? -1 : 1) : pose.prepWing === 'bh' ? -1 : 1;
-      const prep = !swinging && !pose.toss ? clamp01(pose.prep || 0) : 0;
-      let crouch = 0, coil = 0;
-      if (swinging && !over) { crouch = 0.08 * Math.sin(e * Math.PI); coil = Math.cos(e * Math.PI); }
-      else if (swinging) crouch = e < 0.3 ? lerp(0.02, -0.05, e / 0.3) : lerp(-0.05, 0.05, (e - 0.3) / 0.7);
-      else if (pose.toss) { crouch = 0.08; coil = 0.3; }
-      else if (prep > 0) { crouch = 0.06 * prep; coil = easeOut(prep); }
+    update(pose, dirRx, dirFw, info) {
+      const t = pose.t;
+      // (with no match to read, e.g. a menu: standing still, no ball)
+      const M = mo.step(pose, root, info || STILL, ARM);
+      const spd = M.spd;
 
-      // hips: athletic crouch, a bounce per step
-      const bounce = spd * 0.05 * Math.abs(Math.sin(st));
-      // (an athletic stance: knees always a little bent)
-      const hipY = 0.87 - 0.04 * (1 - spd) - crouch * 1.3 + bounce;
-      body.position.set(Math.sin(t * 1.6) * 0.008 * (1 - spd), hipY, 0);
-      body.rotation.set(0.14 * spd * dirFw + 0.06 * crouch, -s * coil * 0.55, -0.12 * spd * dirRx, 'YXZ');
+      body.position.set(M.shift.x + Math.sin(t * 1.6) * 0.008 * (1 - spd), M.hipY, M.shift.z);
+      body.rotation.set(0.14 * spd * M.runFw + 0.08 * M.crouch, M.torsoYaw, -0.1 * spd * M.runRx, 'YXZ');
       body.updateMatrix();
-      head.rotation.y = s * coil * 0.35;   // eyes stay on the ball as the shoulders turn
+      head.rotation.y = M.headYaw - M.torsoYaw;
       const blink = (t + 1.7) % 3.9 < 0.12 ? 0.3 : 1;
       eyeL.scale.y = eyeR.scale.y = 0.011 * blink;
 
-      // legs: two bones, knees forward and a little out, feet stepping along the run
+      // legs: two bones from the hips (turned with the pelvis) to the planted feet
       legs.forEach((l, i) => {
-        const ph = st + (i ? Math.PI : 0);
-        hip.set(-l.s * 0.1, 0, 0).applyMatrix4(body.matrix);
-        const sway = spd * 0.26 * Math.cos(ph), lift = spd * 0.17 * Math.max(0, Math.sin(ph));
-        set(foot, l.s * (0.17 + crouch * 0.8) + dirRx * sway, ANKLE + lift, dirFw * sway);
-        set(hint, l.s * 0.35, 0, 1);
+        const side = l.s, cy = Math.cos(M.hipYaw), sy = Math.sin(M.hipYaw);
+        hip.set(body.position.x - side * 0.1 * cy, M.hipY - 0.02, body.position.z + side * 0.1 * sy);
+        const f = M.feet[i];
+        foot.set(f.x, ANKLE + f.lift, f.z);
+        // knee forward (the way the foot points) and a little out
+        hint.set(Math.sin(f.yaw) - side * 0.35 * Math.cos(f.yaw), 0, Math.cos(f.yaw) + side * 0.35 * Math.sin(f.yaw));
         joint3(knee, hip, foot, THIGH, SHIN, hint);
         for (let k = 0; k < 6; k++) { l.tp[k].lerpVectors(hip, knee, k / 5); l.sp[k].lerpVectors(knee, foot, k / 5); }
         l.thigh.update(l.tp, thighR, 0, hint.set(0, 0, -1));
@@ -619,40 +884,17 @@ function buildPhilosopher3d(colors) {
         for (let k = 0; k < 4; k++) l.g[k].lerpVectors(knee, foot, lerp(0.22, 0.8, k / 3));
         l.greave.update(l.g, (u) => shinR(lerp(0.22, 0.8, u)) + 0.008, 0, hint.set(0, 0, -1));
         // the foot rolls off the toe as it lifts
-        sandals[i].position.set(foot.x, lift, foot.z);
-        sandals[i].rotation.set(-lift * 1.8, l.s * -0.12, 0);
+        sandals[i].position.set(f.x, f.lift, f.z);
+        sandals[i].rotation.set(-f.lift * 2.2, f.yaw - side * 0.12, 0, 'YXZ');
       });
 
-      // racket hand (the stroke, held within arm's reach) and its racket
-      const R = A0;
-      if (swinging && over) serveAt(pose.wing === 'oh' ? 0.15 + 0.85 * e : e, R);
-      else if (swinging) groundAt(s, e, R);
-      else if (pose.toss) { set(R.h, 0.3, 1.25 + Math.sin(t * 5) * 0.015, -0.06); set(R.d, 0.25, -0.6, -0.8).normalize(); set(R.n, 0, 0.15, 1); }
-      else {
-        readyAt(spd, t, st, R);
-        R.h.y += 0.1;
-        if (prep > 0) {
-          groundAt(s, 0, A1);
-          const qq = easeOut(prep);
-          R.h.lerp(A1.h, qq); R.h.y += 0.22 * Math.sin(qq * Math.PI);
-          R.d.lerp(A1.d, qq).normalize(); R.n.lerp(A1.n, qq);
-        }
-      }
+      // the racket arm reaches for the racket's handle; the free arm balances
       S[0].copy(L(0.2, 0.55, 0)).applyMatrix4(body.matrix);
       S[1].copy(L(-0.2, 0.55, 0)).applyMatrix4(body.matrix);
-      v.subVectors(R.h, S[0]);
+      v.subVectors(M.hand, S[0]);
       H.copy(S[0]).addScaledVector(v, Math.min(1, ARM / (v.length() || 1)));
-      // the free hand: balances, tosses, or rests on the racket's throat between points
-      if (pose.toss) set(O, -0.1, 2.05 + Math.sin(t * 5) * 0.02, 0.25);
-      else if (swinging && over) { const u = clamp01(e * 1.8); set(O, -lerp(0.1, 0.2, u), lerp(2.0, 1.0, u), lerp(0.3, 0.25, u)); }
-      else if (swinging) {
-        if (s > 0) set(O, lerp(-0.2, -0.45, e), lerp(1.2, 1.05, e), lerp(0.45, -0.1, e));
-        else set(O, lerp(0.05, 0.4, e), lerp(1.2, 1.25, e), lerp(0.3, -0.25, e));
-      } else if (prep <= 0.3 && spd < 0.3) O.copy(H).addScaledVector(R.d, 0.3);
-      else {
-        set(O, -0.4, 1.0 + Math.sin(t * 4) * 0.02 - Math.sin(st) * 0.08 * spd, 0.2);
-        if (prep > 0) { set(v, s > 0 ? -0.15 : 0.1, 1.2, s > 0 ? 0.5 : 0.35); O.lerp(v, prep); }
-      }
+      O.copy(M.off);
+      if (M.offOnRacket) O.copy(H).addScaledVector(M.shaft, 0.3);
       v.subVectors(O, S[1]);
       O.copy(S[1]).addScaledVector(v, Math.min(1, ARM / (v.length() || 1)));
       [[arms[0], H, 1], [arms[1], O, -1]].forEach(([a, hand, sd], i) => {
@@ -668,15 +910,8 @@ function buildPhilosopher3d(colors) {
           sleeve.update(spts, 0.07, 0.06, hint.set(0, 1, 0));
         }
       });
-
-      Y.copy(R.d).normalize();
-      Z.copy(R.n).addScaledVector(Y, -R.n.dot(Y));
-      if (Z.lengthSq() < 1e-4) Z.set(0, 0, 1).addScaledVector(Y, -Y.z);
-      Z.normalize();
-      X.crossVectors(Y, Z);
-      m4.makeBasis(X, Y, Z);
-      racket.quaternion.setFromRotationMatrix(m4);
-      racket.position.copy(H).addScaledVector(Y, -0.04);
+      racket.quaternion.copy(M.q);
+      racket.position.copy(H).addScaledVector(M.shaft, -0.04);
     },
   };
 }
