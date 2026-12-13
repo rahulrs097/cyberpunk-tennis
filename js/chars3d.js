@@ -662,7 +662,9 @@ class Motion {
     // pushing off behind it. Backwards and sideways: short quick steps.
     const vlen = Math.hypot(vl.x, vl.z);
     const fwdness = vlen > 0.2 ? clamp01(vl.z / vlen) : 0;
-    const stride = Math.min(0.9, 0.3 + 0.12 * spdW);
+    // (a sprinting tennis player takes about 3.5-4 steps a second; the stride
+    // grows with speed to match, and the back heel lifts to reach it)
+    const stride = Math.min(1.15, Math.max(0.3, spdW / 3.8 / scale));
     const reachAhead = fwdness * stride * 0.45;
     const ux = vlen > 0.2 ? vl.x / vlen : 0, uz = vlen > 0.2 ? vl.z / vlen : 0;
     const neutral = [0, 1].map((i) => {
@@ -686,13 +688,14 @@ class Motion {
     if (this.split > 0.29 && !F.some((f) => f.air)) {
       F.forEach((f) => { f.air = true; f.t = 0; f.dur = 0.24; f.h = 0.05; f.from.copy(f.w); });
     }
-    const short = Math.max(0.11, 0.24 - spdW * 0.028);
+    const short = Math.max(0.145, 0.25 - spdW * 0.022);
     const long = spdW > 0.5 ? Math.max(0.13, Math.min(0.32, stride * scale / spdW * 0.9)) : short;
     const dur = lerp(short, long, fwdness), h = Math.min(0.13, 0.05 + spdW * 0.016);
     const errs = F.map((f, i) => Math.hypot(f.w.x - want0[i].x, f.w.z - want0[i].z) / scale);
-    const thr = spdW > 0.3 ? lerp(0.04, stride * 0.5, fwdness) : 0.1;
+    // (sideways and backwards: quick shuffle steps, about 7 a second at full speed)
+    const thr = spdW > 0.3 ? lerp(Math.max(0.04, spdW / 7 / scale * 0.45), stride * 0.5, fwdness) : 0.1;
     const airborne = F.filter((f) => f.air);
-    const canStart = airborne.length === 0 || (airborne.length === 1 && airborne[0].t > 0.35 && spdW > 1.5);
+    const canStart = airborne.length === 0 || (airborne.length === 1 && airborne[0].t > lerp(0.8, 0.35, fwdness) && spdW > 1.5);
     if (canStart) {
       const i = errs[0] >= errs[1] ? 0 : 1;
       const f = F[i];
@@ -709,7 +712,9 @@ class Motion {
       const loc = root.worldToLocal(this.tw.copy(f.w));
       // never further from the hips than the leg can reach: a foot left
       // behind is dragged along rather than stretching the leg
-      const dx = loc.x - out.shift.x, dz = loc.z - out.shift.z, dd = Math.hypot(dx, dz), MAXR = 0.6;
+      const dx = loc.x - out.shift.x, dz = loc.z - out.shift.z, dd = Math.hypot(dx, dz), MAXR = 0.64;
+      // the back foot pushes off its toes: the heel rises the further behind it is
+      if (!f.air) lift += fwdness * Math.max(0, -(dx * ux + dz * uz) - 0.28) * 0.5;
       if (dd > MAXR) {
         loc.x = out.shift.x + dx * MAXR / dd; loc.z = out.shift.z + dz * MAXR / dd;
         f.w.copy(root.localToWorld(this.tw2.set(loc.x, 0, loc.z)));
@@ -722,7 +727,7 @@ class Motion {
     // ---- the hips ----
     const air = F.reduce((a, f) => a + (f.air ? Math.sin(Math.PI * f.t) : 0), 0);
     const hop = this.split > 0 ? 0.05 * Math.sin(Math.PI * (1 - this.split / 0.3)) : 0;
-    out.hipY = 0.87 - 0.04 * (1 - spdN) - crouch * 1.3 + air * 0.025 * spdN + hop;
+    out.hipY = 0.87 - 0.04 * (1 - spdN) - crouch * 1.3 + air * 0.025 * spdN + hop - 0.04 * fwdness * spdN;
     out.crouch = crouch;
     out.spd = spdN;
     out.runRx = -vl.x / (p.ch.speed / scale || 1);
