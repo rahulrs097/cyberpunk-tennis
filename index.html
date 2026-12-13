@@ -1,10 +1,27 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="boot">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cyberpunk Tennis</title>
 <meta name="theme-color" content="#05040c">
+<!-- Only the loader (#boot) shows until main.js has set the menu up and drawn
+     the first frame: the bare page (Club picked, empty portraits, no court)
+     used to flash first and then jump, which looked like the app reloading.
+     The loader stays up as long as the game takes to start (on a weak signal
+     that can be a while); only if a script fails, or after 30 s, does the
+     page show anyway. -->
+<script>
+(function () {
+  var show = function () { document.documentElement.classList.remove('boot'); };
+  window.addEventListener('error', function (e) {
+    // (a script that failed to load, or one that threw; not a picture or a font)
+    var t = e.target;
+    if (t && t.tagName && t.tagName !== 'SCRIPT') return;
+    if (document.documentElement.classList.contains('boot')) show(); }, true);
+  setTimeout(show, 30000);
+})();
+</script>
 <!-- full screen when added to the home screen -->
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -36,6 +53,29 @@
     color-scheme: dark;
   }
   [hidden] { display: none !important; }
+  html.boot body > *:not(#boot) { visibility: hidden; }
+  /* the start-up loader: a neon ball bouncing on a court line while the
+     title flickers on like a sign; it fades as the game appears */
+  #boot { position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; justify-items: center; gap: 26px; background: var(--void); pointer-events: none; transition: opacity 0.35s ease, visibility 0s 0.35s; }
+  html:not(.boot) #boot { opacity: 0; visibility: hidden; }
+  #boot .stage { position: relative; width: 150px; height: 120px; }
+  #boot .line { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; border-radius: 2px; background: var(--cyan); box-shadow: 0 0 10px var(--cyan), 0 0 26px rgba(37,217,255,0.6); }
+  #boot .ball { position: absolute; left: 61px; bottom: 3px; width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #f6ffb8, var(--ball) 55%, #a7c400); box-shadow: 0 0 14px var(--ball), 0 0 34px rgba(228,255,74,0.55); animation: bootBounce 0.9s cubic-bezier(0.3, 0, 0.7, 1) infinite; }
+  #boot .ball::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; border: 2px solid transparent; border-left-color: rgba(255,255,255,0.75); border-right-color: rgba(255,255,255,0.75); transform: rotate(25deg); }
+  #boot .shadow { position: absolute; left: 55px; bottom: -6px; width: 40px; height: 8px; border-radius: 50%; background: rgba(228,255,74,0.45); filter: blur(4px); animation: bootShadow 0.9s cubic-bezier(0.3, 0, 0.7, 1) infinite; }
+  #boot .name { font-family: var(--display); font-weight: 900; text-transform: uppercase; font-size: clamp(24px, 7.6vw, 34px); letter-spacing: 0.04em; white-space: nowrap; }
+  #boot .name span { color: var(--pink); text-shadow: 0 0 20px rgba(255,63,180,0.7); animation: bootFlicker 1.6s linear both; }
+  #boot .name b { color: var(--cyan); text-shadow: 0 0 20px rgba(37,217,255,0.6); font-weight: 900; animation: bootFlicker 1.6s 0.25s linear both; }
+  @keyframes bootBounce {
+    0%, 100% { transform: translateY(0) scale(1.18, 0.82); }
+    8%, 92% { transform: translateY(-6px) scale(1, 1); }
+    50% { transform: translateY(-84px) rotate(200deg); }
+  }
+  @keyframes bootShadow { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(0.45); opacity: 0.25; } }
+  @keyframes bootFlicker {
+    0% { opacity: 0.08; } 10% { opacity: 1; } 13% { opacity: 0.15; } 18% { opacity: 1; } 22% { opacity: 0.3; } 26%, 100% { opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) { #boot .ball, #boot .shadow, #boot .name span, #boot .name b { animation: none; } }
   html, body { height: 100%; margin: 0; }
   body {
     background: var(--void);
@@ -364,6 +404,7 @@
 </style>
 </head>
 <body>
+<div id="boot" aria-hidden="true"><div class="stage"><i class="shadow"></i><i class="ball"></i><i class="line"></i></div><div class="name"><span>Cyberpunk</span> <b>Tennis</b></div></div>
 
 <canvas id="court" aria-label="Tennis court"></canvas>
 

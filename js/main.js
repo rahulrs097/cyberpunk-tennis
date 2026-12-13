@@ -1709,7 +1709,9 @@
   // New builds. An installed app is rarely started afresh: the phone brings
   // the open page back from the background. So whenever it comes back (and
   // every few minutes it sits open) the page asks the server which build is
-  // live (/version, the Worker's deployment id). When that changes, the
+  // live (/version, the Worker's deployment id). The page itself opens
+  // from the service worker's saved copy, so when the live build isn't
+  // the one this page came from (or it changes while open), the
   // service worker downloads all of it first (sw.js update), with a small
   // pill on the menu counting up, and only then does the page reload, so
   // the new build opens at once, 3D included, and works offline. The reload
@@ -1717,7 +1719,14 @@
   // a room or the pad; a match in progress gets the new build when it ends.
   // Nothing is ever blocked: the pill takes no touches, and offline, or
   // where there is no /version (a local server), nothing happens.
-  let build = null, newBuild = false, fetched = false, stall = 0;
+  let build = null, live = null, newBuild = false, fetched = false, stall = 0;
+  async function keptBuild() {
+    if (!(navigator.serviceWorker && navigator.serviceWorker.controller)) return null;
+    try {
+      const res = await fetch('sw-build', { cache: 'no-store' });
+      return res.ok ? (await res.json()).v || null : null;
+    } catch (e) { return null; }
+  }
   async function checkBuild() {
     if (newBuild || !/^https?:$/.test(location.protocol)) return;
     try {
@@ -1725,8 +1734,10 @@
       if (!res.ok) return;
       const v = (await res.json()).v;
       if (!v) return;
-      if (build === null) build = v;
-      else if (v !== build) { newBuild = true; fetchBuild(); }
+      // (the page opens from the service worker's saved copy, which may
+      // be an older build than the live one: the worker says which it is)
+      if (build === null) build = (await keptBuild()) || v;
+      if (v !== build) { live = v; newBuild = true; fetchBuild(); }
     } catch (e) { /* offline: try again next time */ }
   }
   function fetchBuild() {
@@ -1734,7 +1745,7 @@
     // (no service worker in charge, so nothing kept offline: just reload)
     if (!sw) { fetched = true; reloadIfNewBuild(); return; }
     updatePill('Updating', 0);
-    sw.postMessage({ t: 'update' });
+    sw.postMessage({ t: 'update', v: live });
     watchStall();
   }
   // (nothing heard for a while, say the worker was replaced mid-way: give
@@ -2422,6 +2433,9 @@
     fontsReady.then(() => { drawPortraits(); if (game) layout(); });
     drawPortraits();
     requestAnimationFrame(frame);
+    // show the page (index.html hides it while booting) once the first
+    // frame is drawn, so the set-up menu and the court appear together
+    requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove('boot')));
     window.__CT_GAME = () => game;   // handy for debugging in the console
     window.__cam = renderer.cam;
   }
