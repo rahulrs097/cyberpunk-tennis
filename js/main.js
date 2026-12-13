@@ -64,12 +64,12 @@
   let stormOn = true;
   try { stormOn = localStorage.getItem('ct.storm') !== '0'; } catch (e) { /* storage is optional */ }
   // Settings' 3D players toggle (Concrete 3D and Rain 3D): the players as 3D
-  // models (js/chars3d.js) instead of drawn cards. ?chars=3d / ?chars=flat set it too.
-  let models3d = false;
+  // models (js/chars3d.js) instead of drawn cards; on unless switched off. ?chars=3d / ?chars=flat set it too.
+  let models3d = true;
   try {
     const m = /[?&]chars=(3d|flat)\b/.exec(location.search);
     if (m) localStorage.setItem('ct.chars3d', m[1] === '3d' ? '1' : '0');
-    models3d = localStorage.getItem('ct.chars3d') === '1';
+    models3d = localStorage.getItem('ct.chars3d') !== '0';
   } catch (e) { /* storage is optional */ }
   let ballLook = 'neon';
   try { if (localStorage.getItem('ct.ball') === 'real') ballLook = 'real'; } catch (e) { /* storage is optional */ }
