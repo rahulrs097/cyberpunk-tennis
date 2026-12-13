@@ -2,7 +2,8 @@
 // from the same camera as the flat view (render.js works the camera out
 // each frame and this copies it). Lamp light, bloom on the neon, a 3D
 // skyline. The players are today's vector characters, drawn each frame on a
-// card that stands on the court facing you; the ball, its trail and the
+// card that stands on the court facing you (or, with Settings > 3D players,
+// 3D models from js/chars3d.js); the ball, its trail and the
 // billboard are 3D too. The touch guides are drawn over it by render.js.
 // Nothing here feeds back into the game.
 //
@@ -16,6 +17,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { buildCharacter3d } from './chars3d.js';
 
 const CT = window.CT;
 const V = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
@@ -1116,18 +1118,34 @@ function buildPlayer(scene, LAMPS) {
   scene.add(card, shadow, ring);
   const q = new THREE.Quaternion();
   let drawn = -1e9;
+  let model = null;   // the 3D model (Settings > 3D players, r.chars3d; js/chars3d.js)
   return {
     card, tex,
     refresh() { drawn = -1e9; },
     update(r, g, p, hidden, cam) {
       card.visible = shadow.visible = ring.visible = casts[0].pivot.visible = casts[1].pivot.visible = !hidden;
+      const as3d = !!r.chars3d && (p.ch.id === 'octopus' || p.ch.id === 'philosopher');
+      if (as3d && (!model || model.id !== p.ch.id)) {
+        if (model) { scene.remove(model.root); dispose(model.root); }
+        model = buildCharacter3d(p.ch.id, p.ch.colors);
+        scene.add(model.root);
+      }
+      if (model) model.root.visible = as3d && !hidden;
       if (hidden) return;
       const R = CT.R2D;
       const pos = R.proj(r, p.x, p.y, 0);
       const pose = R.playerPose(r, g, p, pos.behind ? { x: 0, y: 0, s: 1 } : pos);
+      if (as3d) {
+        card.visible = false;
+        const f = p.fwd || 1, run = p.moving ? 1 : 0;
+        model.root.position.copy(V(p.x, p.y, 0));
+        model.root.rotation.y = f > 0 ? Math.PI : 0;
+        model.root.scale.setScalar(R.SPRITE_SCALE);
+        model.update(pose, run * (p.dirX || 0) * f, run * (p.dirY || 0) * f, { g, p });
+      }
       // the drawing (and its upload) at 30 fps; the card still moves every frame
       const t = performance.now();
-      if (t - drawn >= 30) {
+      if (!as3d && t - drawn >= 30) {
         drawn = t;
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, cv.width, cv.height);
