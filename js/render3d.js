@@ -746,11 +746,11 @@ function buildSkyline(scene, hash) {
   return grp;
 }
 
-// The baked skyline (tools/rooftop-bake/skyline.py): an equirectangular
+// The skyline (tools/rooftop-bake/skyline_city.py): an equirectangular
 // strip from LAT0 to LAT1 degrees round the court, its centre straight down
 // the court (+y), on a band of a big sphere.
 function loadSkyline(scene) {
-  const LAT0 = -4, LAT1 = 14, R = 1000, NU = 96, NV = 6, DIM = 0.7;   // must match tools/rooftop-bake/skyline.py
+  const LAT0 = -4, LAT1 = 14, R = 1000, NU = 96, NV = 6, DIM = 0.7;   // must match tools/rooftop-bake/skyline_city.py
   // a real city at night: Poly Haven's Shanghai Bund HDRI (CC0), its Pudong
   // skyline cut into the same strip (tools/rooftop-bake/README.md)
   return new THREE.TextureLoader().loadAsync(BAKED + 'skyline_city.png').then((t) => {
