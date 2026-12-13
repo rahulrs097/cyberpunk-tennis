@@ -3,7 +3,7 @@
 # shrunk to SCALE so it reads as a city a few km off, with mirrored, dimmer
 # copies round the rest of the circle (far districts), the river and
 # promenade below the waterline darkened, and the hazy photo sky taken down
-# towards night. The strip covers -4..14 degrees, 4096 x 205 (as skyline.py).
+# towards night. The strip covers -4..14 degrees, 4096 x 205.
 from PIL import Image
 import numpy as np
 SCALE = 0.62

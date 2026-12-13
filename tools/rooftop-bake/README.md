@@ -34,18 +34,6 @@ Then convert the two PNGs to JPEG (quality ~85) and copy them with
 `props.glb` into `models/rooftop/` as `ground.jpg`, `props.jpg`, `props.glb`.
 If the ground's extent changes, change `GROUND` in js/render3d.js to match.
 
-## Skyline
-
-`skyline.py` renders a far-off city (1.2-4 km away: small hazy towers with
-speckled windows, beacons, dark streets below) as a 360° strip (`skyline.png`,
-transparent sky, latitude -4..14°) from the middle of the court. render3d.js
-wraps it on a far cylinder, with a dark skirt below it so the city never
-floats. If LAT0/LAT1 change, change them in render3d.js's loadSkyline too.
-
-```
-python skyline.py out 4096 48
-```
-
 ## After the bake
 
 ```
@@ -58,7 +46,7 @@ those: a quarter of the GPU memory.
 
 ## skyline_city.png (the 3D themes' skyline)
 
-`models/rooftop/skyline_city.png` is cut from the **Shanghai Bund** HDRI on Poly Haven (https://polyhaven.com/a/shanghai_bund), licensed CC0, using its tonemapped 8K JPG. To remake it, run `skyline_city.py` from the folder that holds `shanghai_bund.jpg`. It keeps the same -4..14 degree, 4096 x 205 layout as `skyline.py`, so `loadSkyline` in js/render3d.js takes either file.
+`models/rooftop/skyline_city.png` is cut from the **Shanghai Bund** HDRI on Poly Haven (https://polyhaven.com/a/shanghai_bund), licensed CC0, using its tonemapped 8K JPG. To remake it, run `skyline_city.py` from the folder that holds `shanghai_bund.jpg`. It is a 360° strip covering latitude -4..14° at 4096 x 205; render3d.js's `loadSkyline` wraps it on a far band round the court, so if LAT0/LAT1 change, change them there too. (An earlier Blender-rendered skyline, `skyline.py`, was removed in Dec 2026; it is in git history.)
 
 ## car.glb (the covered cars)
 
