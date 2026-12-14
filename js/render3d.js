@@ -1259,17 +1259,13 @@ function buildBall(scene) {
         ball.rotateOnWorldAxis(side, Math.min(0.9, moved / 0.033 * 0.35));
       }
       const dist = Math.max(0.4, ball.position.distanceTo(cp));
-      // as in the flat view: twice life size, never under 2.8 px, capped up
-      // close. In VR the floor is 0.9 px and the glow follows the true size:
-      // a ball that stops shrinking reads as growing when both eyes say "far"
-      // (as render.js drawBall)
-      const t = (0.075 * f) / dist;
-      const px = Math.min(r.H * 0.04, Math.max(r.vr ? 0.9 : 2.8, t));
-      const rad = (px * dist) / f;
-      ball.scale.setScalar(rad);
+      // sized on screen as in the flat view (render.js ballSize): nearly true
+      // size in first person, twice life size in the chase view, true size in VR
+      const sz = CT.ballSize(r, dist);
+      ball.scale.setScalar((sz.rad * dist) / f);
       glow.position.copy(ball.position);
       // the sprite is 1.5x as wide as the glow's radius (its texture fades early)
-      glow.scale.setScalar(r.vr ? (Math.max(px * 1.6, t * 4) * dist / f) * 1.5 : rad * 6);
+      glow.scale.setScalar(((sz.glow * dist) / f) * 1.5);
       shadow.position.copy(V(b.pos.x, b.pos.y, 0.02));
       // the blob texture fades out before its edge, hence the 1.4
       const sh = CT.ballShadow(b.pos.z, 0.09);
