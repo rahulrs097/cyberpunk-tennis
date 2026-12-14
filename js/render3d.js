@@ -25,9 +25,12 @@ const V = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
 const LITE = /[?&]3d=lite\b/.test(location.search);
 // Graphics levels (render.js r.quality, r.max) for this theme: pixel ratio
 // and whether the glow pass runs. Smooth draws straight to the screen.
-// samples: anti-aliasing of the glow pass's buffer (costly on phones; the
-// higher pixel ratios smooth edges anyway). small: 2048 px baked textures.
-const LEVELS = [{ dpr: 1, bloom: false, small: true }, { dpr: 1, bloom: true, samples: 0, small: true }, { dpr: 1.25, bloom: true, samples: 2 }];
+// samples: anti-aliasing (MSAA) of the glow pass's buffer. Smooth gets
+// the screen's own anti-aliasing; Balanced had none and its net and far
+// player looked jagged next to Smooth's (Rahul, 2026-12-14), so it has 4x
+// (phone GPUs resolve MSAA in their tiles, so at 1x pixels it is cheap).
+// small: 2048 px baked textures.
+const LEVELS = [{ dpr: 1, bloom: false, small: true }, { dpr: 1, bloom: true, samples: 4, small: true }, { dpr: 1.25, bloom: true, samples: 2 }];
 const MAX = { dpr: 2, bloom: true, samples: 4 };
 // ?3d=plain: the simple lit scenery instead of the baked rooftop
 const PLAIN = /[?&]3d=plain\b/.test(location.search);
