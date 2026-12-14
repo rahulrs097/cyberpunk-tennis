@@ -83,7 +83,7 @@ async function savedFirst(req) {
   const hit = await cache.match(key, { ignoreSearch: true });
   if (hit) return hit;
   const res = await fetch(req, { cache: 'no-cache' });
-  if (res.ok && (nav || SHELL_URLS.has(stripSearch(req.url)) || LAZY.test(new URL(req.url).pathname))) await cache.put(key, res.clone());
+  if (res.ok && (nav || SHELL_URLS.has(stripSearch(req.url)) || LAZY.test(new URL(req.url).pathname) || isAd(req.url))) await cache.put(key, res.clone());
   return res;
 }
 
@@ -136,7 +136,7 @@ async function update(client, v) {
 // the page's own files, and the 3D files this phone has used
 async function keptUrls(cache) {
   const old = await cache.keys();
-  return [...SHELL_URLS, ...old.map((r) => r.url).filter((u) => LAZY.test(new URL(u).pathname))];
+  return [...SHELL_URLS, ...old.map((r) => r.url).filter((u) => LAZY.test(new URL(u).pathname) || isAd(u))];
 }
 
 // Fetch these files afresh into the cache, four at a time, telling
@@ -183,5 +183,9 @@ async function refresh(cache, urls, progress) {
   // four at a time
   await Promise.all([0, 1, 2, 3].map(async () => { while (next < urls.length) await one(next++); }));
 }
+
+// the billboard's ads (ads/list.json and its pictures), kept once seen so
+// they still show offline, and fetched afresh with each new build
+function isAd(u) { return new URL(u).pathname.startsWith(new URL('ads/', self.registration.scope).pathname); }
 
 function stripSearch(u) { const x = new URL(u); x.search = ''; x.hash = ''; return x.href; }
