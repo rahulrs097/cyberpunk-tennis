@@ -59,3 +59,12 @@ test('the app opens from its saved copy and checks for a new build in the backgr
   assert.match(sw, /BUILD_KEY, buildResponse\(v\)/, 'the service worker remembers which build it keeps');
   assert.match(main, /fetch\('sw-build'/, 'the page compares the live build with the one it opened');
 });
+
+test('assetlinks.json ties the Play app to this site', () => {
+  const links = JSON.parse(read('.well-known/assetlinks.json'));
+  const t = links[0].target;
+  assert.deepStrictEqual(links[0].relation, ['delegate_permission/common.handle_all_urls']);
+  assert.strictEqual(t.package_name, 'com.almirahgames.cyberpunktennis');
+  for (const f of t.sha256_cert_fingerprints) assert.match(f, /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+  assert.ok(!/\.well-known/.test(read('.assetsignore')), '.well-known must be served');
+});

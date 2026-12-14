@@ -29,7 +29,7 @@ open `index.html` through any static web server (for example `python3 -m http.se
 The Play Store app is a Trusted Web Activity: a small Android wrapper, built with PWABuilder or Bubblewrap from `manifest.webmanifest`, that opens the live game full screen in Chrome with no address bar. The game itself stays this website, so every deploy reaches the app straight away; the wrapper only needs rebuilding when Google raises the Android target level. It can tell it's inside the app from the `android-app://` referrer it's opened with (`twa` in `main.js`), which counts as installed (no Install app button, no Full screen setting).
 
 - `privacy.html` is the privacy policy the store listing links to. Update it if the game ever sends anything new off the phone.
-- `.well-known/assetlinks.json` (added once the app has its signing key) proves to Android that the app and this site belong together; without it Chrome shows an address bar. It holds the app's package name and the SHA-256 fingerprint of Play's app signing key (Play Console, Test and release, App integrity). It has to stay at the site's root, which the Worker serves.
+- `.well-known/assetlinks.json` proves to Android that the app and this site belong together; without it Chrome shows an address bar. It holds the package name (`com.almirahgames.cyberpunktennis`) and SHA-256 fingerprints: the upload key the app is built with (so a sideloaded test APK works) and Play's app signing key (Play Console, Test and release, App integrity), which signs what players download. It has to stay at the site's root, which the Worker serves.
 
 ## How the spec maps to the code
 

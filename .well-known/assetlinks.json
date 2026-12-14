@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.almirahgames.cyberpunktennis",
+      "sha256_cert_fingerprints": [
+        "ED:C6:B7:76:84:65:06:43:E7:15:C8:9C:4C:A2:BC:2A:18:92:02:53:E9:57:0B:C4:81:94:38:DE:BE:68:D9:E8"
+      ]
+    }
+  }
+]
