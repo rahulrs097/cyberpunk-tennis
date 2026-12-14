@@ -411,7 +411,8 @@
   const AUTO_RETEST = /[?&]gfxtest\b/.test(location.search);
   function autoSlot(r) {
     const s = window.screen || {}, a = s.width || 0, b = s.height || 0;
-    return `${r.want3d ? (r.wet ? 'rain' : '3d') : 'flat'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
+    // (3D players cost more than the flat cards, so they're tested apart)
+    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? '+3dp' : '') : 'flat'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
   }
   function autoSaved(r) {
     if (AUTO_RETEST) return null;
@@ -1731,6 +1732,31 @@
     };
   }
 
+  // The ball's on-screen radius and glow radius (CSS px) at dist metres
+  // from the eye (render3d.js sizes its sphere and glow with this too).
+  // A real ball is 6.7 cm across (0.0335 m radius).
+  // Chase view: twice life size, never under 2.8 px, so it reads from up
+  // high. First person: you stand on the court, so twice life size looked
+  // too big there (Rahul, 2026-12-14); it is 1.5x life size, floored at 2 px
+  // so the far ball still reads. VR: true size all the
+  // way to the far baseline (floor 0.9 px). A flat-screen floor stops it
+  // shrinking past ~7 m, and with both eyes saying "far" the brain reads a
+  // ball that stops shrinking as one that grows. Capped when it flies past
+  // your face.
+  const BALL_R = 0.0335;
+  function ballSize(r, dist) {
+    const f = r.cam.f, d = Math.max(0.05, dist);
+    const t = (0.075 * f) / d;   // twice life size
+    if (r.vr) {
+      const rad = Math.min(r.H * 0.04, Math.max(0.9, t));
+      return { rad, glow: Math.max(rad * 1.6, t * 4) };
+    }
+    const rad = r.view === 'first'
+      ? Math.min(r.H * 0.04, Math.max(2, (BALL_R * 1.5 * f) / d))
+      : Math.min(r.H * 0.04, Math.max(2.8, t));
+    return { rad, glow: rad * 4 };
+  }
+
   function drawBall(ctx, r, g) {
     const b = g.ball;
     if (!b.active) return;
@@ -1751,20 +1777,11 @@
       }
       ctx.restore();
     }
-    let rad, gr;
-    if (r.vr) {
-      // In a headset the ball keeps its true size all the way to the far
-      // baseline. A flat-screen floor (2.8 px, glow 4x that) stops it shrinking
-      // past ~7 m, and with both eyes saying "far" the brain reads a ball
-      // that stops shrinking as one that grows. Sized by straight-line
-      // distance so it doesn't swell at the edge of the view either.
-      const t = 0.075 * sizeAt(r, b.pos.x, b.pos.y, b.pos.z);
-      rad = Math.min(r.H * 0.04, Math.max(0.9, t));
-      gr = Math.max(rad * 1.6, t * 4);
-    } else {
-      rad = Math.min(r.H * 0.04, Math.max(2.8, 0.075 * p.s));   // capped when it flies past your face
-      gr = rad * 4;
-    }
+    // (by straight-line distance in first person and VR, so it doesn't swell
+    // at the edge of the view; by view depth in the chase view, as before)
+    const s = r.view === 'first' || r.vr ? sizeAt(r, b.pos.x, b.pos.y, b.pos.z) : p.s;
+    const sz = ballSize(r, r.cam.f / Math.max(1e-6, s));
+    const rad = sz.rad, gr = sz.glow;
     if (r.realBall) { drawRealBall(ctx, p.x, p.y, rad, g); return; }
     ctx.drawImage(glowSprite(r, PAL.ballGlow, 0.8), p.x - gr, p.y - gr, gr * 2, gr * 2);
     ctx.fillStyle = PAL.ball;
@@ -2325,11 +2342,16 @@
         ctx.fillText(text, CT.clamp(c.cx, half, r.W - half), y);
       };
       line(v.prompt, 900, u * 0.075, c.cy - u * 0.12);
+      // the pause menu's score, between the title and the choices
+      if (v.score) { ctx.shadowBlur = 0; ctx.fillStyle = PAL.ball; line(v.score, 600, u * 0.04, c.cy - u * 0.065); ctx.shadowBlur = 12; ctx.fillStyle = '#eae6ff'; }
       if (v.sub) {
         ctx.shadowBlur = 0;
         ctx.fillStyle = '#9d95c9';
         // below the settings row when there is one
-        line(v.sub, 500, u * 0.045, c.cy + u * (v.menu && v.menu.items.some((it) => it.row === 1) ? 0.28 : 0.16));
+        const y = c.cy + u * (v.menu && v.menu.items.some((it) => it.row === 1) ? 0.28 : 0.16);
+        line(v.sub, 500, u * 0.045, y);
+        // and the match stats under it
+        if (v.stats) { ctx.fillStyle = PAL.ball; line(v.stats, 600, u * 0.04, y + u * 0.07); }
       }
     }
     ctx.restore();
@@ -2431,6 +2453,7 @@
   CT.showOpponent = showOpponent;
   CT.showLineCall = showLineCall;
   CT.ballShadow = ballShadow;
+  CT.ballSize = ballSize;
   CT.showPing = showPing;
   CT.showScore = showScore;
   CT.setZen = setZen;

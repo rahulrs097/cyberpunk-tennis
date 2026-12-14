@@ -2,10 +2,14 @@
 // the tutorial, VR), so it can be installed as an app. Online matches still
 // need the network; the relay's WebSockets never come through here.
 //
-// Fresh first: every file is asked of the network (revalidated, so an
-// unchanged file costs a 304) and the cache is only the fallback when
-// offline. A new build is therefore what loads as soon as there's a
-// connection, with nothing to bump. VERSION only needs a change if the
+// Saved copy first (Rahul, 2026-12-13: "since everything is downloaded it
+// should run snappy"): the game opens from the files kept here, with no
+// wait on the network, and the network is only asked for a file that
+// isn't kept yet. New builds come in the background: the page asks the
+// server which build is live (main.js checkBuild) and compares it with
+// the build kept here (BUILD_KEY, answered at sw-build); when they differ
+// it asks for `update` below, which downloads the whole new build here
+// before the page reloads into it. VERSION only needs a change if the
 // list of files below does, to start a clean cache.
 const VERSION = 'ct-2';
 const SHELL = [
@@ -33,14 +37,19 @@ const SHELL = [
 const SHELL_URLS = new Set(SHELL.map((p) => new URL(p, self.registration.scope).href));
 // The 3D graphics level's files: not fetched at install (most never use
 // them), but kept once they have been, so 3D works offline after that.
-const LAZY = /\/(js\/render3d\.js|vendor\/three\/.+\.js|models\/.+|sound\/(thunder-.+|rain-loop)\.mp3)$/;
+const LAZY = /\/(js\/(render3d|chars3d)\.js|vendor\/three\/.+\.js|models\/.+|sound\/(thunder-.+|rain-loop)\.mp3)$/;
 // Google Fonts: the stylesheet and the font files, kept once seen
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
     const cache = await caches.open(VERSION);
-    await cache.addAll(SHELL.map((p) => new Request(new URL(p, self.registration.scope), { cache: 'reload' })));
+    // (which build these files are: asked first, so a release landing
+    // half-way through is caught by the next check rather than missed)
+    const v = await liveBuild();
+    // the shell, and the 3D files already kept, so they all match
+    await refresh(cache, await keptUrls(cache));
+    if (v) await cache.put(BUILD_KEY, buildResponse(v));
     await self.skipWaiting();
   })());
 });
@@ -58,26 +67,38 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin === self.location.origin) {
     if (url.pathname.includes('/room/') || url.pathname.endsWith('/sw.js')) return;
-    e.respondWith(freshFirst(req));
+    if (url.pathname.endsWith('/version') || url.pathname.endsWith('/where')) return;
+    if (req.url.split('?')[0] === BUILD_KEY) { e.respondWith(keptBuild()); return; }
+    e.respondWith(savedFirst(req));
   } else if (FONT_HOSTS.includes(url.hostname)) {
     e.respondWith(cachedFirst(req));
   }
 });
 
-async function freshFirst(req) {
+async function savedFirst(req) {
   const cache = await caches.open(VERSION);
   const nav = req.mode === 'navigate';
   // the page is one file whatever its query (?ping, ?lag=200)
   const key = nav ? new URL('./', self.registration.scope).href : req;
+  const hit = await cache.match(key, { ignoreSearch: true });
+  if (hit) return hit;
+  const res = await fetch(req, { cache: 'no-cache' });
+  if (res.ok && (nav || SHELL_URLS.has(stripSearch(req.url)) || LAZY.test(new URL(req.url).pathname) || isAd(req.url))) await cache.put(key, res.clone());
+  return res;
+}
+
+// The build the kept files are, as /version named it when they came in.
+const BUILD_KEY = new URL('sw-build', self.registration.scope).href;
+const buildResponse = (v) => new Response(JSON.stringify({ v }), { headers: { 'content-type': 'application/json' } });
+async function keptBuild() {
+  const hit = await (await caches.open(VERSION)).match(BUILD_KEY);
+  return hit || buildResponse(null);
+}
+async function liveBuild() {
   try {
-    const res = await fetch(req, { cache: 'no-cache' });
-    if (res.ok && (nav || SHELL_URLS.has(stripSearch(req.url)) || LAZY.test(new URL(req.url).pathname) || isAd(req.url))) await cache.put(key, res.clone());
-    return res;
-  } catch (err) {
-    const hit = await cache.match(key, { ignoreSearch: true });
-    if (hit) return hit;
-    throw err;
-  }
+    const res = await fetch(new URL('version', self.registration.scope), { cache: 'no-store' });
+    return res.ok ? (await res.json()).v || null : null;
+  } catch (e) { return null; }
 }
 
 async function cachedFirst(req) {
@@ -89,10 +110,6 @@ async function cachedFirst(req) {
   return res;
 }
 
-// the billboard's ads (ads/list.json and its pictures), kept once seen so
-// they still show offline
-function isAd(u) { return new URL(u).pathname.startsWith(new URL('ads/', self.registration.scope).pathname); }
-
 // A new build is live (the page asks: main.js checkBuild). Fetch every file
 // afresh into the cache, the page's own and the 3D files this phone has
 // used (so 3D still matches the rest offline), telling the page how far it
@@ -100,59 +117,75 @@ function isAd(u) { return new URL(u).pathname.startsWith(new URL('ads/', self.re
 // opens at once and works offline. Any file failing (the connection gone)
 // stops it, and the old build carries on as it was.
 self.addEventListener('message', (e) => {
-  if (e.data && e.data.t === 'update') e.waitUntil(update(e.source));
+  if (e.data && e.data.t === 'update') e.waitUntil(update(e.source, e.data.v));
 });
 
-async function update(client) {
+async function update(client, v) {
   const say = (m) => { if (client) client.postMessage(Object.assign({ t: 'update' }, m)); };
   try {
     const cache = await caches.open(VERSION);
-    const old = await cache.keys();
-    const urls = [...SHELL_URLS, ...old.map((r) => r.url).filter((u) => LAZY.test(new URL(u).pathname) || isAd(u))];
-    // each file weighed by its old copy's size (a guess where there is none)
-    // so the bar moves with the bytes: the 3D textures dwarf the scripts
-    const weight = await Promise.all(urls.map(async (u) => {
-      const hit = await cache.match(u);
-      return Math.max(4e3, (hit && +hit.headers.get('content-length')) || 3e4);
-    }));
-    const total = weight.reduce((a, b) => a + b, 0), got = weight.map(() => 0);
-    let last = 0;
-    const tell = (force) => {
-      const now = Date.now();
-      if (!force && now - last < 100) return;
-      last = now;
-      say({ p: Math.min(1, got.reduce((a, b) => a + b, 0) / total) });
-    };
-    tell(true);
-    let next = 0;
-    const one = async (i) => {
-      const res = await fetch(urls[i], { cache: 'no-cache' });
-      if (!res.ok) throw new Error(urls[i] + ' ' + res.status);
-      const len = +res.headers.get('content-length') || 0, parts = [];
-      let n = 0;
-      if (res.body) {
-        const rd = res.body.getReader();
-        for (;;) {
-          const { done, value } = await rd.read();
-          if (done) break;
-          parts.push(value); n += value.length;
-          got[i] = Math.min(weight[i], weight[i] * n / (len || Math.max(n * 2, weight[i])));
-          tell();
-        }
-      }
-      // (the body is already unzipped, so it mustn't still say it's zipped)
-      const head = new Headers(res.headers);
-      head.delete('content-encoding'); head.delete('content-length');
-      await cache.put(urls[i], new Response(new Blob(parts), { status: res.status, statusText: res.statusText, headers: head }));
-      got[i] = weight[i];
-      tell();
-    };
-    // four at a time
-    await Promise.all([0, 1, 2, 3].map(async () => { while (next < urls.length) await one(next++); }));
+    await refresh(cache, await keptUrls(cache), (p) => say({ p }));
+    // (only now are the kept files the new build)
+    if (v) await cache.put(BUILD_KEY, buildResponse(v));
     say({ p: 1, done: true });
   } catch (err) {
     say({ failed: true });
   }
 }
+
+// the page's own files, and the 3D files this phone has used
+async function keptUrls(cache) {
+  const old = await cache.keys();
+  return [...SHELL_URLS, ...old.map((r) => r.url).filter((u) => LAZY.test(new URL(u).pathname) || isAd(u))];
+}
+
+// Fetch these files afresh into the cache, four at a time, telling
+// progress(0-1) how far it has got. Throws if any fails.
+async function refresh(cache, urls, progress) {
+  // each file weighed by its old copy's size (a guess where there is none)
+  // so the bar moves with the bytes: the 3D textures dwarf the scripts
+  const weight = await Promise.all(urls.map(async (u) => {
+    const hit = await cache.match(u);
+    return Math.max(4e3, (hit && +hit.headers.get('content-length')) || 3e4);
+  }));
+  const total = weight.reduce((a, b) => a + b, 0), got = weight.map(() => 0);
+  let last = 0;
+  const tell = (force) => {
+    const now = Date.now();
+    if (!force && now - last < 100) return;
+    last = now;
+    if (progress) progress(Math.min(1, got.reduce((a, b) => a + b, 0) / total));
+  };
+  tell(true);
+  let next = 0;
+  const one = async (i) => {
+    const res = await fetch(urls[i], { cache: 'no-cache' });
+    if (!res.ok) throw new Error(urls[i] + ' ' + res.status);
+    const len = +res.headers.get('content-length') || 0, parts = [];
+    let n = 0;
+    if (res.body) {
+      const rd = res.body.getReader();
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        parts.push(value); n += value.length;
+        got[i] = Math.min(weight[i], weight[i] * n / (len || Math.max(n * 2, weight[i])));
+        tell();
+      }
+    }
+    // (the body is already unzipped, so it mustn't still say it's zipped)
+    const head = new Headers(res.headers);
+    head.delete('content-encoding'); head.delete('content-length');
+    await cache.put(urls[i], new Response(new Blob(parts), { status: res.status, statusText: res.statusText, headers: head }));
+    got[i] = weight[i];
+    tell();
+  };
+  // four at a time
+  await Promise.all([0, 1, 2, 3].map(async () => { while (next < urls.length) await one(next++); }));
+}
+
+// the billboard's ads (ads/list.json and its pictures), kept once seen so
+// they still show offline, and fetched afresh with each new build
+function isAd(u) { return new URL(u).pathname.startsWith(new URL('ads/', self.registration.scope).pathname); }
 
 function stripSearch(u) { const x = new URL(u); x.search = ''; x.hash = ''; return x.href; }

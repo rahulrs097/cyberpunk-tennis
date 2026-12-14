@@ -2,7 +2,8 @@
 // from the same camera as the flat view (render.js works the camera out
 // each frame and this copies it). Lamp light, bloom on the neon, a 3D
 // skyline. The players are today's vector characters, drawn each frame on a
-// card that stands on the court facing you; the ball, its trail and the
+// card that stands on the court facing you (or, with Settings > 3D players,
+// 3D models from js/chars3d.js); the ball, its trail and the
 // billboard are 3D too. The touch guides are drawn over it by render.js.
 // Nothing here feeds back into the game.
 //
@@ -16,6 +17,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { buildCharacter3d } from './chars3d.js';
 
 const CT = window.CT;
 const V = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
@@ -23,9 +25,12 @@ const V = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
 const LITE = /[?&]3d=lite\b/.test(location.search);
 // Graphics levels (render.js r.quality, r.max) for this theme: pixel ratio
 // and whether the glow pass runs. Smooth draws straight to the screen.
-// samples: anti-aliasing of the glow pass's buffer (costly on phones; the
-// higher pixel ratios smooth edges anyway). small: 2048 px baked textures.
-const LEVELS = [{ dpr: 1, bloom: false, small: true }, { dpr: 1, bloom: true, samples: 0, small: true }, { dpr: 1.25, bloom: true, samples: 2 }];
+// samples: anti-aliasing (MSAA) of the glow pass's buffer. Smooth gets
+// the screen's own anti-aliasing; Balanced had none and its net and far
+// player looked jagged next to Smooth's (Rahul, 2026-12-14), so it has 4x
+// (phone GPUs resolve MSAA in their tiles, so at 1x pixels it is cheap).
+// small: 2048 px baked textures.
+const LEVELS = [{ dpr: 1, bloom: false, small: true }, { dpr: 1, bloom: true, samples: 4, small: true }, { dpr: 1.25, bloom: true, samples: 2 }];
 const MAX = { dpr: 2, bloom: true, samples: 4 };
 // ?3d=plain: the simple lit scenery instead of the baked rooftop
 const PLAIN = /[?&]3d=plain\b/.test(location.search);
@@ -744,11 +749,11 @@ function buildSkyline(scene, hash) {
   return grp;
 }
 
-// The baked skyline (tools/rooftop-bake/skyline.py): an equirectangular
+// The skyline (tools/rooftop-bake/skyline_city.py): an equirectangular
 // strip from LAT0 to LAT1 degrees round the court, its centre straight down
 // the court (+y), on a band of a big sphere.
 function loadSkyline(scene) {
-  const LAT0 = -4, LAT1 = 14, R = 1000, NU = 96, NV = 6, DIM = 0.7;   // must match tools/rooftop-bake/skyline.py
+  const LAT0 = -4, LAT1 = 14, R = 1000, NU = 96, NV = 6, DIM = 0.7;   // must match tools/rooftop-bake/skyline_city.py
   // a real city at night: Poly Haven's Shanghai Bund HDRI (CC0), its Pudong
   // skyline cut into the same strip (tools/rooftop-bake/README.md)
   return new THREE.TextureLoader().loadAsync(BAKED + 'skyline_city.png').then((t) => {
@@ -1116,18 +1121,34 @@ function buildPlayer(scene, LAMPS) {
   scene.add(card, shadow, ring);
   const q = new THREE.Quaternion();
   let drawn = -1e9;
+  let model = null;   // the 3D model (Settings > 3D players, r.chars3d; js/chars3d.js)
   return {
     card, tex,
     refresh() { drawn = -1e9; },
     update(r, g, p, hidden, cam) {
       card.visible = shadow.visible = ring.visible = casts[0].pivot.visible = casts[1].pivot.visible = !hidden;
+      const as3d = !!r.chars3d && (p.ch.id === 'octopus' || p.ch.id === 'philosopher');
+      if (as3d && (!model || model.id !== p.ch.id)) {
+        if (model) { scene.remove(model.root); dispose(model.root); }
+        model = buildCharacter3d(p.ch.id, p.ch.colors);
+        scene.add(model.root);
+      }
+      if (model) model.root.visible = as3d && !hidden;
       if (hidden) return;
       const R = CT.R2D;
       const pos = R.proj(r, p.x, p.y, 0);
       const pose = R.playerPose(r, g, p, pos.behind ? { x: 0, y: 0, s: 1 } : pos);
+      if (as3d) {
+        card.visible = false;
+        const f = p.fwd || 1, run = p.moving ? 1 : 0;
+        model.root.position.copy(V(p.x, p.y, 0));
+        model.root.rotation.y = f > 0 ? Math.PI : 0;
+        model.root.scale.setScalar(R.SPRITE_SCALE);
+        model.update(pose, run * (p.dirX || 0) * f, run * (p.dirY || 0) * f, { g, p });
+      }
       // the drawing (and its upload) at 30 fps; the card still moves every frame
       const t = performance.now();
-      if (t - drawn >= 30) {
+      if (!as3d && t - drawn >= 30) {
         drawn = t;
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, cv.width, cv.height);
@@ -1238,17 +1259,13 @@ function buildBall(scene) {
         ball.rotateOnWorldAxis(side, Math.min(0.9, moved / 0.033 * 0.35));
       }
       const dist = Math.max(0.4, ball.position.distanceTo(cp));
-      // as in the flat view: twice life size, never under 2.8 px, capped up
-      // close. In VR the floor is 0.9 px and the glow follows the true size:
-      // a ball that stops shrinking reads as growing when both eyes say "far"
-      // (as render.js drawBall)
-      const t = (0.075 * f) / dist;
-      const px = Math.min(r.H * 0.04, Math.max(r.vr ? 0.9 : 2.8, t));
-      const rad = (px * dist) / f;
-      ball.scale.setScalar(rad);
+      // sized on screen as in the flat view (render.js ballSize): nearly true
+      // size in first person, twice life size in the chase view, true size in VR
+      const sz = CT.ballSize(r, dist);
+      ball.scale.setScalar((sz.rad * dist) / f);
       glow.position.copy(ball.position);
       // the sprite is 1.5x as wide as the glow's radius (its texture fades early)
-      glow.scale.setScalar(r.vr ? (Math.max(px * 1.6, t * 4) * dist / f) * 1.5 : rad * 6);
+      glow.scale.setScalar(((sz.glow * dist) / f) * 1.5);
       shadow.position.copy(V(b.pos.x, b.pos.y, 0.02));
       // the blob texture fades out before its edge, hence the 1.4
       const sh = CT.ballShadow(b.pos.z, 0.09);

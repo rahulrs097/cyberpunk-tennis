@@ -71,6 +71,14 @@
   // play, and rain that starts after the first winner's thunder. Off: no rain at all.
   let stormOn = true;
   try { stormOn = localStorage.getItem('ct.storm') !== '0'; } catch (e) { /* storage is optional */ }
+  // Settings' 3D players toggle (Concrete 3D and Rain 3D): the players as 3D
+  // models (js/chars3d.js) instead of drawn cards; on unless switched off. ?chars=3d / ?chars=flat set it too.
+  let models3d = true;
+  try {
+    const m = /[?&]chars=(3d|flat)\b/.exec(location.search);
+    if (m) localStorage.setItem('ct.chars3d', m[1] === '3d' ? '1' : '0');
+    models3d = localStorage.getItem('ct.chars3d') !== '0';
+  } catch (e) { /* storage is optional */ }
   let ballLook = 'neon';
   try { if (localStorage.getItem('ct.ball') === 'real') ballLook = 'real'; } catch (e) { /* storage is optional */ }
   const THEME_NAME = { cyberpunk: 'Cyberpunk', concrete: 'Concrete 3D', rain: 'Rain 3D' };
@@ -90,6 +98,8 @@
   // match in progress (none in the tutorial)
   const ach = CT.loadAchievements();
   let tracker = null;
+  // the same for your opponent, only for the pause menu's stats table
+  let oppTracker = null;
   // New players get a "start here" card for the tutorial on the menu, a
   // ghost finger on their serves and a tip between points. That stops once
   // the tutorial is done or a match is finished ('ct.seen').
@@ -698,12 +708,13 @@
   function track(type, d) {
     if (!tracker || (type !== 'point' && type !== 'hit' && type !== 'parked')) return;
     const res = tracker[type](d);
+    if (oppTracker) CT.recordOppStats(ach, oppTracker[type](d), tracker.mode);
     const fresh = CT.recordAchievements(ach, res, tracker.mode);
     achNew.push(...fresh);
     if (res.over) lastTotals = res.over.totals;
     if (res.over && game) {
       CT.addHistory({ at: Date.now(), mode: tracker.mode, me: game.players[me].ch.id, opp: game.players[1 - me].ch.id,
-        won: res.over.won, games: res.over.games, tiebreak: res.over.tiebreak, totals: res.over.totals });
+        won: res.over.won, games: res.over.games, tiebreak: res.over.tiebreak, totals: res.over.totals, oppTotals: oppTracker && oppTracker.state().totals });
     }
     if (res.earned.includes('rocket')) achData.rocket = { kmh: res.best.fastestServe };
     const show = res.earned.filter((id) => fresh.includes(id) || !CT.achievement(id).common);
@@ -789,26 +800,26 @@
   // score and stats so far (why: me, opp, lost or replaced). A CPU match
   // quit from the pause menu stays saved to resume, so it only retires
   // when a new match replaces it; an online one retires when it's left.
-  function retiredEntry(why, mode, myId, oppId, m, side, totals) {
+  function retiredEntry(why, mode, myId, oppId, m, side, totals, oppTotals) {
     if (!m || m.over || !totals || !totals.played) return;
     const o = 1 - side, inGame = m.tiebreak || m.points[0] + m.points[1];
     CT.addHistory({ at: Date.now(), mode, me: myId, opp: oppId, won: false, retired: why,
       games: [m.games[side], m.games[o]], tiebreak: null,
-      score: inGame ? (m.tiebreak ? [m.points[side], m.points[o]] : [CT.pointLabel(m, side), CT.pointLabel(m, o)]) : null, totals });
+      score: inGame ? (m.tiebreak ? [m.points[side], m.points[o]] : [CT.pointLabel(m, side), CT.pointLabel(m, o)]) : null, totals, oppTotals });
   }
   function retireMatch(why) {
-    if (tracker && game && !tut) retiredEntry(why, tracker.mode, game.players[me].ch.id, game.players[1 - me].ch.id, game.match, me, tracker.state().totals);
-    tracker = null;
+    if (tracker && game && !tut) retiredEntry(why, tracker.mode, game.players[me].ch.id, game.players[1 - me].ch.id, game.match, me, tracker.state().totals, oppTracker && oppTracker.state().totals);
+    tracker = null; oppTracker = null;
   }
   function retireSaved() {
     const s = loadSaved();
-    if (s) retiredEntry('replaced', s.level, s.p0, s.p1, s.game.match, 0, s.tracker && s.tracker.totals);
+    if (s) retiredEntry('replaced', s.level, s.p0, s.p1, s.game.match, 0, s.tracker && s.tracker.totals, s.oppTracker && s.oppTracker.totals);
   }
 
   function saveMatch() {
     if (game.match.over) { clearSaved(); return; }
     const s = { p0: game.players[0].ch.id, p1: game.players[1].ch.id, level: savedLevel,
-      game: CT.saveGameState(game), tracker: tracker && tracker.state() };
+      game: CT.saveGameState(game), tracker: tracker && tracker.state(), oppTracker: oppTracker && oppTracker.state() };
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) { /* storage is optional */ }
   }
   function clearSaved() {
@@ -841,7 +852,7 @@
     // you're who you were in the saved match, so Rematch keeps it too
     pickChar(s.p0);
     beginMatch({ p0: s.p0, p1: s.p1, control: ['human', 'cpu'], autoMove: [autoMove, false], ...CT.levelOpts(s.level),
-      resume: s.game, trackerState: s.tracker, mode: s.level });
+      resume: s.game, trackerState: s.tracker, oppTrackerState: s.oppTracker, mode: s.level });
   }
 
   function endMatch(winner) {
@@ -1126,14 +1137,14 @@
     if (down !== vr.pad) { vr.pad = down; if (down) vrPress(); else vrRelease(); }
     v.charge = vr.press === null ? 0 : Math.min(1, (performance.now() - vr.press) / 1000 / CT.VR.POWER_HOLD);
     // (no countdown beeps before a shot: Rahul found them noisy, 2026-11-24)
-    v.prompt = ''; v.sub = '';
+    v.prompt = ''; v.sub = ''; v.score = ''; v.stats = '';
     // held upright it isn't in a headset, so a button on the screen gets you out
     const upright = window.innerHeight > window.innerWidth;
     if ($('vrExit').hidden === upright) $('vrExit').hidden = !upright;
     v.menu = vr.home || vr.end || paused ? { items: vrMenuItems(), sel: vrMenuChoice().id } : null;
     if (vr.home) { v.prompt = 'CYBERPUNK TENNIS'; v.sub = 'Turn to choose, press to pick · look down for settings'; }
     else if (vr.end) { v.prompt = vr.end.title + ' ' + vr.end.score; v.sub = (vr.end.note ? vr.end.note + ' · ' : '') + 'Turn to choose, press to pick'; }
-    else if (paused) { v.prompt = 'PAUSED'; v.sub = 'Turn to choose, press to pick · look down for settings'; }
+    else if (paused) { v.prompt = 'PAUSED'; v.score = $('pauseScore').textContent.toUpperCase(); v.stats = pauseStatsLine; v.sub = 'Turn to choose, press to pick · look down for settings'; }
     else if (upright) { v.prompt = 'TURN SIDEWAYS'; v.sub = 'For a VR headset. No headset? Exit VR'; }
     else if (vr.wait) { v.prompt = 'LOOK DOWN THE COURT'; v.sub = pad && pad.linked ? 'Tap the pad to play · ' + padLinkText() : 'Press the button to play'; }
     else if (pose.pitch < CT.VR.PAUSE_PITCH) { v.prompt = 'PAUSE?'; v.sub = 'Press to pause'; }
@@ -1690,7 +1701,7 @@
     tut = null;
     canSave = false;
     showSaved();
-    tracker = null;
+    tracker = null; oppTracker = null;
     achQueue = [];
     $('lobby').hidden = true;
     CT.Music.setPlaying(false);
@@ -1709,7 +1720,9 @@
   // New builds. An installed app is rarely started afresh: the phone brings
   // the open page back from the background. So whenever it comes back (and
   // every few minutes it sits open) the page asks the server which build is
-  // live (/version, the Worker's deployment id). When that changes, the
+  // live (/version, the Worker's deployment id). The page itself opens
+  // from the service worker's saved copy, so when the live build isn't
+  // the one this page came from (or it changes while open), the
   // service worker downloads all of it first (sw.js update), with a small
   // pill on the menu counting up, and only then does the page reload, so
   // the new build opens at once, 3D included, and works offline. The reload
@@ -1717,7 +1730,14 @@
   // a room or the pad; a match in progress gets the new build when it ends.
   // Nothing is ever blocked: the pill takes no touches, and offline, or
   // where there is no /version (a local server), nothing happens.
-  let build = null, newBuild = false, fetched = false, stall = 0;
+  let build = null, live = null, newBuild = false, fetched = false, stall = 0;
+  async function keptBuild() {
+    if (!(navigator.serviceWorker && navigator.serviceWorker.controller)) return null;
+    try {
+      const res = await fetch('sw-build', { cache: 'no-store' });
+      return res.ok ? (await res.json()).v || null : null;
+    } catch (e) { return null; }
+  }
   async function checkBuild() {
     if (newBuild || !/^https?:$/.test(location.protocol)) return;
     try {
@@ -1725,8 +1745,10 @@
       if (!res.ok) return;
       const v = (await res.json()).v;
       if (!v) return;
-      if (build === null) build = v;
-      else if (v !== build) { newBuild = true; fetchBuild(); }
+      // (the page opens from the service worker's saved copy, which may
+      // be an older build than the live one: the worker says which it is)
+      if (build === null) build = (await keptBuild()) || v;
+      if (v !== build) { live = v; newBuild = true; fetchBuild(); }
     } catch (e) { /* offline: try again next time */ }
   }
   function fetchBuild() {
@@ -1734,7 +1756,7 @@
     // (no service worker in charge, so nothing kept offline: just reload)
     if (!sw) { fetched = true; reloadIfNewBuild(); return; }
     updatePill('Updating', 0);
-    sw.postMessage({ t: 'update' });
+    sw.postMessage({ t: 'update', v: live });
     watchStall();
   }
   // (nothing heard for a while, say the worker was replaced mid-way: give
@@ -1835,6 +1857,7 @@
     // refreshed below once it exists. The host also forwards every event.
     let g = null;
     tracker = tut || cfg.drill ? null : CT.createAchievementTracker(me, net ? 'online' : cfg.mode || level, cfg.trackerState, cfg['p' + me]);
+    oppTracker = tracker && CT.createAchievementTracker(1 - me, tracker.mode, cfg.oppTrackerState, cfg['p' + (1 - me)]);
     achQueue = []; achNew = [];
     g = CT.createGame({ ...cfg, firstServer: cfg.firstServer === 1 ? 1 : 0, onEvent: (t, d) => {
       if (!g || game !== g) return;
@@ -2025,6 +2048,32 @@
     updateRain();
   }
 
+  // A table of you against them: rows of [label, yours, theirs]; a row
+  // without theirs (a shared or a you-only number) spans both columns.
+  function vsTable(tb, them, rows) {
+    tb.textContent = '';
+    const tr = (cells, head) => {
+      const row = document.createElement('tr');
+      cells.forEach((c, i) => {
+        const cell = document.createElement(head || !i ? 'th' : 'td');
+        cell.textContent = c;
+        if (cells.length === 2 && i === 1) cell.colSpan = 2;
+        row.append(cell);
+      });
+      tb.append(row);
+    };
+    tr(['', 'You', them], true);
+    for (const r of rows) tr(r[2] === undefined ? r.slice(0, 2) : r);
+  }
+  // one match's rows (t: your totals, u: theirs, if known)
+  function matchStatRows(t, u) {
+    const them = (k, f) => (u ? (f ? f(u[k]) : u[k] || 0) : '–');
+    const kmh = (v) => (v ? v + ' km/h' : '–');
+    return [['Points won', t.points || 0, them('points')], ['Winners', t.winners || 0, them('winners')], ['Unforced errors', t.unforcedErrors || 0, them('unforcedErrors')],
+      ['Aces', t.aces || 0, them('aces')], ['Double faults', t.doubleFaults || 0, them('doubleFaults')],
+      ['Fastest serve', kmh(t.fastestServe), them('fastestServe', kmh)], ['Longest rally', t.longestRally ? t.longestRally + ' shots' : '–']];
+  }
+  let pauseStatsLine = '';   // the pause menu's stats, for the headset
   let quitArmed = 0;   // when Quit was first tapped in an online match
   function setPaused(v) {
     if (!game || game.phase === 'matchOver') return;
@@ -2034,6 +2083,16 @@
       const m = game.match, o = 1 - me, name = (side) => (side === me ? 'You' : (net && net.opp && net.opp.name) || game.players[side].ch.name);
       const pts = m.tiebreak || m.points[0] + m.points[1] ? ' · ' + CT.pointLabel(m, me) + '–' + CT.pointLabel(m, o) : '';
       $('pauseScore').textContent = tut && tut.practice ? `Practice: ${tut.practice.title} · ${tut.made} of ${tut.tried} made` : tut ? `Lesson ${tut.i + 1} of ${LESSONS.length}: ${LESSONS[tut.i].title}` : `${name(me)} ${m.games[me]}–${m.games[o]} ${name(o)}${pts}`;
+      // this match's numbers so far, you against them, a row per stat
+      const t = !tut && tracker && tracker.state().totals, u = t && oppTracker && oppTracker.state().totals;
+      $('pauseStats').hidden = !t;
+      pauseStatsLine = '';
+      if (t) {
+        const rows = matchStatRows(t, u);
+        vsTable($('pauseStats'), name(o), rows);
+        // (the headset has room for one line: you–them)
+        pauseStatsLine = rows.slice(0, 4).map(([k, a, b]) => k.replace('Unforced errors', 'Errors').replace('Points won', 'Points').toUpperCase() + ' ' + a + '–' + b).join(' · ');
+      }
       $('pauseTitle').textContent = net ? 'Menu' : 'Paused';
       $('pauseNote').hidden = !net;
       quitArmed = 0;
@@ -2063,6 +2122,9 @@
     $('courtPill').textContent = 'Court: ' + THEME_NAME[value];
     CT.setTheme(renderer, value);
     updateRain();
+    // settings that only a 3D theme uses are greyed out under the others
+    document.querySelectorAll('[data-storm]').forEach((b) => { b.disabled = value !== 'rain'; });
+    document.querySelectorAll('[data-models]').forEach((b) => { b.disabled = value === 'cyberpunk'; });
   }
 
   function setStorm(on) {
@@ -2079,6 +2141,14 @@
     try { localStorage.setItem('ct.ball', value); } catch (e) { /* storage is optional */ }
     document.querySelectorAll('[data-ball]').forEach((b) => b.setAttribute('aria-pressed', String(value === 'real')));
     CT.setBall(renderer, value);
+  }
+
+  function setModels(on) {
+    models3d = on;
+    try { localStorage.setItem('ct.chars3d', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
+    document.querySelectorAll('[data-models]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
+    renderer.chars3d = on;
+    if (theme) CT.setTheme(renderer, theme);   // (Auto graphics keeps a level for each: see render.js autoSlot)
   }
 
   // Lens spacing in mm, from Settings' - and + or the headset's menu; in VR
@@ -2122,10 +2192,12 @@
   // ---------------- achievements screen ----------------
   // Unlocked achievements come first; locked ones follow, greyed out, with
   // how to earn them.
+  // [label, yours, theirs (none: spans both columns)]
   const STAT_ROWS = [['Matches', (s) => s.played], ['Won', (s) => s.won + (s.played ? ' (' + Math.round(100 * s.won / s.played) + '%)' : '')],
-    ['Win streak', (s) => s.streak], ['Best streak', (s) => s.bestStreak], ['Games won', (s) => s.games], ['Points won', (s) => s.points],
-    ['Aces', (s) => s.aces], ['Double faults', (s) => s.doubleFaults], ['Winners', (s) => s.winners], ['Unforced errors', (s) => s.unforcedErrors], ['Longest rally', (s) => s.longestRally ? s.longestRally + ' shots' : '–'],
-    ['Fastest serve', (s) => s.fastestServe ? s.fastestServe + ' km/h' : '–']];
+    ['Win streak', (s) => s.streak], ['Best streak', (s) => s.bestStreak], ['Games won', (s) => s.games, (o) => o.games], ['Points won', (s) => s.points, (o) => o.points],
+    ['Aces', (s) => s.aces, (o) => o.aces], ['Double faults', (s) => s.doubleFaults, (o) => o.doubleFaults], ['Winners', (s) => s.winners, (o) => o.winners],
+    ['Unforced errors', (s) => s.unforcedErrors, (o) => o.unforcedErrors], ['Longest rally', (s) => s.longestRally ? s.longestRally + ' shots' : '–'],
+    ['Fastest serve', (s) => s.fastestServe ? s.fastestServe + ' km/h' : '–', (o) => o.fastestServe ? o.fastestServe + ' km/h' : '–']];
   let statMode = 'all';
   const GOLDEN = 1000;
   // The menu has separate Achievements and Stats buttons; both open this
@@ -2161,13 +2233,8 @@
   function showStats(mode) {
     statMode = mode;
     document.querySelectorAll('[data-stats]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.stats === mode)));
-    const s = CT.achievementStats(ach, mode), dl = $('statList');
-    dl.textContent = '';
-    for (const [label, f] of STAT_ROWS) {
-      const dt = document.createElement('dt'); dt.textContent = label;
-      const dd = document.createElement('dd'); dd.textContent = f(s);
-      dl.append(dt, dd);
-    }
+    const s = CT.achievementStats(ach, mode), o = CT.oppStats(ach, mode);
+    vsTable($('statList'), 'Opponents', STAT_ROWS.map(([label, f, g]) => [label, f(s), g ? g(o) : undefined]));
     showHistory(mode);
   }
   // Finished matches, newest first, for the same tab as the stats.
@@ -2203,9 +2270,7 @@
       const d = new Date(h.at);
       const info = [['Date', isNaN(d) ? '–' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })],
         ['Players', name(h.me) + ' vs ' + name(h.opp)],
-        ...(h.retired ? [['Retired', RETIRED[h.retired] || '–'], ...(h.score ? [['Game score', h.score.join('–')]] : [])] : []), ['Points won', t.played ? t.points + ' of ' + t.played : '–'],
-        ['Winners', t.winners || 0], ['Unforced errors', t.unforcedErrors || 0], ['Aces', t.aces || 0], ['Double faults', t.doubleFaults || 0],
-        ['Longest rally', t.longestRally ? t.longestRally + ' shots' : '–'], ['Fastest serve', t.fastestServe ? t.fastestServe + ' km/h' : '–']];
+        ...(h.retired ? [['Retired', RETIRED[h.retired] || '–'], ...(h.score ? [['Game score', h.score.join('–')]] : [])] : []), ['Points played', t.played || '–']];
       const dl = document.createElement('dl');
       dl.className = 'stats';
       dl.hidden = true;
@@ -2214,8 +2279,13 @@
         const dd = document.createElement('dd'); dd.textContent = v;
         dl.append(dt, dd);
       }
-      row.addEventListener('click', () => { dl.hidden = !dl.hidden; row.setAttribute('aria-expanded', String(!dl.hidden)); });
-      li.append(row, dl);
+      // then you against them (matches from before 2026-12-13 have only yours)
+      const tb = document.createElement('table');
+      tb.className = 'vs-stats';
+      tb.hidden = true;
+      vsTable(tb, name(h.opp), matchStatRows(t, h.oppTotals));
+      row.addEventListener('click', () => { dl.hidden = tb.hidden = !dl.hidden; row.setAttribute('aria-expanded', String(!dl.hidden)); });
+      li.append(row, dl, tb);
       list.append(li);
     }
     $('histEmpty').hidden = rows.length > 0;
@@ -2299,6 +2369,8 @@
     setBall(ballLook);
     document.querySelectorAll('[data-storm]').forEach((b) => b.addEventListener('click', () => setStorm(!stormOn)));
     setStorm(stormOn);
+    document.querySelectorAll('[data-models]').forEach((b) => b.addEventListener('click', () => setModels(!models3d)));
+    setModels(models3d);
     document.querySelectorAll('[data-vr-lens-step]').forEach((b) => b.addEventListener('click', () => setLens(vrFit.lens + Number(b.dataset.vrLensStep))));
     setLens(vrFit.lens);
     for (const key of ['fov', 'gfx']) {
@@ -2410,6 +2482,9 @@
     fontsReady.then(() => { drawPortraits(); if (game) layout(); });
     drawPortraits();
     requestAnimationFrame(frame);
+    // show the page (index.html hides it while booting) once the first
+    // frame is drawn, so the set-up menu and the court appear together
+    requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove('boot')));
     window.__CT_GAME = () => game;   // handy for debugging in the console
     window.__cam = renderer.cam;
   }

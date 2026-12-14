@@ -28,6 +28,11 @@
     { id: 'clinical', name: 'Clinical', desc: 'Win a match with only 24 points won' },
     { id: 'tentacle', name: 'The Tentacle', desc: 'Hit a winner from outside the court, past the sideline', char: 'octopus' },
     { id: 'thought', name: 'The Thought', desc: 'Hit a forehand, a backhand, a volley and a smash in one rally, and win it with a winner', char: 'philosopher' },
+    { id: 'lobBack', name: 'I Lob You Too', desc: 'Lob a lob back for a winner' },
+    { id: 'demolition', name: 'Demolition', desc: 'Hit 25 winners in one match', pro: true },
+    { id: 'machine', name: 'The Machine', desc: 'Win a match without an unforced error', pro: true },
+    { id: 'servebot', name: 'Servebot', desc: 'Win a match with more than half your serves unreturned', pro: true },
+    { id: 'limit', name: 'Pushed to the Limit', desc: 'Win a match without a single winner or ace', pro: true },
     { id: 'goldenSet', name: 'Golden Set', desc: 'Win a match without losing a single point', pro: true },
   ];
   const BY_ID = Object.fromEntries(ACHIEVEMENTS.map((a) => [a.id, a]));
@@ -35,6 +40,7 @@
   // a bounce that keeps no more than this much of the ball (m) inside the
   // line's outer edge is on the line (the same as the billboard's close call)
   const ON_LINE = 0.05;
+  const DEMOLITION = 25;  // winners in one match
   const ROCKET = 200;   // km/h: only a perfect full-pace serve on fresh legs gets there
 
   // Follows `side` through one match. mode: the CPU level id, or 'online'.
@@ -65,14 +71,23 @@
     // our last rally shot was hit under pressure (stretched, jammed or on
     // the run), so missing it is a forced error, not an unforced one
     let pressed = false, lastRally = false;
+    // our last shot was a lob hit off their lob, and their last shot was a lob
+    let lobBack = false, oppLob = false;
+    // their shots since our last serve (0: missed it, 1: the return)
+    let oppHits = 0;
+    // service points where the serve went in, and how many of those they
+    // didn't get back in play (aces, serves they touched but couldn't
+    // return, and return errors)
+    let servePts = 0, unreturned = 0;
     // this match's own stats (the saved record only keeps running totals)
     let totals = blankTotals();
     if (saved) {
       ({ aces, won, everyGame, lostPoint, maxBehind } = saved);
       savedMP = !!saved.savedMP;
+      servePts = saved.servePts || 0; unreturned = saved.unreturned || 0;
       if (saved.totals) for (const k in totals) if (typeof saved.totals[k] === 'number') totals[k] = saved.totals[k];
     }
-    const state = () => ({ aces, won: won.slice(), everyGame, lostPoint, maxBehind, savedMP, totals: { ...totals } });
+    const state = () => ({ aces, won: won.slice(), everyGame, lostPoint, maxBehind, savedMP, servePts, unreturned, totals: { ...totals } });
     function out(got, stats, best, over) {
       for (const k in stats) if (k in totals) totals[k] += stats[k];
       for (const k in best) if (k in totals) totals[k] = Math.max(totals[k], best[k]);
@@ -98,6 +113,12 @@
         if (aces === 5) got.add('pentaAce');
       }
       if (mine && d.text === 'Winner') stats.winners = 1;
+      if (d.server === side && d.text !== 'Double fault') {
+        servePts++;
+        // (if they put the return in, we'd have had to hit again)
+        if (mine && oppHits <= 1) unreturned++;
+      }
+      if (stats.winners && totals.winners + 1 === DEMOLITION) got.add('demolition');
       if (mine && (d.text === 'Winner' || d.text === 'Ace') && d.lineM != null && d.lineM <= 0 && d.lineM >= -ON_LINE) got.add('paint');
       if (mine && d.matchPoint && d.matchPoint[opp]) savedMP = true;
       // (a missed serve is a fault; the second one counts as a double fault)
@@ -106,8 +127,10 @@
       if (mine && d.text === 'Winner') {
         if (wideShot) got.add('tentacle');
         if (kinds.size === 4) got.add('thought');
+        if (lobBack) got.add('lobBack');
       }
       kinds = new Set(); wideShot = false; pressed = false; lastRally = false;
+      lobBack = false; oppLob = false; oppHits = 0;
       if (d.shots) best.longestRally = d.shots;
       if (!mine) lostPoint = true;
       won[d.winner]++;
@@ -142,6 +165,11 @@
           // the fewest points a match can be won with: every game won with
           // exactly four points, and none at all in the games lost
           if (totals.points + (stats.points || 0) === 24) got.add('clinical');
+          // (this point's stats aren't in totals yet)
+          const sum = (k) => totals[k] + (stats[k] || 0);
+          if (sum('unforcedErrors') === 0) got.add('machine');
+          if (sum('winners') === 0 && sum('aces') === 0) got.add('limit');
+          if (unreturned * 2 > servePts) got.add('servebot');
         }
       }
       return out(got, stats, best, over);
@@ -151,7 +179,11 @@
       // (a fault is followed by the second serve, which replaces it)
       if (d.side === side && d.kind === 'serve') serveKmh = d.kmh || 0;
       else if (d.side === opp) serveIn(got, best);
-      if (d.kind === 'serve') { kinds = new Set(); wideShot = false; }
+      if (d.kind === 'serve') { kinds = new Set(); wideShot = false; lobBack = false; oppLob = false; oppHits = 0; }
+      else if (d.side === opp) oppHits++;
+      const lob = d.spin === 'Lob';
+      if (d.side === side) lobBack = lob && oppLob;
+      else oppLob = lob;
       if (d.side === side) {
         const ground = d.kind === 'ground' || d.kind === 'power';
         if (ground) kinds.add(d.wing);
@@ -180,7 +212,8 @@
 
   // ---------------- saved record ----------------
   // { earned: { id: { n: times earned, at: first earned (ms since 1970) } },
-  //   stats: { all | chill | club | pro | online: STAT_KEYS } }
+  //   stats: { all | chill | club | pro | online: STAT_KEYS },
+  //   opp: the same for your opponents (no played/won/streaks; kept since 2026-12-13) }
   const KEY = 'ct.achievements';
   const STAT_KEYS = ['played', 'won', 'streak', 'bestStreak', 'games', 'points', 'aces', 'doubleFaults', 'winners', 'unforcedErrors', 'longestRally', 'fastestServe'];
   const blankStats = () => Object.fromEntries(STAT_KEYS.map((k) => [k, 0]));
@@ -191,13 +224,15 @@
     if (!v || typeof v !== 'object') v = {};
     if (!v.earned || typeof v.earned !== 'object') v.earned = {};
     if (!v.stats || typeof v.stats !== 'object') v.stats = {};
+    if (!v.opp || typeof v.opp !== 'object') v.opp = {};
     return v;
   }
   function save(rec) {
     try { localStorage.setItem(KEY, JSON.stringify(rec)); } catch (e) { /* storage is optional */ }
   }
-  function statsFor(rec, mode) {
-    const s = rec.stats[mode] || (rec.stats[mode] = {});
+  function statsFor(rec, mode, opp) {
+    const all = opp ? rec.opp || (rec.opp = {}) : rec.stats;
+    const s = all[mode] || (all[mode] = {});
     for (const k of STAT_KEYS) if (typeof s[k] !== 'number') s[k] = 0;
     return s;
   }
@@ -227,12 +262,23 @@
     if (changed) save(rec);
     return fresh;
   }
+  // The same for the opponent's tracker (`side` the other player): only its
+  // stats, no achievements or results.
+  function recordOpp(rec, res, mode) {
+    let changed = false;
+    for (const s of [statsFor(rec, 'all', true), statsFor(rec, mode, true)]) {
+      for (const k in res.stats || {}) { s[k] += res.stats[k]; changed = true; }
+      for (const k in res.best || {}) if (res.best[k] > s[k]) { s[k] = res.best[k]; changed = true; }
+    }
+    if (changed) save(rec);
+  }
 
   // ---------------- match history ----------------
   // Finished matches, newest first, saved under 'ct.history' (the last
   // HISTORY_MAX of them). Each is { at (ms since 1970), mode (CPU level id
   // or 'online'), me, opp (character ids), won, games: [ours, theirs],
-  // tiebreak: [ours, theirs] or null, totals: this match's stats }.
+  // tiebreak: [ours, theirs] or null, totals: this match's stats,
+  // oppTotals: the opponent's (from 2026-12-13 on) }.
   // A match that was quit before the end isn't in it.
   const HISTORY_KEY = 'ct.history', HISTORY_MAX = 50;
   function loadHistory() {
@@ -254,5 +300,7 @@
   CT.createAchievementTracker = createTracker;
   CT.loadAchievements = load;
   CT.recordAchievements = record;
+  CT.recordOppStats = recordOpp;
   CT.achievementStats = (rec, mode) => (rec.stats[mode] ? statsFor(rec, mode) : blankStats());
+  CT.oppStats = (rec, mode) => (rec.opp && rec.opp[mode] ? statsFor(rec, mode, true) : blankStats());
 })();
