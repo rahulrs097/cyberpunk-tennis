@@ -2140,6 +2140,7 @@
     try { localStorage.setItem('ct.chars3d', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
     document.querySelectorAll('[data-models]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
     renderer.chars3d = on;
+    if (theme) CT.setTheme(renderer, theme);   // (Auto graphics keeps a level for each: see render.js autoSlot)
   }
 
   // Lens spacing in mm, from Settings' - and + or the headset's menu; in VR

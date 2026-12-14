@@ -10,6 +10,7 @@
 // painted matcap (key light from the lamps above) with a cyan rim, like
 // the steel posts. Nothing here feeds back into the game.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const CT = window.CT;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -51,67 +52,133 @@ function skinMat(rim, rimK = 1) {
   return m;
 }
 const glowMat = (hex, k) => new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k), toneMapped: false });
+// glowing parts merged by bake(): each part's colour is in its vertices
+const glowsMat = () => new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+const glowCol = (hex, k) => new THREE.Color(hex).multiplyScalar(k);
 
-// ---------------- a tapered tube, rebuilt in place each frame ----------------
+// One mesh from several fixed parts that share a material: each part's
+// transform (and colour, as vertex colours, with the material's colour
+// white) baked into one geometry, so they cost one draw call, not one each.
+// parts: [geometry, colour or null, transform (Object3D-like: position,
+// rotation, scale), ...]
+const ONE_POS = new THREE.Vector3(), ONE_Q = new THREE.Quaternion(), ONE_S = new THREE.Vector3(1, 1, 1);
+function bake(parts) {
+  const m = new THREE.Matrix4(), c = new THREE.Color();
+  const geos = parts.map(({ geo, color, at }) => {
+    const g = geo.clone();
+    g.deleteAttribute('uv');
+    if (at) {
+      const q = at.quaternion || (at.rotation ? ONE_Q.clone().setFromEuler(at.rotation) : ONE_Q);
+      m.compose(at.position || ONE_POS, q, at.scale || ONE_S);
+      g.applyMatrix4(m);
+    }
+    if (color) {
+      c.copy(color);
+      const n = g.attributes.position.count, col = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    }
+    return g;
+  });
+  const out = mergeGeometries(geos);
+  for (const g of geos) g.dispose();
+  return out;
+}
+// a part's transform for bake(), as an Object3D would have it
+const at = (pos, rot, scale) => ({
+  position: pos ? new THREE.Vector3(...pos) : undefined,
+  rotation: rot ? new THREE.Euler(...rot) : undefined,
+  scale: scale ? (typeof scale === 'number' ? new THREE.Vector3().setScalar(scale) : new THREE.Vector3(...scale)) : undefined,
+});
+
+// ---------------- tapered tubes, rebuilt in place each frame ----------------
 // n points along the middle; r(i) its radius; the sucker side (-normal,
-// carried along the tube) is paler, as on a real octopus arm.
-class Tube {
-  constructor(n, rad, mat, top, under) {
-    this.n = n; this.rad = rad;
-    const nv = n * rad + 1;
+// carried along the tube) is paler, as on a real octopus arm. The tubes
+// that share a material live in one TubeBatch: one geometry, one draw call
+// and one upload a frame for all of them.
+class TubeBatch {
+  constructor(mat) { this.mat = mat; this.tubes = []; }
+  add(n, rad, top, under) { const t = new Tube(n, rad, top, under, this); this.tubes.push(t); return t; }
+  // once every tube is added
+  build() {
+    let nv = 0, ni = 0;
+    for (const t of this.tubes) { t.v0 = nv; nv += t.nv; ni += t.ni; }
     const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3);
-    const idx = [];
+    const idx = new (nv > 65535 ? Uint32Array : Uint16Array)(ni);
+    let io = 0;
+    for (const t of this.tubes) {
+      t.pa = pos.subarray(t.v0 * 3, (t.v0 + t.nv) * 3);
+      t.na = nor.subarray(t.v0 * 3, (t.v0 + t.nv) * 3);
+      t.fill(idx, io, col.subarray(t.v0 * 3, (t.v0 + t.nv) * 3));
+      io += t.ni;
+    }
+    const geo = new THREE.BufferGeometry();
+    this.pos = new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage);
+    this.nor = new THREE.BufferAttribute(nor, 3).setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', this.pos);
+    geo.setAttribute('normal', this.nor);
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    this.mesh = new THREE.Mesh(geo, this.mat);
+    this.mesh.frustumCulled = false;
+    return this.mesh;
+  }
+}
+class Tube {
+  constructor(n, rad, top, under, batch) {
+    this.n = n; this.rad = rad; this.batch = batch;
+    this.top = top; this.under = under;
+    this.nv = n * rad + 1;
+    this.ni = (n - 1) * rad * 6 + rad * 3;
+    this.T = []; this.N = []; this.B = [];
+    for (let i = 0; i < n; i++) { this.T.push(new THREE.Vector3()); this.N.push(new THREE.Vector3()); this.B.push(new THREE.Vector3()); }
+    // (cos, sin round the ring)
+    this.ca = new Float64Array(rad); this.sa = new Float64Array(rad);
+    for (let j = 0; j < rad; j++) { const a = j / rad * Math.PI * 2; this.ca[j] = Math.cos(a); this.sa[j] = Math.sin(a); }
+  }
+  fill(idx, io, col) {
+    const { n, rad, nv } = this, base = this.v0;
     for (let i = 0; i < n - 1; i++) {
       for (let j = 0; j < rad; j++) {
-        const a = i * rad + j, b = i * rad + (j + 1) % rad, c = a + rad, d = b + rad;
-        idx.push(a, c, b, b, c, d);
+        const a = base + i * rad + j, b = base + i * rad + (j + 1) % rad, c = a + rad, d = b + rad;
+        idx[io++] = a; idx[io++] = c; idx[io++] = b; idx[io++] = b; idx[io++] = c; idx[io++] = d;
       }
     }
     const tip = n * rad;
-    for (let j = 0; j < rad; j++) idx.push((n - 1) * rad + j, tip, (n - 1) * rad + (j + 1) % rad);
+    for (let j = 0; j < rad; j++) { idx[io++] = base + (n - 1) * rad + j; idx[io++] = base + tip; idx[io++] = base + (n - 1) * rad + (j + 1) % rad; }
     // colour round the ring: skin on top, pale underneath
-    const A = new THREE.Color(top), B = new THREE.Color(under), c = new THREE.Color();
+    const A = new THREE.Color(this.top), B = new THREE.Color(this.under), c = new THREE.Color();
     for (let i = 0; i < nv; i++) {
       const j = i % rad, u = i === tip ? 0 : smooth(clamp01((-Math.cos(j / rad * Math.PI * 2) - 0.2) / 0.6));
       const along = i === tip ? 1 : Math.floor(i / rad) / (n - 1);
       c.copy(A).lerp(B, u).multiplyScalar(lerp(0.8, 1.15, along));
-      col.set([c.r, c.g, c.b], i * 3);
+      col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
-    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3).setUsage(THREE.DynamicDrawUsage));
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    geo.setIndex(idx);
-    this.mesh = new THREE.Mesh(geo, mat);
-    this.mesh.frustumCulled = false;
-    this.T = []; this.N = []; this.B = [];
-    for (let i = 0; i < n; i++) { this.T.push(new THREE.Vector3()); this.N.push(new THREE.Vector3()); this.B.push(new THREE.Vector3()); }
   }
   // pts: n Vector3s; r0 -> r1 radius (or r0 a function of 0..1 along); ref:
   // the way the sucker side faces at the base (-N)
   update(pts, r0, r1, ref) {
-    const { n, rad, T, N, B } = this;
-    const pos = this.mesh.geometry.attributes.position, nor = this.mesh.geometry.attributes.normal;
+    const { n, rad, T, N, B, ca, sa } = this;
     for (let i = 0; i < n; i++) T[i].subVectors(pts[Math.min(n - 1, i + 1)], pts[Math.max(0, i - 1)]).normalize();
     N[0].copy(ref).negate().addScaledVector(T[0], ref.dot(T[0])).normalize();
     for (let i = 1; i < n; i++) N[i].copy(N[i - 1]).addScaledVector(T[i], -N[i - 1].dot(T[i])).normalize();
-    const pa = pos.array, na = nor.array;
+    const pa = this.pa, na = this.na, fn = typeof r0 === 'function';
     for (let i = 0; i < n; i++) {
-      B[i].crossVectors(T[i], N[i]);
-      const r = typeof r0 === 'function' ? r0(i / (n - 1)) : lerp(r0, r1, i / (n - 1)), p = pts[i];
+      const Ni = N[i], Bi = B[i].crossVectors(T[i], Ni);
+      const r = fn ? r0(i / (n - 1)) : lerp(r0, r1, i / (n - 1)), p = pts[i];
       for (let j = 0; j < rad; j++) {
-        const a = j / rad * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
-        const nx = N[i].x * ca + B[i].x * sa, ny = N[i].y * ca + B[i].y * sa, nz = N[i].z * ca + B[i].z * sa;
+        const c = ca[j], s = sa[j];
+        const nx = Ni.x * c + Bi.x * s, ny = Ni.y * c + Bi.y * s, nz = Ni.z * c + Bi.z * s;
         const k = (i * rad + j) * 3;
         pa[k] = p.x + nx * r; pa[k + 1] = p.y + ny * r; pa[k + 2] = p.z + nz * r;
         na[k] = nx; na[k + 1] = ny; na[k + 2] = nz;
       }
     }
-    if (typeof r0 === 'function') r1 = r0(1);
-    const e = pts[n - 1], k = n * rad * 3;
-    pa[k] = e.x + T[n - 1].x * r1; pa[k + 1] = e.y + T[n - 1].y * r1; pa[k + 2] = e.z + T[n - 1].z * r1;
-    na[k] = T[n - 1].x; na[k + 1] = T[n - 1].y; na[k + 2] = T[n - 1].z;
-    pos.needsUpdate = true; nor.needsUpdate = true;
+    if (fn) r1 = r0(1);
+    const e = pts[n - 1], Te = T[n - 1], k = n * rad * 3;
+    pa[k] = e.x + Te.x * r1; pa[k + 1] = e.y + Te.y * r1; pa[k + 2] = e.z + Te.z * r1;
+    na[k] = Te.x; na[k + 1] = Te.y; na[k + 2] = Te.z;
+    this.batch.pos.needsUpdate = true; this.batch.nor.needsUpdate = true;
   }
 }
 
@@ -126,14 +193,12 @@ function buildRacket(glow) {
   const dark = new THREE.MeshBasicMaterial({ color: 0x1a1530 });
   const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.017, 0.3, 8), dark);
   handle.position.y = 0.09;
-  const frame = glowMat(glow, 1.6);
-  const throatL = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.011, 0.16, 6), frame);
-  const throatR = throatL.clone();
-  throatL.position.set(-0.04, 0.3, 0); throatL.rotation.z = 0.32;
-  throatR.position.set(0.04, 0.3, 0); throatR.rotation.z = -0.32;
-  const head = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.011, 6, 32), frame);
-  head.scale.set(0.95, 1.25, 1);
-  head.position.y = 0.53;
+  // the frame (throat and head) as one mesh
+  const frame = new THREE.Mesh(bake([
+    { geo: new THREE.CylinderGeometry(0.009, 0.011, 0.16, 6), at: at([-0.04, 0.3, 0], [0, 0, 0.32]) },
+    { geo: new THREE.CylinderGeometry(0.009, 0.011, 0.16, 6), at: at([0.04, 0.3, 0], [0, 0, -0.32]) },
+    { geo: new THREE.TorusGeometry(0.135, 0.011, 6, 32), at: at([0, 0.53, 0], null, [0.95, 1.25, 1]) },
+  ]), glowMat(glow, 1.6));
   const cv = document.createElement('canvas');
   cv.width = cv.height = 64;
   const c = cv.getContext('2d');
@@ -142,9 +207,9 @@ function buildRacket(glow) {
   const strings = new THREE.Mesh(new THREE.CircleGeometry(0.13, 24), new THREE.MeshBasicMaterial({
     map: new THREE.CanvasTexture(cv), color: new THREE.Color(glow), transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, toneMapped: false,
   }));
-  strings.scale.copy(head.scale);
-  strings.position.copy(head.position);
-  g.add(handle, throatL, throatR, head, strings);
+  strings.scale.set(0.95, 1.25, 1);
+  strings.position.y = 0.53;
+  g.add(handle, frame, strings);
   return g;
 }
 
@@ -260,18 +325,10 @@ function buildOctopus3d(colors) {
     const visor = new THREE.Mesh(vg, new THREE.MeshMatcapMaterial({ matcap, color: 0x231a38, toneMapped: false, side: THREE.DoubleSide }));
     body.add(visor);
   }
-  const eyeMat = glowMat(c.accent, 2.2);
-  const eyes = [-1, 1].map(() => {
-    const e = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), eyeMat);
-    body.add(e);
-    return e;
-  });
-  // the collar where the tentacles join, glowing
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.245, 0.022, 8, 40), glowMat(c.glow, 1.5));
-  collar.rotation.x = Math.PI / 2;
-  collar.scale.set(1, 0.9, 1);
-  collar.position.y = 0.03;
-  body.add(collar);
+  // (both eyes in one draw)
+  const eyes = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 8), glowMat(c.accent, 2.2), 2);
+  eyes.frustumCulled = false;
+  body.add(eyes);
   // pulsing chromatophore spots
   const spotMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(c.accent), toneMapped: false, transparent: true });
   const SPOTS = [[-0.6, 0.62, 0.02], [0.62, 0.58, 0.018], [-0.4, 0.82, 0.016], [0.42, 0.85, 0.02], [0.05, 0.93, 0.015], [-0.75, 0.22, 0.016], [0.72, 0.2, 0.018],
@@ -283,17 +340,22 @@ function buildOctopus3d(colors) {
   });
   spots.frustumCulled = false;
   body.add(spots);
-  // circuitry down the back: a glowing seam
-  const seam = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(prof.getPoints(20).filter((p) => p.y > 0.2 && p.y < 0.96).map((p) => new THREE.Vector3(0, p.y, -p.x * 0.9 - 0.006))), 16, 0.009, 5), glowMat(c.glow, 1.4));
-  body.add(seam);
+  // the collar where the tentacles join, glowing, and circuitry down the
+  // back: a glowing seam (one mesh)
+  body.add(new THREE.Mesh(bake([
+    { geo: new THREE.TorusGeometry(0.245, 0.022, 8, 40), color: glowCol(c.glow, 1.5), at: at([0, 0.03, 0], [Math.PI / 2, 0, 0], [1, 0.9, 1]) },
+    { geo: new THREE.TubeGeometry(new THREE.CatmullRomCurve3(prof.getPoints(20).filter((p) => p.y > 0.2 && p.y < 0.96).map((p) => new THREE.Vector3(0, p.y, -p.x * 0.9 - 0.006))), 16, 0.009, 5), color: glowCol(c.glow, 1.4) },
+  ]), glowsMat()));
 
   // tentacles: six to walk on, two arms
   const N = 12, RAD = 9;
-  const legs = [-2.75, -1.75, -0.6, 0.6, 1.75, 2.75].map((az, i) => ({ az, i, tube: new Tube(N, RAD, skin, purple, pale), pts: Array.from({ length: N }, () => new THREE.Vector3()) }));
-  const arms = [1, -1].map((s) => ({ s, tube: new Tube(N, RAD, skin, purple, pale), pts: Array.from({ length: N }, () => new THREE.Vector3()) }));
-  for (const t of [...legs, ...arms]) root.add(t.tube.mesh);
+  // (all eight in one mesh)
+  const tubes = new TubeBatch(skin);
+  const legs = [-2.75, -1.75, -0.6, 0.6, 1.75, 2.75].map((az, i) => ({ az, i, tube: tubes.add(N, RAD, purple, pale), pts: Array.from({ length: N }, () => new THREE.Vector3()) }));
+  const arms = [1, -1].map((s) => ({ s, tube: tubes.add(N, RAD, purple, pale), pts: Array.from({ length: N }, () => new THREE.Vector3()) }));
+  root.add(tubes.build());
   // glowing suckers: one instanced mesh for all of them
-  const SUCK = [0.3, 0.48, 0.66, 0.82];
+  const SUCK = [0.3, 0.48, 0.66, 0.82], ARM_SUCK = [0.45, 0.65, 0.85];
   const suckers = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), glowMat(c.glow, 1.7), legs.length * SUCK.length + arms.length * 3);
   suckers.frustumCulled = false;
   root.add(suckers);
@@ -305,13 +367,14 @@ function buildOctopus3d(colors) {
   const a = new THREE.Vector3(), b = new THREE.Vector3(), cc = new THREE.Vector3(), d = new THREE.Vector3();
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
   const sh = [new THREE.Vector3(), new THREE.Vector3()], X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3();
+  const OUT_R = new THREE.Vector3(-1, 0, 0.3).normalize(), OUT_L = new THREE.Vector3(1, 0, 0.3).normalize();
   let nS = 0;
   const addSucker = (tube, f, r) => {
     const i = Math.round(f * (tube.n - 1));
-    const p = tube.mesh.geometry.attributes.position, rr = lerp(0.95, 0.75, f);
+    const pa = tube.pa, rr = lerp(0.95, 0.75, f);
     // the ring's -N vertex (j = rad/2) is the sucker side
     const k = (i * tube.rad + Math.floor(tube.rad / 2)) * 3;
-    v.set(p.array[k], p.array[k + 1], p.array[k + 2]);
+    v.set(pa[k], pa[k + 1], pa[k + 2]);
     m4.compose(v, q.identity(), sc.setScalar(r * rr));
     suckers.setMatrixAt(nS++, m4);
   };
@@ -361,13 +424,14 @@ function buildOctopus3d(colors) {
       // eyes look where he's heading, and blink
       const look = Math.max(-0.18, Math.min(0.18, -dirRx * spd * 0.18 + Math.sin(t * 0.7) * 0.04));
       const blink = t % 4.3 < 0.12 ? 0.25 : 1;
-      eyes.forEach((ey, i) => {
+      for (let i = 0; i < 2; i++) {
         // (inside the visor: 0.09 m either side of its middle, as drawn)
         const az = (i ? 0.29 : -0.29) - look;
-        onSkin(ey.position, VY, az, 0.01);
-        ey.rotation.y = Math.atan2(Math.sin(az), Math.cos(az) * 0.9);
-        ey.scale.set(0.048, 0.03 * blink, 0.012);
-      });
+        onSkin(v, VY, az, 0.01);
+        q.setFromAxisAngle(up, Math.atan2(Math.sin(az), Math.cos(az) * 0.9));
+        eyes.setMatrixAt(i, m4.compose(v, q, sc.set(0.048, 0.03 * blink, 0.012)));
+      }
+      eyes.instanceMatrix.needsUpdate = true;
       spotMat.opacity = 0.55 + 0.35 * Math.sin(t * 3.1);
 
       // six walking tentacles; alternate ones step together
@@ -431,9 +495,9 @@ function buildOctopus3d(colors) {
         // (two hands on the backhand)
         if (M.grip > 0.001) off.lerp(v.copy(R.h).addScaledVector(M.shaft, 0.3), M.grip);
       }
-      arm(arms[0], sh[0], R.h, w.set(-1, 0, 0.3).normalize().clone());
-      arm(arms[1], sh[1], off, w.set(1, 0, 0.3).normalize().clone());
-      for (const t2 of arms) for (const f of [0.45, 0.65, 0.85]) addSucker(t2.tube, f, 0.02);
+      arm(arms[0], sh[0], R.h, OUT_R);
+      arm(arms[1], sh[1], off, OUT_L);
+      for (const t2 of arms) for (const f of ARM_SUCK) addSucker(t2.tube, f, 0.02);
       suckers.count = nS;
       suckers.instanceMatrix.needsUpdate = true;
 
@@ -466,13 +530,14 @@ function buildOctopus3d(colors) {
 const SHOULDER_PH = 1.42;   // shoulder height of the Philosopher at rest
 const UPV = new THREE.Vector3(0, 1, 0);
 const CONTACT_Z = 0.42;     // where a ground stroke is met, in front of the body
+const QX = new THREE.Vector3(), QY = new THREE.Vector3(), QZ = new THREE.Vector3(), QM = new THREE.Matrix4();
 const quatOf = (q, d, n) => {
-  const Y = new THREE.Vector3().copy(d).normalize();
-  const Z = new THREE.Vector3().copy(n).addScaledVector(Y, -n.dot(Y));
+  const Y = QY.copy(d).normalize();
+  const Z = QZ.copy(n).addScaledVector(Y, -n.dot(Y));
   if (Z.lengthSq() < 1e-4) Z.set(0, 0, 1).addScaledVector(Y, -Y.z);
   Z.normalize();
-  const X = new THREE.Vector3().crossVectors(Y, Z);
-  return q.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+  const X = QX.crossVectors(Y, Z);
+  return q.setFromRotationMatrix(QM.makeBasis(X, Y, Z));
 };
 const STILL = { g: { ball: null, phase: '' }, p: { moving: false, v: 0, dirX: 0, dirY: 0, side: 0, ch: { speed: 5, overheadZ: 2.4 } } };
 const mkPose = () => ({ h: new THREE.Vector3(), q: new THREE.Quaternion() });
@@ -501,6 +566,9 @@ class Motion {
     };
     this.bl = new THREE.Vector3(); this.bv = new THREE.Vector3(); this.vl = new THREE.Vector3();
     this.tw = new THREE.Vector3(); this.tw2 = new THREE.Vector3();
+    // (the feet's scratch, so a frame makes no garbage)
+    this.want0 = [new THREE.Vector3(), new THREE.Vector3()]; this.land = [new THREE.Vector3(), new THREE.Vector3()];
+    this.errs = [0, 0]; this.lungeTo = { x: 0, z: 0 }; this.lastRoot = null;
   }
   // where the ball will be after dt (local frame, local gravity), bouncing once
   predict(out, p, vel, dt, gl) {
@@ -669,7 +737,8 @@ class Motion {
         const k = Math.min(0.32, dd - 0.8) / dd;
         out.shift.set(px * k, 0, pz * k * 0.5);
         crouch += Math.min(0.12, (dd - 0.8) * 0.12);
-        lungeTo = { x: px * Math.min(1, 0.85 / dd), z: pz * Math.min(1, 0.85 / dd) };
+        lungeTo = this.lungeTo;
+        lungeTo.x = px * Math.min(1, 0.85 / dd); lungeTo.z = pz * Math.min(1, 0.85 / dd);
       }
     }
 
@@ -703,35 +772,36 @@ class Motion {
     const stride = Math.min(1.15, Math.max(0.3, spdW / 3.8 / scale));
     const reachAhead = fwdness * stride * 0.2;
     const ux = vlen > 0.2 ? vl.x / vlen : 0, uz = vlen > 0.2 ? vl.z / vlen : 0;
-    const neutral = [0, 1].map((i) => {
+    const want0 = this.want0, land = this.land;
+    for (let i = 0; i < 2; i++) {
       const sd = i ? -1 : 1;   // 0: right foot, 1: left
       let x = out.shift.x - sd * stance * cy + vl.x * 0.04 * (1 - fwdness), z = out.shift.z + sd * stance * sy + vl.z * 0.04 * (1 - fwdness) + (i ? 0.03 : -0.03);
       if (lungeTo && ((s > 0) === (i === 0))) { x = lungeTo.x; z = lungeTo.z; }
-      return new THREE.Vector3(x, 0, z);
-    });
-    const want0 = neutral.map((n) => root.localToWorld(n.clone()));
-    const land = neutral.map((n) => root.localToWorld(n.clone().add(this.tw2.set(ux * reachAhead, 0, uz * reachAhead))));
+      root.localToWorld(want0[i].set(x, 0, z));
+      root.localToWorld(land[i].set(x + ux * reachAhead, 0, z + uz * reachAhead));
+    }
     const F = this.feet;
     // a jump in place (a new point, or a reposition): the feet come along at once
     const rp = root.position;
     const jumped = this.lastRoot && Math.hypot(rp.x - this.lastRoot.x, rp.z - this.lastRoot.z) > 0.5;
     this.lastRoot = (this.lastRoot || new THREE.Vector3()).copy(rp);
-    if (!this.ready || jumped || F.some((f, i) => f.w.distanceTo(want0[i]) > 1.6 * scale)) {
-      F.forEach((f, i) => { f.w.copy(want0[i]); f.air = false; });
+    if (!this.ready || jumped || F[0].w.distanceTo(want0[0]) > 1.6 * scale || F[1].w.distanceTo(want0[1]) > 1.6 * scale) {
+      for (let i = 0; i < 2; i++) { F[i].w.copy(want0[i]); F[i].air = false; }
       this.ready = true;
     }
     // the split step: both feet off the ground together, landing wider
-    if (this.split > 0.29 && !F.some((f) => f.air)) {
-      F.forEach((f, i) => { f.air = true; f.t = 0; f.dur = 0.24; f.h = 0.05; f.from.copy(f.w); f.to.copy(land[i]); });
+    if (this.split > 0.29 && !F[0].air && !F[1].air) {
+      for (let i = 0; i < 2; i++) { const f = F[i]; f.air = true; f.t = 0; f.dur = 0.24; f.h = 0.05; f.from.copy(f.w); f.to.copy(land[i]); }
     }
     const short = Math.max(0.145, 0.25 - spdW * 0.022);
     const long = spdW > 0.5 ? Math.max(0.13, Math.min(0.32, stride * scale / spdW * 0.9)) : short;
     const dur = lerp(short, long, fwdness), h = Math.min(0.13, 0.05 + spdW * 0.016);
-    const errs = F.map((f, i) => Math.hypot(f.w.x - want0[i].x, f.w.z - want0[i].z) / scale);
+    const errs = this.errs;
+    for (let i = 0; i < 2; i++) errs[i] = Math.hypot(F[i].w.x - want0[i].x, F[i].w.z - want0[i].z) / scale;
     // (sideways and backwards: quick shuffle steps, about 7 a second at full speed)
     const thr = spdW > 0.3 ? lerp(Math.max(0.04, spdW / 7 / scale * 0.45), stride * 0.5, fwdness) : 0.1;
-    const airborne = F.filter((f) => f.air);
-    const canStart = airborne.length === 0 || (airborne.length === 1 && airborne[0].t > lerp(0.8, 0.35, fwdness) && spdW > 1.5);
+    const nAir = (F[0].air ? 1 : 0) + (F[1].air ? 1 : 0), inAir = F[0].air ? F[0] : F[1];
+    const canStart = nAir === 0 || (nAir === 1 && inAir.t > lerp(0.8, 0.35, fwdness) && spdW > 1.5);
     if (canStart) {
       const i = errs[0] >= errs[1] ? 0 : 1;
       const f = F[i];
@@ -741,7 +811,8 @@ class Motion {
       const otherAhead = spdW > 1 && fwdness > 0.4 && !o.air && ((ol.x - out.shift.x) * ux + (ol.z - out.shift.z) * uz) > 0.06;
       if (!f.air && errs[i] > thr && !otherAhead) { f.air = true; f.t = 0; f.dur = dur; f.h = h; f.from.copy(f.w); f.to.copy(land[i]); }
     }
-    F.forEach((f, i) => {
+    for (let i = 0; i < 2; i++) {
+      const f = F[i];
       let lift = 0;
       if (f.air) {
         f.t = Math.min(1, f.t + dt / f.dur);
@@ -767,10 +838,10 @@ class Motion {
       }
       const o = out.feet[i];
       o.x = loc.x; o.z = loc.z; o.lift = lift; o.yaw = this.hipYaw + (i ? 0.12 : -0.12);
-    });
+    }
 
     // ---- the hips ----
-    const air = F.reduce((a, f) => a + (f.air ? Math.sin(Math.PI * f.t) : 0), 0);
+    const air = (F[0].air ? Math.sin(Math.PI * F[0].t) : 0) + (F[1].air ? Math.sin(Math.PI * F[1].t) : 0);
     const hop = this.split > 0 ? 0.05 * Math.sin(Math.PI * (1 - this.split / 0.3)) : 0;
     out.hipY = 0.87 - 0.04 * (1 - spdN) - crouch * 1.3 + air * 0.025 * spdN + hop - 0.04 * fwdness * spdN;
     out.crouch = crouch;
@@ -813,7 +884,8 @@ function buildPhilosopher3d(colors) {
   const SKIN = new THREE.Color('#d49a74').multiplyScalar(1.15), HAIR = new THREE.Color('#d6dae3'), BEARD = new THREE.Color('#bcc1cc');   // silver (Rahul)
   const skin = skinMat(c.glow, 0.35);
   const cloth = skinMat(c.glow, 0.5);
-  const flat = (col) => { const m = new THREE.MeshMatcapMaterial({ matcap, color: col, toneMapped: false, side: THREE.DoubleSide }); return m; };
+  // matcap without the rim, its colour in the vertices (merged parts)
+  const flat = () => new THREE.MeshMatcapMaterial({ matcap, vertexColors: true, toneMapped: false, side: THREE.DoubleSide });
   const colorGeo = (geo, fn) => {
     const p = geo.attributes.position, col = new Float32Array(p.count * 3), cc = new THREE.Color();
     for (let i = 0; i < p.count; i++) { fn(cc, p.getX(i), p.getY(i), p.getZ(i)); col.set([cc.r, cc.g, cc.b], i * 3); }
@@ -834,14 +906,14 @@ function buildPhilosopher3d(colors) {
   tunic.material.side = THREE.DoubleSide;
   tunic.scale.set(1, 1, 0.72);
   body.add(tunic);
-  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.168, 0.016, 6, 32), glowMat(c.accent, 1.5));
-  belt.rotation.x = Math.PI / 2; belt.scale.set(1, 0.72, 1); belt.position.y = -0.06;
-  const hem = new THREE.Mesh(new THREE.TorusGeometry(0.253, 0.012, 6, 40), glowMat(c.glow, 1.5));
-  hem.rotation.x = Math.PI / 2; hem.scale.set(1, 0.72, 1); hem.position.y = -0.245;
-  // the drape: over the left shoulder, across the chest to the right hip
-  const drape = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([L(-0.17, 0.57, 0.0), L(-0.1, 0.48, 0.15), L(0.04, 0.3, 0.15), L(0.15, 0.08, 0.13), L(0.18, -0.06, 0.1)]), 20, 0.016, 5), glowMat(c.glow, 1.4));
-  const drapeBack = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([L(-0.17, 0.57, 0.0), L(-0.08, 0.45, -0.15), L(0.06, 0.25, -0.15), L(0.15, 0.08, -0.13), L(0.18, -0.06, -0.1)]), 20, 0.016, 5), drape.material);
-  body.add(belt, hem, drape, drapeBack);
+  // the glowing trim, one mesh: belt, hem, and the drape over the left
+  // shoulder, across the chest to the right hip (and down the back)
+  body.add(new THREE.Mesh(bake([
+    { geo: new THREE.TorusGeometry(0.168, 0.016, 6, 32), color: glowCol(c.accent, 1.5), at: at([0, -0.06, 0], [Math.PI / 2, 0, 0], [1, 0.72, 1]) },
+    { geo: new THREE.TorusGeometry(0.253, 0.012, 6, 40), color: glowCol(c.glow, 1.5), at: at([0, -0.245, 0], [Math.PI / 2, 0, 0], [1, 0.72, 1]) },
+    { geo: new THREE.TubeGeometry(new THREE.CatmullRomCurve3([L(-0.17, 0.57, 0.0), L(-0.1, 0.48, 0.15), L(0.04, 0.3, 0.15), L(0.15, 0.08, 0.13), L(0.18, -0.06, 0.1)]), 20, 0.016, 5), color: glowCol(c.glow, 1.4) },
+    { geo: new THREE.TubeGeometry(new THREE.CatmullRomCurve3([L(-0.17, 0.57, 0.0), L(-0.08, 0.45, -0.15), L(0.06, 0.25, -0.15), L(0.15, 0.08, -0.13), L(0.18, -0.06, -0.1)]), 20, 0.016, 5), color: glowCol(c.glow, 1.4) },
+  ]), glowsMat()));
   // neck and head
   const neck = new THREE.Mesh(solid(new THREE.CylinderGeometry(0.045, 0.052, 0.16, 10), SKIN), skin);
   neck.position.y = 0.64;
@@ -852,71 +924,56 @@ function buildPhilosopher3d(colors) {
   const face = new THREE.Mesh(solid(new THREE.SphereGeometry(1, 22, 16), SKIN), skin);
   face.scale.set(0.108, 0.135, 0.118);
   head.add(face);
-  // hair: a cap over the top and the back, falling to the shoulders
-  const hairMat = flat(HAIR);
-  const cap = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 10, 0, Math.PI * 2, 0, Math.PI * 0.34), hairMat);
-  const back = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 12, Math.PI / 2 + 0.95, Math.PI * 2 - 1.9, 0, Math.PI * 0.8), hairMat);
-  for (const h of [cap, back]) { h.scale.set(0.12, 0.148, 0.13); head.add(h); }
-  const fall = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), hairMat);
-  fall.scale.set(0.13, 0.15, 0.07); fall.position.set(0, -0.1, -0.075);
-  head.add(fall);
-  // beard on the lower face
-  const beard = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 10, Math.PI / 2 - 1.15, 2.3, Math.PI * 0.56, Math.PI * 0.4), flat(BEARD));
-  beard.scale.set(0.115, 0.15, 0.128);
-  head.add(beard);
-  // eyes: one dark, one cyber (his left), and brows
+  // hair: a cap over the top and the back, falling to the shoulders; the
+  // beard on the lower face; and brows (one mesh)
+  head.add(new THREE.Mesh(bake([
+    { geo: new THREE.SphereGeometry(1, 22, 10, 0, Math.PI * 2, 0, Math.PI * 0.34), color: HAIR, at: at(null, null, [0.12, 0.148, 0.13]) },
+    { geo: new THREE.SphereGeometry(1, 22, 12, Math.PI / 2 + 0.95, Math.PI * 2 - 1.9, 0, Math.PI * 0.8), color: HAIR, at: at(null, null, [0.12, 0.148, 0.13]) },
+    { geo: new THREE.SphereGeometry(1, 16, 10), color: HAIR, at: at([0, -0.1, -0.075], null, [0.13, 0.15, 0.07]) },
+    { geo: new THREE.SphereGeometry(1, 18, 10, Math.PI / 2 - 1.15, 2.3, Math.PI * 0.56, Math.PI * 0.4), color: BEARD, at: at(null, null, [0.115, 0.15, 0.128]) },
+    { geo: new THREE.BoxGeometry(0.11, 0.012, 0.012), color: HAIR, at: at([0, 0.038, 0.11]) },
+  ]), flat()));
+  // eyes: one dark, one cyber (his left)
   const eyeL = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6), new THREE.MeshBasicMaterial({ color: 0x120a20 }));
   const eyeR = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6), glowMat(c.accent, 2.2));
   eyeL.position.copy(L(0.042, 0.012, 0.108)); eyeR.position.copy(L(-0.042, 0.012, 0.108));
   for (const e of [eyeL, eyeR]) { e.scale.set(0.02, 0.011, 0.01); head.add(e); }
-  const brows = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.012, 0.012), hairMat);
-  brows.position.set(0, 0.038, 0.11);
-  head.add(brows);
-  // headband and the glowing laurel wreath
-  const band = new THREE.Mesh(new THREE.TorusGeometry(0.124, 0.011, 6, 32), glowMat(c.accent, 1.5));
-  band.rotation.x = Math.PI / 2 - 0.15; band.scale.set(1, 1.08, 1); band.position.y = 0.05;
-  head.add(band);
-  const LEAVES = 11;
-  const leaves = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 5), glowMat(c.glow, 1.6), LEAVES);
+  // headband and the glowing laurel wreath (one mesh)
+  const LEAVES = 11, wreath = [{ geo: new THREE.TorusGeometry(0.124, 0.011, 6, 32), color: glowCol(c.accent, 1.5), at: at([0, 0.05, 0], [Math.PI / 2 - 0.15, 0, 0], [1, 1.08, 1]) }];
   for (let i = 0; i < LEAVES; i++) {
     const a = Math.PI / 2 + 0.75 + (i / (LEAVES - 1)) * (Math.PI * 2 - 1.5);   // round the back, open at the brow
-    const pos = new THREE.Vector3(Math.cos(a) * 0.132, 0.085 + 0.012 * Math.sin(i * 2.1), Math.sin(a) * 0.142);
-    const qq = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.5 * (i % 2 ? 1 : -1), -a, 0.3));
-    leaves.setMatrixAt(i, new THREE.Matrix4().compose(pos, qq, new THREE.Vector3(0.035, 0.012, 0.016)));
+    wreath.push({ geo: new THREE.SphereGeometry(1, 8, 5), color: glowCol(c.glow, 1.6),
+      at: { position: new THREE.Vector3(Math.cos(a) * 0.132, 0.085 + 0.012 * Math.sin(i * 2.1), Math.sin(a) * 0.142), quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(0.5 * (i % 2 ? 1 : -1), -a, 0.3)), scale: new THREE.Vector3(0.035, 0.012, 0.016) } });
   }
-  head.add(leaves);
+  head.add(new THREE.Mesh(bake(wreath), glowsMat()));
 
   // limbs
   // legs: a thigh and a shin, each straight, with a knee and a calf, a
   // glowing greave down the shin and a sandal on a real foot
   const pts6 = () => Array.from({ length: 6 }, () => new THREE.Vector3());
-  const legs = [1, -1].map((s) => ({ s, thigh: new Tube(6, 12, skin, SKIN, SKIN), shin: new Tube(6, 12, skin, SKIN, SKIN), greave: new Tube(4, 10, glowMat(c.accent, 1.4), white, white), tp: pts6(), sp: pts6(), g: Array.from({ length: 4 }, () => new THREE.Vector3()) }));
-  const kneeGeo = solid(new THREE.SphereGeometry(1, 12, 8), SKIN);
-  const knees = legs.map(() => { const m = new THREE.Mesh(kneeGeo, skin); m.scale.setScalar(0.052); root.add(m); return m; });
-  const sandMat = flat(new THREE.Color('#5a3820'));
-  const strapMat = flat(new THREE.Color('#8a5c34'));
-  const sandals = legs.map(() => {
-    const g = new THREE.Group();
-    const foot = new THREE.Mesh(solid(new THREE.SphereGeometry(1, 14, 8), SKIN), skin);
-    foot.scale.set(0.045, 0.032, 0.105); foot.position.set(0, 0.034, 0.055);
-    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.018, 0.25), sandMat);
-    sole.position.set(0, 0.009, 0.05);
-    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.008, 5, 16), strapMat);
-    strap.position.set(0, 0.05, 0.08); strap.rotation.x = 0.5; strap.scale.set(1, 0.75, 1);
-    g.add(foot, sole, strap);
-    root.add(g);
-    return g;
-  });
+  // (the skin of both legs and both arms is one mesh, the greaves and the
+  // gauntlet another)
+  const skinTubes = new TubeBatch(skin), glowTubes = new TubeBatch(glowMat(c.accent, 1.4)), clothTubes = new TubeBatch(cloth);
+  const legs = [1, -1].map((s) => ({ s, thigh: skinTubes.add(6, 12, SKIN, SKIN), shin: skinTubes.add(6, 12, SKIN, SKIN), greave: glowTubes.add(4, 10, white, white), tp: pts6(), sp: pts6(), g: Array.from({ length: 4 }, () => new THREE.Vector3()) }));
+  // the pairs of knees, hands, feet and sandals: one draw for each pair
+  const pair = (geo, mat) => { const m = new THREE.InstancedMesh(geo, mat, 2); m.frustumCulled = false; root.add(m); return m; };
+  const knees = pair(solid(new THREE.SphereGeometry(1, 12, 8).scale(0.052, 0.052, 0.052), SKIN), skin);
+  const feet = pair(bake([{ geo: new THREE.SphereGeometry(1, 14, 8), color: SKIN, at: at([0, 0.034, 0.055], null, [0.045, 0.032, 0.105]) }]), skin);
+  const soles = pair(bake([
+    { geo: new THREE.BoxGeometry(0.1, 0.018, 0.25), color: new THREE.Color('#5a3820'), at: at([0, 0.009, 0.05]) },
+    { geo: new THREE.TorusGeometry(0.048, 0.008, 5, 16), color: new THREE.Color('#8a5c34'), at: at([0, 0.05, 0.08], [0.5, 0, 0], [1, 0.75, 1]) },
+  ]), flat());
+  const sandal = new THREE.Object3D();
   const THIGH = 0.44, SHIN = 0.42, ANKLE = 0.075;
   const thighR = (u) => lerp(0.078, 0.054, u);
   const shinR = (u) => 0.042 + 0.016 * Math.sin(Math.PI * Math.min(1, u * 1.6)) * (1 - u * 0.4) - 0.008 * u;   // the calf
-  const arms = [1, -1].map((s) => ({ s, tube: new Tube(10, 10, skin, SKIN, SKIN), pts: Array.from({ length: 10 }, () => new THREE.Vector3()) }));
-  const gaunt = new Tube(4, 8, glowMat(c.accent, 1.4), white, white), gpts = Array.from({ length: 4 }, () => new THREE.Vector3());
-  const sleeve = new Tube(4, 10, cloth, white, white), spts = Array.from({ length: 4 }, () => new THREE.Vector3());
-  for (const l of legs) root.add(l.thigh.mesh, l.shin.mesh, l.greave.mesh);
-  for (const a of arms) root.add(a.tube.mesh);
-  root.add(gaunt.mesh, sleeve.mesh);
-  const hands = [0, 1].map(() => { const m = new THREE.Mesh(solid(new THREE.SphereGeometry(1, 10, 8), SKIN), skin); m.scale.setScalar(0.045); root.add(m); return m; });
+  const greaveR = (u) => shinR(lerp(0.22, 0.8, u)) + 0.008;
+  const arms = [1, -1].map((s) => ({ s, tube: skinTubes.add(10, 10, SKIN, SKIN), pts: Array.from({ length: 10 }, () => new THREE.Vector3()) }));
+  const gaunt = glowTubes.add(4, 8, white, white), gpts = Array.from({ length: 4 }, () => new THREE.Vector3());
+  const sleeve = clothTubes.add(4, 10, white, white), spts = Array.from({ length: 4 }, () => new THREE.Vector3());
+  root.add(skinTubes.build(), glowTubes.build(), clothTubes.build());
+  const hands = pair(solid(new THREE.SphereGeometry(1, 10, 8).scale(0.045, 0.045, 0.045), SKIN), skin);
+  const m4 = new THREE.Matrix4();
   const racket = buildRacket(c.glow);
   root.add(racket);
 
@@ -952,13 +1009,17 @@ function buildPhilosopher3d(colors) {
         for (let k = 0; k < 6; k++) { l.tp[k].lerpVectors(hip, knee, k / 5); l.sp[k].lerpVectors(knee, foot, k / 5); }
         l.thigh.update(l.tp, thighR, 0, hint.set(0, 0, -1));
         l.shin.update(l.sp, shinR, 0, hint.set(0, 0, -1));
-        knees[i].position.copy(knee);
+        knees.setMatrixAt(i, m4.makeTranslation(knee));
         for (let k = 0; k < 4; k++) l.g[k].lerpVectors(knee, foot, lerp(0.22, 0.8, k / 3));
-        l.greave.update(l.g, (u) => shinR(lerp(0.22, 0.8, u)) + 0.008, 0, hint.set(0, 0, -1));
+        l.greave.update(l.g, greaveR, 0, hint.set(0, 0, -1));
         // the foot rolls off the toe as it lifts
-        sandals[i].position.set(f.x, f.lift, f.z);
-        sandals[i].rotation.set(-f.lift * 2.2, f.yaw - side * 0.12, 0, 'YXZ');
+        sandal.position.set(f.x, f.lift, f.z);
+        sandal.rotation.set(-f.lift * 2.2, f.yaw - side * 0.12, 0, 'YXZ');
+        sandal.updateMatrix();
+        feet.setMatrixAt(i, sandal.matrix);
+        soles.setMatrixAt(i, sandal.matrix);
       });
+      knees.instanceMatrix.needsUpdate = feet.instanceMatrix.needsUpdate = soles.instanceMatrix.needsUpdate = true;
 
       // the racket arm reaches for the racket's handle; the free arm balances
       S[0].copy(L(0.2, 0.55, 0)).applyMatrix4(body.matrix);
@@ -970,11 +1031,12 @@ function buildPhilosopher3d(colors) {
       else if (M.grip > 0.001) O.lerp(v.copy(H).addScaledVector(M.shaft, 0.3), M.grip);
       v.subVectors(O, S[1]);
       O.copy(S[1]).addScaledVector(v, Math.min(1, ARM / (v.length() || 1)));
-      [[arms[0], H, 1], [arms[1], O, -1]].forEach(([a, hand, sd], i) => {
+      for (let i = 0; i < 2; i++) {
+        const a = arms[i], hand = i ? O : H, sd = i ? -1 : 1;
         set(hint, sd * 0.6, -1, -0.2);
         joint3(el, S[i], hand, 0.3, 0.29, hint);
         a.tube.update(limbPts(a.pts, S[i], el, hand), 0.05, 0.038, hint.set(0, 1, 0));
-        hands[i].position.copy(hand);
+        hands.setMatrixAt(i, m4.makeTranslation(hand));
         if (i === 0) {
           for (let k = 0; k < 4; k++) gpts[k].lerpVectors(el, hand, lerp(0.35, 0.95, k / 3));
           gaunt.update(gpts, 0.05, 0.046, hint.set(0, 1, 0));
@@ -982,7 +1044,8 @@ function buildPhilosopher3d(colors) {
           for (let k = 0; k < 4; k++) spts[k].lerpVectors(S[1], el, lerp(-0.1, 0.5, k / 3));
           sleeve.update(spts, 0.07, 0.06, hint.set(0, 1, 0));
         }
-      });
+      }
+      hands.instanceMatrix.needsUpdate = true;
       racket.quaternion.copy(M.q);
       racket.position.copy(H).addScaledVector(M.shaft, -0.04);
     },
