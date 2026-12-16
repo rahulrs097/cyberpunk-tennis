@@ -836,11 +836,22 @@
   function showSaved() {
     const s = loadSaved(), btn = $('resumeMatch');
     btn.hidden = !s;
+    armPlay(false);
     $('play').classList.toggle('primary', !s);
     if (!s) return;
     const m = s.game.match, name = (id) => CT.CHARACTERS[id].name;
     const pts = m.tiebreak ? m.points.join('–') : m.points[0] + m.points[1] ? CT.pointLabel(m, 0) + '–' + CT.pointLabel(m, 1) : '';
     $('resumeScore').textContent = [`${name(s.p0)} ${m.games[0]}–${m.games[1]} ${name(s.p1)}`, pts, s.level[0].toUpperCase() + s.level.slice(1)].filter(Boolean).join(' · ');
+  }
+  let playArmed = 0;   // when Play vs CPU was first tapped with a match saved
+  let playTimer = 0;
+  function armPlay(on) {
+    if (!on) playArmed = 0;
+    $('play').firstChild.textContent = on ? 'Tap again to start' : 'Play vs CPU';
+    $('playNote').textContent = on ? 'This replaces your saved match' : '';
+    $('playNote').hidden = !on;
+    clearTimeout(playTimer);
+    if (on) playTimer = setTimeout(() => armPlay(false), 4000);
   }
   function resumeMatch() {
     const s = loadSaved();
@@ -1824,19 +1835,21 @@
   }
 
   // Play vs CPU, or Rematch (online, both players have to ask).
-  function startMatch() {
+  function startMatch(lv) {
     if (net) { wantRematch(me); return; }
+    // (a click hands in an event: only a level name counts)
+    if (typeof lv !== 'string') lv = level;
     me = 0;
     tut = null;
     retireSaved();
     clearSaved();
-    savedLevel = level;
+    savedLevel = lv;
     canSave = true;
     const cpuChar = humanChar === 'octopus' ? 'philosopher' : 'octopus';
     // you serve first in your first match, then you and the CPU take turns
     let first = 0;
     try { first = localStorage.getItem('ct.first') === '0' ? 1 : 0; localStorage.setItem('ct.first', String(first)); } catch (e) { /* storage is optional */ }
-    beginMatch({ p0: humanChar, p1: cpuChar, control: ['human', 'cpu'], autoMove: [autoMove, false], firstServer: first, ...CT.levelOpts(level) });
+    beginMatch({ p0: humanChar, p1: cpuChar, control: ['human', 'cpu'], autoMove: [autoMove, false], firstServer: first, ...CT.levelOpts(lv) });
   }
 
   function beginMatch(cfg) {
@@ -1896,6 +1909,7 @@
     // as it does when paused; online it can't wait)
     const loading = CT.loading3d(renderer);
     if (loading) touch = null;
+    if (loading !== wasLoading) { wasLoading = loading; document.body.classList.toggle('loading3d', !!loading); }
     if (game && (!paused || net) && !(loading && !net) && !(vr && vr.wait && !net) && !(vr && vr.home)) {
       const held = !!(net && net.started && net.lag) && checkLag(now);
       if (!held) CT.updateGame(game, dt);
@@ -2075,6 +2089,8 @@
   }
   let pauseStatsLine = '';   // the pause menu's stats, for the headset
   let quitArmed = 0;   // when Quit was first tapped in an online match
+  let wasLoading = false;   // the 3D rooftop was loading last frame (hides the hints)
+  let restartArmed = 0;   // when Restart was first tapped
   function setPaused(v) {
     if (!game || game.phase === 'matchOver') return;
     paused = v;
@@ -2096,6 +2112,11 @@
       $('pauseTitle').textContent = net ? 'Menu' : 'Paused';
       $('pauseNote').hidden = !net;
       quitArmed = 0;
+      restartArmed = 0;
+      // a CPU match can start again; online and the tutorial can't
+      $('restart').hidden = !!(tut || net || !canSave);
+      $('restart').firstChild.textContent = 'Restart match';
+      $('restartNote').textContent = 'Start this match again from 0–0';
       $('pickShot').hidden = !tut;
       $('pickShot').textContent = tut && tut.practice ? 'Pick another shot' : 'Practice a shot instead';
       $('quit').firstChild.textContent = tut && tut.practice ? 'Quit practice' : tut ? 'Quit tutorial' : net ? 'Leave match' : 'Quit to menu';
@@ -2205,7 +2226,7 @@
   function showTrophies(part) {
     $('achPart').hidden = part !== 'ach';
     $('statsPart').hidden = part !== 'stats';
-    $('trophyTitle').textContent = part === 'ach' ? 'Achievements' : 'Stats';
+    $('trophyTitle').textContent = part === 'ach' ? 'Trophies' : 'Stats';
     const got = CT.ACHIEVEMENTS.filter((a) => ach.earned[a.id]);
     const locked = CT.ACHIEVEMENTS.filter((a) => !ach.earned[a.id]);
     const list = $('achList');
@@ -2320,7 +2341,11 @@
       level = id;
       try { localStorage.setItem('ct.level', id); } catch (e) { /* storage is optional */ }
       document.querySelectorAll('[data-level]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.level === id)));
-      $('levelNote').textContent = LEVEL_NOTES[id] + ' One set, tiebreak at 6–6.';
+      // (6–6 kept on one line: a narrow phone used to break it after the dash)
+      const at = document.createElement('span');
+      at.className = 'nowrap';
+      at.textContent = '6–6.';
+      $('levelNote').replaceChildren(LEVEL_NOTES[id] + ' One set, tiebreak at ', at);
     };
     document.querySelectorAll('[data-level]').forEach((b) => b.addEventListener('click', () => pickLevel(b.dataset.level)));
     if (installed) document.body.classList.add('installed');
@@ -2341,7 +2366,17 @@
     // the setting does nothing where pages can't go full screen (iPhone)
     document.querySelectorAll('[data-full]').forEach((b) => { b.hidden = !canFull; });
     setupInstall();
-    $('play').addEventListener('click', () => { ensureAudio(); startMatch(); });
+    // A saved match would be retired by a new one, so that takes a second tap.
+    $('play').addEventListener('click', () => {
+      const now = performance.now();
+      if (loadSaved() && now - playArmed > 4000) {
+        playArmed = now;
+        armPlay(true);
+        return;
+      }
+      armPlay(false);
+      ensureAudio(); startMatch();
+    });
     $('resumeMatch').addEventListener('click', () => { ensureAudio(); resumeMatch(); });
     $('rematch').addEventListener('click', startMatch);
     $('toMenu').addEventListener('click', () => showMenu());
@@ -2381,6 +2416,20 @@
     // ask on any tap while VR is picked (Play, or Create or Join online)
     document.addEventListener('click', () => { if (view === 'vr') CT.VR.askMotion(); }, true);
     $('resume').addEventListener('click', () => setPaused(false));
+    // Restart: the same players and level from 0–0. The match so far goes in
+    // the history as retired, like one replaced from the menu, so it takes a
+    // second tap.
+    $('restart').addEventListener('click', () => {
+      const now = performance.now();
+      if (now - restartArmed > 4000) {
+        restartArmed = now;
+        $('restart').firstChild.textContent = 'Tap again to restart';
+        $('restartNote').textContent = 'The score so far is lost';
+        return;
+      }
+      restartArmed = 0;
+      startMatch(savedLevel);
+    });
     // the match stays saved, so the menu offers to resume it
     // Online it ends the other player's match too, so it takes a second tap.
     $('quit').addEventListener('click', () => {
