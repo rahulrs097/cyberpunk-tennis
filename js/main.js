@@ -1909,6 +1909,7 @@
     // as it does when paused; online it can't wait)
     const loading = CT.loading3d(renderer);
     if (loading) touch = null;
+    if (loading !== wasLoading) { wasLoading = loading; document.body.classList.toggle('loading3d', !!loading); }
     if (game && (!paused || net) && !(loading && !net) && !(vr && vr.wait && !net) && !(vr && vr.home)) {
       const held = !!(net && net.started && net.lag) && checkLag(now);
       if (!held) CT.updateGame(game, dt);
@@ -2088,6 +2089,7 @@
   }
   let pauseStatsLine = '';   // the pause menu's stats, for the headset
   let quitArmed = 0;   // when Quit was first tapped in an online match
+  let wasLoading = false;   // the 3D rooftop was loading last frame (hides the hints)
   let restartArmed = 0;   // when Restart was first tapped
   function setPaused(v) {
     if (!game || game.phase === 'matchOver') return;

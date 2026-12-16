@@ -195,6 +195,8 @@
   body.vr #pauseMenu, body.vr #end { background: transparent; backdrop-filter: none; }
   body.vr #pauseMenu .sheet, body.vr #end .sheet { display: none; }
   body.vr #hud, body.vr #msg, body.vr #foot, body.vr #ghost { display: none !important; }
+  /* while the 3D rooftop loads the match waits, so no "Tap to toss" yet */
+  body.loading3d #foot, body.loading3d #ghost { display: none !important; }
   /* a way out of VR by touch, for a phone that isn't in a headset: shown
      while it's held upright, when the headset view can't be used anyway */
   #vrExit { position: fixed; z-index: 20; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom, 0px) + 18%); width: auto; padding: 0 22px; flex: none; }
