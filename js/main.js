@@ -256,6 +256,7 @@
     $('endTitle').textContent = 'Tutorial done';
     $('endScore').textContent = '';
     $('endStats').hidden = true;
+    document.body.classList.add('ended');
     $('end').classList.remove('lost');
     $('endNote').textContent = 'One more thing: running and power shots wear down the bar under your name. When it runs low you get slower and your timing gets harder. Start on Chill.';
     $('endNote').hidden = false;
@@ -704,14 +705,14 @@
   let achQueue = [], achFreeAt = 0, achNew = [];
   // what an animation shows, by achievement: Rocket Serve's speed
   const achData = {};
-  let lastTotals = null;   // the finished match's stats, for the end screen
+  let lastTotals = null, lastOppTotals = null;   // the finished match's stats (yours, theirs), for the end screen
   function track(type, d) {
     if (!tracker || (type !== 'point' && type !== 'hit' && type !== 'parked')) return;
     const res = tracker[type](d);
     if (oppTracker) CT.recordOppStats(ach, oppTracker[type](d), tracker.mode);
     const fresh = CT.recordAchievements(ach, res, tracker.mode);
     achNew.push(...fresh);
-    if (res.over) lastTotals = res.over.totals;
+    if (res.over) { lastTotals = res.over.totals; lastOppTotals = oppTracker && oppTracker.state().totals; }
     if (res.over && game) {
       CT.addHistory({ at: Date.now(), mode: tracker.mode, me: game.players[me].ch.id, opp: game.players[1 - me].ch.id,
         won: res.over.won, games: res.over.games, tiebreak: res.over.tiebreak, totals: res.over.totals, oppTotals: oppTracker && oppTracker.state().totals });
@@ -875,22 +876,16 @@
     $('endTitle').textContent = winner === me ? 'You win the set' : `${w} wins the set`;
     $('end').classList.toggle('lost', winner !== me);
     $('endScore').textContent = score;
-    // a line of your numbers from the match
-    const t = lastTotals, dl = $('endStats');
-    dl.textContent = '';
-    dl.hidden = !t;
-    if (t) {
-      for (const [k, v] of [['Winners', t.winners || 0], ['Aces', t.aces || 0], ['Rally', t.longestRally || '–'], ['Serve', t.fastestServe ? t.fastestServe : '–']]) {
-        const box = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
-        dt.textContent = k; dd.textContent = v;
-        box.append(dt, dd); dl.append(box);
-      }
-    }
+    // the match's numbers, you against them, as in pause and stats
+    const t = lastTotals, tb = $('endStats');
+    tb.hidden = !t;
+    if (t) vsTable(tb, (net && net.opp && net.opp.name) || game.players[1 - me].ch.name, matchStatRows(t, lastOppTotals));
     const fresh = achNew.map((id) => CT.achievement(id).name);
     $('endNote').textContent = fresh.length ? 'Unlocked: ' + fresh.join(', ') : '';
     $('endNote').hidden = !fresh.length;
     $('rematch').textContent = 'Rematch';
     $('end').hidden = false;
+    document.body.classList.add('ended');
     // in a headset the result goes up in each eye instead, with a choice of
     // what next (the end screen waits behind it for Exit VR)
     if (vr) vr.end = { title: $('endTitle').textContent.toUpperCase(), score, note: $('endNote').textContent };
@@ -1717,6 +1712,7 @@
     $('lobby').hidden = true;
     CT.Music.setPlaying(false);
     $('end').hidden = true;
+    document.body.classList.remove('ended');
     $('pauseMenu').hidden = true;
     paused = false;
     $('menu').hidden = false;
@@ -1880,6 +1876,7 @@
     game = g;
     $('menu').hidden = true;
     $('end').hidden = true;
+    document.body.classList.remove('ended');
     $('pauseMenu').hidden = true;
     paused = false;
     if (inVR) enterVR(); else exitVR();
