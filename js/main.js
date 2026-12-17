@@ -2284,8 +2284,6 @@
   // Finished matches, newest first, for the same tab as the stats.
   // HIST_PAGE matches a page; switching tab goes back to the first page.
   const RETIRED = { me: 'You left', opp: 'Opponent left', lost: 'Connection lost', replaced: 'New match started' };
-  const SAY_FORMAT = { tb: 'First to 7 points, win by 2.', set: 'First to 6 games, tiebreak at 6–6.', bo3: 'Best of 3 sets.' };
-  const SAY_LEVEL = { chill: 'Slower ball, easy opponent.', club: 'Full pace, steady opponent.', pro: 'Full pace, rarely misses.' };
   const MODE_NAMES = { chill: 'Chill', club: 'Club', pro: 'Pro', online: 'Online' };
   // A history row's score, ours first: a tiebreak match's points, or each
   // set's games with any tiebreak (older entries: the one set)
@@ -2372,11 +2370,11 @@
     // closing the trophies or help sheet lands back on the menu
     for (const id of ['trophies', 'help', 'settings', 'practice']) new MutationObserver(reloadIfNewBuild).observe($(id), { attributes: true, attributeFilter: ['hidden'] });
     document.querySelectorAll('.pick').forEach((b) => b.addEventListener('click', () => pickChar(b.dataset.char)));
-    // the sentence's dropdowns, and a line on what they mean
+    // the chips picked, and what Play will start
     const litTile = () => {
-      $('levelPick').value = level;
-      $('formatPick').value = format;
-      $('sayNote').textContent = SAY_FORMAT[format] + ' ' + SAY_LEVEL[level];
+      document.querySelectorAll('[data-level]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.level === level)));
+      document.querySelectorAll('[data-format]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.format === format)));
+      $('playWhat').textContent = { tb: 'Tiebreak', set: 'One set', bo3: 'Best of 3' }[format] + ' · ' + MODE_NAMES[level];
     };
     pickLevel = (id) => {
       level = id;
@@ -2414,8 +2412,8 @@
       armPlay(null);
       ensureAudio(); startMatch();
     });
-    $('levelPick').addEventListener('change', (e) => pickLevel(e.target.value));
-    $('formatPick').addEventListener('change', (e) => pickFormat(e.target.value));
+    document.querySelectorAll('[data-level]').forEach((b) => b.addEventListener('click', () => pickLevel(b.dataset.level)));
+    document.querySelectorAll('[data-format]').forEach((b) => b.addEventListener('click', () => pickFormat(b.dataset.format)));
     $('resumeMatch').addEventListener('click', () => { ensureAudio(); resumeMatch(); });
     $('rematch').addEventListener('click', startMatch);
     $('toMenu').addEventListener('click', () => showMenu());
