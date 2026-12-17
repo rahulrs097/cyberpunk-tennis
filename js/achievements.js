@@ -49,9 +49,11 @@
   // tiebreak, games), hit(d) each 'hit' and parked(d) each 'parked' (side: who
   // ran past the yellow line); all return what they changed:
   // { earned: [ids, in list order], stats: { name: amount }, best: { name: value },
-  // over: { won, games, tiebreak, totals } once the match is over: games is
-  // the set score and tiebreak the tiebreak's points (or null), both ours
-  // first; totals is this match's stats, for the match history }.
+  // over: { won, games, tiebreak, format, sets, totals } once the match is
+  // over: games is the last set's score and tiebreak its tiebreak's points
+  // (or null), sets every set's score (as CT.setScores), all ours first;
+  // format the match format; totals is this match's stats, for the match
+  // history }.
   // `saved`: what state() returned, to carry on a resumed match. char: the
   // character `side` plays.
   function createTracker(side, mode, saved, char) {
@@ -137,7 +139,11 @@
       if (!mine) lostPoint = true;
       won[d.winner]++;
       totals.played++;
-      if (d.result === 'game' || d.result === 'set') {
+      // the match is over ('set' from a phone from before match formats)
+      const end = d.result === 'match' || (d.result === 'set' && !d.format);
+      const tbOnly = d.format === 'tb';
+      // (a tiebreak match's tiebreak isn't a game)
+      if (!tbOnly && (d.result === 'game' || d.result === 'set' || end)) {
         if (won[side] === 0) everyGame = false;
         if (mine) { stats.games = 1; got.add('game'); }
         // (a tiebreak isn't a service game)
@@ -150,23 +156,28 @@
       }
       if (d.games) maxBehind = Math.max(maxBehind, d.games[opp] - d.games[side]);
       let over = null;
-      if (d.result === 'set') {
+      if (end) {
         const g = d.games || [0, 0], p = d.points || [0, 0];
-        over = { won: mine, games: [g[side], g[opp]], tiebreak: d.tiebreak ? [p[side], p[opp]] : null };
+        // every set, ours first ([games, games] or with the tiebreak's points)
+        const sets = (d.setLog || [[g[0], g[1]]]).map((x) => (x.length > 2 ? [x[side], x[opp], x[2 + side], x[2 + opp]] : [x[side], x[opp]]));
+        over = { won: mine, games: [g[side], g[opp]], tiebreak: d.tiebreak ? [p[side], p[opp]] : null, format: d.format || 'set', sets };
         if (mine) {
-          const [a, b] = [d.games[side], d.games[opp]];
           ['match', 'proChampion'].forEach((id) => got.add(id));
-          if (d.tiebreak) got.add('tiebreak');
+          // (in a tiebreak match every win is in the tiebreak, and there are
+          // no games to score in or count)
+          if (d.tiebreak && !tbOnly) got.add('tiebreak');
           if (maxBehind >= 3) got.add('comeback');
           // (once a match, however many match points were saved)
           if (savedMP) got.add('saveMP');
-          if (a === 6 && b === 1) got.add('breadstick');
-          if (a === 6 && b === 0) got.add('bagel');
-          if (everyGame) got.add('noLove');
+          // (best of 3: every set 6–0, or 6–1 and 6–0 at worst)
+          if (sets.every((x) => x[0] === 6 && x[1] === 0)) got.add('bagel');
+          else if (sets.every((x) => x[0] === 6 && x[1] <= 1)) got.add('breadstick');
+          if (everyGame && !tbOnly) got.add('noLove');
           if (!lostPoint) got.add('goldenSet');
           // the fewest points a match can be won with: every game won with
           // exactly four points, and none at all in the games lost
-          if (totals.points + (stats.points || 0) === 24) got.add('clinical');
+          const setsWon = sets.filter((x) => x[0] > x[1]).length;
+          if (!tbOnly && totals.points + (stats.points || 0) === 24 * setsWon) got.add('clinical');
           // (this point's stats aren't in totals yet)
           const sum = (k) => totals[k] + (stats[k] || 0);
           if (sum('unforcedErrors') === 0) got.add('machine');
@@ -279,7 +290,9 @@
   // Finished matches, newest first, saved under 'ct.history' (the last
   // HISTORY_MAX of them). Each is { at (ms since 1970), mode (CPU level id
   // or 'online'), me, opp (character ids), won, games: [ours, theirs],
-  // tiebreak: [ours, theirs] or null, totals: this match's stats,
+  // tiebreak: [ours, theirs] or null, format ('tb', 'set' or 'bo3'; none
+  // before match formats: 'set'), sets (every set, as CT.setScores; from
+  // match formats on), totals: this match's stats,
   // oppTotals: the opponent's (from 2026-12-13 on) }.
   // A match that was quit before the end isn't in it.
   const HISTORY_KEY = 'ct.history', HISTORY_MAX = 50;

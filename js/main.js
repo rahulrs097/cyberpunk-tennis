@@ -21,6 +21,15 @@
   let level = 'chill';
   let pickLevel = () => {};   // set up with the menu's level buttons
   try { const v = localStorage.getItem('ct.level'); if (CT.CPU_LEVELS[v]) level = v; } catch (e) { /* storage is optional */ }
+  // the match format against the CPU: 'tb' (a single tiebreak, the default),
+  // 'set' or 'bo3' (CT.createMatch). Online matches are always a tiebreak.
+  let format = 'tb';
+  let pickFormat = () => {};   // set up with the menu's format buttons
+  try { const v = localStorage.getItem('ct.format'); if (CT.MATCH_FORMATS.includes(v)) format = v; } catch (e) { /* storage is optional */ }
+  const FORMAT_NOTES = { tb: 'One tiebreak, first to 7, win by 2.', set: 'One set, tiebreak at ', bo3: 'Best of 3 sets, tiebreak at ' };
+  // what a format's winner wins ('You win the …')
+  const FORMAT_PRIZE = { tb: 'tiebreak', set: 'set', bo3: 'match' };
+  const FORMAT_SHORT = { tb: '', set: 'One set', bo3: 'Best of 3' };
   let tut = null;      // the tutorial in progress: { i: lesson index, done: reps passed }
   const SERVE_CLOCK = 20;   // seconds to start a serve in an online match
   let autoMove = true;
@@ -532,7 +541,7 @@
       } else if (kind === 'won') {
         // a soft rising chime in the zen track's key, ringing longer for a
         // game or the set
-        const big = d.result === 'set' ? 2 : d.result === 'game' ? 1 : 0;
+        const big = d.result === 'match' || d.result === 'set' ? 2 : d.result === 'game' ? 1 : 0;
         thump(t, 440, 440, 0.6, 0.02, master);
         thump(t + 0.14, 659, 659, 0.8 + big * 0.4, 0.018, master);
       } else if (kind === 'lost') {
@@ -606,7 +615,11 @@
       // online, the other player's own name if they've set one
       const opp = side !== me && net && net.opp && net.opp.name;
       put(row, 'name', (opp || p.ch.name) + (side === me ? ' (you)' : '') + (p.stamina < 35 ? ' · tired' : ''), (v) => { q('.name').textContent = v; });
-      put(row, 'games', String(m.games[side]), (v) => { q('.games').textContent = v; });
+      // (best of 3: the sets before this one, then this set's games; a
+      // tiebreak match has no games, just its points)
+      const f = CT.matchFormat(m);
+      put(row, 'sets', f === 'bo3' ? CT.setScores(m, side).slice(0, (m.setLog || []).length).map((x) => x[0]).join(' ') : '', (v) => { q('.sets').textContent = v; });
+      put(row, 'games', f === 'tb' ? '' : String(m.games[side]), (v) => { q('.g').textContent = v; });
       put(row, 'pts', CT.pointLabel(m, side), (v) => { q('.pts').textContent = v; });
       put(row, 'serve', srv === side && !m.over ? 'visible' : 'hidden', (v) => { q('.serve').style.visibility = v; });
       put(row, 'stam', p.stamina.toFixed(1) + '%', (v) => { q('.stam-fill').style.width = v; });
@@ -629,7 +642,7 @@
       const opp = 1 - me;
       CT.showScore(renderer, {
         text: CT.pointLabel(m, me) + '–' + CT.pointLabel(m, opp),
-        label: m.games[me] + '–' + m.games[opp] + (call ? ' · ' + call.toUpperCase() : ''),
+        label: (CT.matchFormat(m) === 'tb' ? '' : CT.matchScoreText(m, me)) + (call ? (CT.matchFormat(m) === 'tb' ? '' : ' · ') + call.toUpperCase() : ''),
         server: m.over ? -1 : srv === me ? 0 : 1,
       });
     }
@@ -715,7 +728,7 @@
     if (res.over) { lastTotals = res.over.totals; lastOppTotals = oppTracker && oppTracker.state().totals; }
     if (res.over && game) {
       CT.addHistory({ at: Date.now(), mode: tracker.mode, me: game.players[me].ch.id, opp: game.players[1 - me].ch.id,
-        won: res.over.won, games: res.over.games, tiebreak: res.over.tiebreak, totals: res.over.totals, oppTotals: oppTracker && oppTracker.state().totals });
+        won: res.over.won, games: res.over.games, tiebreak: res.over.tiebreak, format: res.over.format, sets: res.over.sets, totals: res.over.totals, oppTotals: oppTracker && oppTracker.state().totals });
     }
     if (res.earned.includes('rocket')) achData.rocket = { kmh: res.best.fastestServe };
     const show = res.earned.filter((id) => fresh.includes(id) || !CT.achievement(id).common);
@@ -774,12 +787,13 @@
       const youWon = d.winner === me;
       let sub = names[d.winner] + ' wins the point';
       if (d.result === 'game') sub = names[d.winner] + ' takes the game';
-      if (d.result === 'set') sub = names[d.winner] + ' wins the set';
+      if (d.result === 'set') sub = names[d.winner] + ' takes the set ' + (game ? CT.setScores(game.match, d.winner).slice(-2)[0].slice(0, 2).join('–') : '');
+      if (d.result === 'match') sub = names[d.winner] + ' wins the ' + FORMAT_PRIZE[d.format];
       showMsg(d.text, sub, youWon ? 'good' : 'bad');
       const word = !youWon && (d.text === 'Ace' || d.text === 'Winner') ? BOARD_BEATEN : BOARD_WORDS[d.text];
       // a tip while the next point is set up, for a new player's first points
       setGhost(null);
-      if (!seen && !net && d.result !== 'set' && tipNo < TIPS.length * 2) setHint(TIPS[tipNo++ % TIPS.length], true);
+      if (!seen && !net && d.result !== 'match' && tipNo < TIPS.length * 2) setHint(TIPS[tipNo++ % TIPS.length], true);
       if (word && !lineCallShown) CT.showBillboard(renderer, word[0], word[1], 2.6);
       realSfx(youWon ? 'won' : 'lost', d);
       stormPoint(d);
@@ -805,7 +819,7 @@
     if (!m || m.over || !totals || !totals.played) return;
     const o = 1 - side, inGame = m.tiebreak || m.points[0] + m.points[1];
     CT.addHistory({ at: Date.now(), mode, me: myId, opp: oppId, won: false, retired: why,
-      games: [m.games[side], m.games[o]], tiebreak: null,
+      games: [m.games[side], m.games[o]], tiebreak: null, format: CT.matchFormat(m), sets: CT.setScores(m, side),
       score: inGame ? (m.tiebreak ? [m.points[side], m.points[o]] : [CT.pointLabel(m, side), CT.pointLabel(m, o)]) : null, totals, oppTotals });
   }
   function retireMatch(why) {
@@ -842,7 +856,8 @@
     if (!s) return;
     const m = s.game.match, name = (id) => CT.CHARACTERS[id].name;
     const pts = m.tiebreak ? m.points.join('–') : m.points[0] + m.points[1] ? CT.pointLabel(m, 0) + '–' + CT.pointLabel(m, 1) : '';
-    $('resumeScore').textContent = [`${name(s.p0)} ${m.games[0]}–${m.games[1]} ${name(s.p1)}`, pts, s.level[0].toUpperCase() + s.level.slice(1)].filter(Boolean).join(' · ');
+    const f = CT.matchFormat(m), sc = f === 'tb' ? '' : ' ' + CT.matchScoreText(m, 0) + ' ';
+    $('resumeScore').textContent = [`${name(s.p0)}${sc || ' v '}${name(s.p1)}`, f === 'tb' ? ('Tiebreak ' + pts).trim() : pts, FORMAT_SHORT[f], s.level[0].toUpperCase() + s.level.slice(1)].filter(Boolean).join(' · ');
   }
   let playArmed = 0;   // when Play vs CPU was first tapped with a match saved
   let playTimer = 0;
@@ -870,10 +885,10 @@
   function endMatch(winner) {
     const m = game.match;
     const w = game.players[winner].ch.name;
-    const score = `${m.games[winner]}–${m.games[1 - winner]}` + (m.tiebreak ? ` (${m.points[winner]}–${m.points[1 - winner]})` : '');
+    const score = CT.matchScoreText(m, winner), prize = FORMAT_PRIZE[CT.matchFormat(m)];
     markSeen();
     setGhost(null); setHint('');
-    $('endTitle').textContent = winner === me ? 'You win the set' : `${w} wins the set`;
+    $('endTitle').textContent = winner === me ? `You win the ${prize}` : `${w} wins the ${prize}`;
     $('end').classList.toggle('lost', winner !== me);
     $('endScore').textContent = score;
     // the match's numbers, you against them, as in pause and stats
@@ -1443,7 +1458,7 @@
         meetOpponent(m.profile);
         $('lobby').hidden = true;
         net.again = [false, false];
-        beginMatch({ p0: m.p0, p1: m.p1, timeScale: m.timeScale, control: ['remote', 'human'], remote: true, serveClock: m.serveClock, firstServer: m.firstServer });
+        beginMatch({ p0: m.p0, p1: m.p1, timeScale: m.timeScale, control: ['remote', 'human'], remote: true, serveClock: m.serveClock, firstServer: m.firstServer, format: 'tb' });
       } else if (m.t === 'st' && game && game.remote) {
         net.lastSnap = performance.now();
         net.hostHeld = !!m.held;
@@ -1642,8 +1657,9 @@
     // the host serves first in the first match, then they take turns
     net.matches = (net.matches || 0) + 1;
     net.again = [false, false];
+    // (and are a single tiebreak)
     const cfg = { p0: humanChar, p1: net.guestChar, timeScale: 1, control: ['human', 'remote'], autoMove: [autoMove, net.guestAuto], serveClock: SERVE_CLOCK,
-      firstServer: (net.matches - 1) % 2 };
+      firstServer: (net.matches - 1) % 2, format: 'tb' };
     send({ t: 'start', p0: cfg.p0, p1: cfg.p1, timeScale: cfg.timeScale, serveClock: cfg.serveClock, firstServer: cfg.firstServer, profile: CT.Net.cleanProfile(profile) });
     $('lobby').hidden = true;
     beginMatch(cfg);
@@ -1845,7 +1861,7 @@
     // you serve first in your first match, then you and the CPU take turns
     let first = 0;
     try { first = localStorage.getItem('ct.first') === '0' ? 1 : 0; localStorage.setItem('ct.first', String(first)); } catch (e) { /* storage is optional */ }
-    beginMatch({ p0: humanChar, p1: cpuChar, control: ['human', 'cpu'], autoMove: [autoMove, false], firstServer: first, ...CT.levelOpts(lv) });
+    beginMatch({ p0: humanChar, p1: cpuChar, control: ['human', 'cpu'], autoMove: [autoMove, false], firstServer: first, format, ...CT.levelOpts(lv) });
   }
 
   function beginMatch(cfg) {
@@ -1885,8 +1901,12 @@
     hintForState();
     if (cfg.resume) {
       const m = g.match;
-      showMsg('Match resumed', `${m.games[me]}–${m.games[1 - me]}` + (m.tiebreak ? ' · Tiebreak' : ''), 'neutral');
-    } else if (!cfg.drill) showMsg('First to 6', 'Tiebreak at 6–6', 'neutral');
+      showMsg('Match resumed', CT.matchScoreText(m, me) + (m.tiebreak ? ' · Tiebreak' : ''), 'neutral');
+    } else if (!cfg.drill) {
+      const f = CT.matchFormat(g.match);
+      if (f === 'tb') showMsg('Tiebreak', 'First to 7, win by 2', 'neutral');
+      else showMsg(f === 'bo3' ? 'Best of 3 sets' : 'First to 6', 'Tiebreak at 6–6', 'neutral');
+    }
   }
 
   function frame(now) {
@@ -2098,7 +2118,8 @@
       // the score, and what Quit will do
       const m = game.match, o = 1 - me, name = (side) => (side === me ? 'You' : (net && net.opp && net.opp.name) || game.players[side].ch.name);
       const pts = m.tiebreak || m.points[0] + m.points[1] ? ' · ' + CT.pointLabel(m, me) + '–' + CT.pointLabel(m, o) : '';
-      $('pauseScore').textContent = tut && tut.practice ? `Practice: ${tut.practice.title} · ${tut.made} of ${tut.tried} made` : tut ? `Lesson ${tut.i + 1} of ${LESSONS.length}: ${LESSONS[tut.i].title}` : `${name(me)} ${m.games[me]}–${m.games[o]} ${name(o)}${pts}`;
+      const sc = CT.matchFormat(m) === 'tb' ? ' v ' : ' ' + CT.matchScoreText(m, me) + ' ', tbPts = CT.matchFormat(m) === 'tb' ? ' · Tiebreak' : '';
+      $('pauseScore').textContent = tut && tut.practice ? `Practice: ${tut.practice.title} · ${tut.made} of ${tut.tried} made` : tut ? `Lesson ${tut.i + 1} of ${LESSONS.length}: ${LESSONS[tut.i].title}` : `${name(me)}${sc}${name(o)}${tbPts}${pts}`;
       // this match's numbers so far, you against them, a row per stat
       const t = !tut && tracker && tracker.state().totals, u = t && oppTracker && oppTracker.state().totals;
       $('pauseStats').hidden = !t;
@@ -2263,6 +2284,17 @@
   // HIST_PAGE matches a page; switching tab goes back to the first page.
   const RETIRED = { me: 'You left', opp: 'Opponent left', lost: 'Connection lost', replaced: 'New match started' };
   const MODE_NAMES = { chill: 'Chill', club: 'Club', pro: 'Pro', online: 'Online' };
+  // A history row's score, ours first: a tiebreak match's points, or each
+  // set's games with any tiebreak (older entries: the one set)
+  function historyScore(h) {
+    const ok = (x) => Array.isArray(x) && x.length >= 2;
+    if (h.format === 'tb') {
+      const s = ok(h.sets) && h.sets[0];
+      return s && s.length > 2 ? s[2] + '–' + s[3] : h.score ? h.score.join('–') : h.tiebreak ? h.tiebreak.join('–') : '0–0';
+    }
+    if (ok(h.sets) && h.sets.every(ok)) return h.sets.map((x) => x[0] + '–' + x[1] + (x.length > 2 ? ' (' + x[2] + '–' + x[3] + ')' : '')).join(' ');
+    return h.games[0] + '–' + h.games[1] + (h.tiebreak ? ' (' + h.tiebreak[0] + '–' + h.tiebreak[1] + ')' : '');
+  }
   const HIST_PAGE = 10;
   let histPage = 0, histMode = null;
   function showHistory(mode, page) {
@@ -2285,7 +2317,7 @@
       row.type = 'button';
       row.setAttribute('aria-expanded', 'false');
       const res = document.createElement('b');
-      res.textContent = (h.retired ? 'Retired ' : h.won ? 'Won ' : 'Lost ') + h.games[0] + '–' + h.games[1] + (h.tiebreak ? ' (' + h.tiebreak[0] + '–' + h.tiebreak[1] + ')' : '');
+      res.textContent = (h.retired ? 'Retired ' : h.won ? 'Won ' : 'Lost ') + historyScore(h);
       const lvl = document.createElement('em');
       lvl.textContent = MODE_NAMES[h.mode] || '';
       row.append(res, lvl);
@@ -2346,9 +2378,17 @@
       const at = document.createElement('span');
       at.className = 'nowrap';
       at.textContent = '6–6.';
-      $('levelNote').replaceChildren(LEVEL_NOTES[id] + ' One set, tiebreak at ', at);
+      $('levelNote').replaceChildren(LEVEL_NOTES[id] + ' ' + FORMAT_NOTES[format], ...(format === 'tb' ? [] : [at]));
     };
     document.querySelectorAll('[data-level]').forEach((b) => b.addEventListener('click', () => pickLevel(b.dataset.level)));
+    pickFormat = (id) => {
+      format = id;
+      try { localStorage.setItem('ct.format', id); } catch (e) { /* storage is optional */ }
+      document.querySelectorAll('[data-format]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.format === id)));
+      pickLevel(level);
+    };
+    document.querySelectorAll('[data-format]').forEach((b) => b.addEventListener('click', () => pickFormat(b.dataset.format)));
+    pickFormat(format);
     if (installed) document.body.classList.add('installed');
     pickLevel(level);
     document.querySelectorAll('[data-auto]').forEach((b) => b.addEventListener('click', () => setAutoMove(!autoMove)));
