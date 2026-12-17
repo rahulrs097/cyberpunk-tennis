@@ -805,12 +805,17 @@
     ctx.strokeRect(8, 8, W - 16, H - 16);
   }
 
-  // 1 once the display font has loaded (signs drawn before then are redrawn)
-  let fontLoaded = false;
-  function fontReady() {
-    if (!fontLoaded) fontLoaded = !!(document.fonts && document.fonts.check('900 20px Tektur'));
-    return fontLoaded ? 1 : 0;
-  }
+  // 1 once the sign's fonts have loaded (signs drawn before then are
+  // redrawn). They are asked for here rather than waited on: a browser only
+  // fetches a web font once something on the page uses it, and
+  // document.fonts.check() also says yes when it doesn't know the font at
+  // all, so the sign could be drawn once in a plain system font and kept.
+  let fontLoaded = 0;
+  if (document.fonts && document.fonts.load) {
+    Promise.all(['900 20px Tektur', '700 20px Tektur', '600 20px "Chakra Petch"'].map((f) => document.fonts.load(f)))
+      .then(() => { fontLoaded = 1; }, () => { fontLoaded = 1; });
+  } else fontLoaded = 1;
+  function fontReady() { return fontLoaded; }
 
   // the billboard's canvases live in ordinary memory, not on the graphics
   // chip, which a phone can wipe while another app has the screen (the 3D
