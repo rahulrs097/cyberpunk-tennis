@@ -41,8 +41,144 @@ test('a set needs six games and a two-game lead', () => {
   assert.deepEqual(plain(m.games), [5, 5]);
   win(CT, m, 0, 4);
   assert.equal(m.over, false, '6-5 is not a set');
-  assert.equal(win(CT, m, 0, 4), 'set');
+  assert.equal(win(CT, m, 0, 4), 'match', 'one set is the match');
   assert.equal(m.winner, 0);
+});
+
+test('a tiebreak match is one first-to-7, win-by-2 tiebreak, served in twos', () => {
+  const CT = loadEngine();
+  const m = CT.createMatch(1, 'tb');
+  assert.equal(m.tiebreak, true);
+  assert.equal(CT.matchCallout(m), 'Tiebreak');
+  const servers = [];
+  for (let i = 0; i < 6; i++) { servers.push(CT.currentServer(m)); CT.awardPoint(m, i % 2); }
+  assert.deepEqual(servers, [1, 0, 0, 1, 1, 0]);
+  assert.deepEqual(plain(m.points), [3, 3]);
+  win(CT, m, 0, 3);
+  assert.equal(m.over, false, '6-3 is not over');
+  assert.equal(CT.wouldWinMatch(m, 0), true);
+  assert.equal(CT.awardPoint(m, 0), 'match');
+  assert.equal(m.winner, 0);
+  assert.equal(CT.matchScoreText(m, 0), '7–3');
+  assert.equal(CT.matchScoreText(m, 1), '3–7');
+});
+
+test('best of 3: a set won goes on to the next set at 0-0; two sets win the match', () => {
+  const CT = loadEngine();
+  const m = CT.createMatch(0, 'bo3');
+  const games = (side, n) => { let r; for (let i = 0; i < n; i++) r = win(CT, m, side, 4); return r; };
+  assert.equal(games(0, 6), 'set');
+  assert.equal(m.over, false);
+  assert.deepEqual(plain(m.sets), [1, 0]);
+  assert.deepEqual(plain(m.games), [0, 0]);
+  assert.equal(CT.wouldWinMatch(m, 0), false, 'one set up is not a match point at 0-0');
+  // the second set to a tiebreak, which side 1 wins
+  for (let i = 0; i < 6; i++) { games(0, 1); games(1, 1); }
+  assert.equal(m.tiebreak, true);
+  const tbFirst = m.tbFirstServer;
+  assert.equal(win(CT, m, 1, 7), 'set');
+  assert.equal(m.tiebreak, false);
+  assert.equal(CT.currentServer(m), 1 - tbFirst, 'whoever received first in the tiebreak serves the next set');
+  assert.deepEqual(plain(m.sets), [1, 1]);
+  assert.equal(CT.matchScoreText(m, 0), '6–0 6–7 (0–7) 0–0');
+  games(0, 5);
+  assert.equal(CT.wouldWinMatch(m, 0), false);
+  win(CT, m, 0, 3);
+  assert.equal(CT.wouldWinMatch(m, 0), true, 'match point at 5-0 40-0 in the third');
+  assert.equal(CT.awardPoint(m, 0), 'match');
+  assert.equal(m.winner, 0);
+  assert.equal(CT.matchScoreText(m, 0), '6–0 6–7 (0–7) 6–0');
+  assert.deepEqual(plain(CT.setScores(m, 1)), [[0, 6], [7, 6, 7, 0], [0, 6]]);
+});
+
+test('a match with no format (a save from before formats) is one set', () => {
+  const CT = loadEngine();
+  const m = CT.createMatch(0);
+  delete m.format; delete m.sets; delete m.setLog;
+  for (let i = 0; i < 5; i++) win(CT, m, 0, 4);
+  assert.equal(win(CT, m, 0, 4), 'match');
+  assert.equal(CT.matchScoreText(m, 0), '6–0');
+});
+
+test('CPU matches play out in every format, and the tracker sees the end', () => {
+  for (const format of ['tb', 'set', 'bo3']) {
+    const CT = loadEngine(4);
+    let over = null, sets = 0;
+    const t = CT.createAchievementTracker(0, 'club', null, 'octopus');
+    const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', control: ['cpu', 'cpu'], format, ...levelOpts(CT, 'club'), onEvent: (ty, d) => {
+      if (ty !== 'point') return;
+      if (d.result === 'set') sets++;
+      const r = t.point(d);
+      if (r.over) over = r.over;
+    } });
+    for (let i = 0; i < 60 * 3600 * 3 && g.phase !== 'matchOver'; i++) CT.updateGame(g, 1 / 60);
+    assert.equal(g.phase, 'matchOver', format + ' finished');
+    assert.ok(over, format + ': the tracker saw the end');
+    assert.equal(over.format, format);
+    assert.equal(over.sets.length, format === 'bo3' ? 2 + (sets === 2 ? 1 : 0) : 1);
+    if (format === 'bo3') assert.ok(sets === 1 || sets === 2, 'a set won before the last');
+  }
+});
+
+test('tiebreak matches do not hand out game achievements', () => {
+  const CT = loadEngine();
+  const t = CT.createAchievementTracker(0, 'pro', null, 'octopus');
+  const m = CT.createMatch(0, 'tb');
+  let res;
+  for (let i = 0; i < 7; i++) {
+    const tiebreak = m.tiebreak;
+    const result = CT.awardPoint(m, 0);
+    res = t.point({ winner: 0, text: 'Winner', server: 0, shots: 3, tiebreak, result, games: m.games.slice(), points: m.points.slice(),
+      matchPoint: [false, false], format: 'tb', setLog: m.setLog.map((x) => x.slice()) });
+  }
+  assert.ok(res.over && res.over.won);
+  for (const id of ['matchTb', 'proChampionTb', 'clinicalTb', 'machineTb', 'goldenSet']) assert.ok(res.earned.includes(id), id);
+  for (const id of ['game', 'loveGame', 'tiebreak', 'noLove', 'clinical', 'bagel', 'match', 'proChampion', 'machine']) assert.ok(!res.earned.includes(id), id);
+});
+
+// Plays a best-of-3 match game by game: `games` lists each game's winner
+// (every game won to love, with winners). Returns every id earned and the end.
+function playBo3(games, mode = 'pro') {
+  const CT = loadEngine();
+  const t = CT.createAchievementTracker(0, mode);
+  const m = CT.createMatch(0, 'bo3');
+  const earned = [];
+  let res;
+  for (const g of games) {
+    for (let i = 0; i < 4 && !m.over; i++) {
+      const server = CT.currentServer(m), tiebreak = m.tiebreak;
+      const result = CT.awardPoint(m, g);
+      res = t.point({ winner: g, text: 'Winner', server, shots: 3, tiebreak, result, games: m.games.slice(), points: m.points.slice(),
+        matchPoint: [false, false], format: 'bo3', setLog: m.setLog.map((x) => x.slice()) });
+      earned.push(...res.earned);
+    }
+  }
+  return { earned, over: res.over };
+}
+const games = (...runs) => runs.flatMap(([w, n]) => Array(n).fill(w));
+
+test('best of 3: its own versions of the match achievements', () => {
+  // 6-0 6-0: bagel (twice), no bakery, the best-of-3 versions only (48
+  // winners: two short of a best-of-3 Demolition)
+  let r = playBo3(games([0, 12]));
+  assert.ok(r.over.won);
+  for (const id of ['matchBo3', 'proChampionBo3', 'clinicalBo3', 'machineBo3', 'noLoveBo3', 'goldenSet']) assert.ok(r.earned.includes(id), id);
+  for (const id of ['match', 'proChampion', 'clinical', 'machine', 'demolition', 'noLove', 'bakery', 'breadstick', 'comebackBo3', 'demolitionBo3']) assert.ok(!r.earned.includes(id), id);
+  assert.equal(r.earned.filter((id) => id === 'bagel').length, 2);
+  // 6-0 then 6-1: the bakery
+  r = playBo3(games([0, 6], [1, 1], [0, 6]));
+  assert.ok(r.earned.includes('bagel') && r.earned.includes('breadstick') && r.earned.includes('bakery'));
+  assert.ok(!r.earned.includes('noLoveBo3'), 'a game lost to love');
+  // lose the first set, then win: comeback; one bagel set is enough for a bagel
+  r = playBo3(games([1, 6], [0, 6], [0, 5], [1, 1], [0, 1]));
+  assert.ok(r.over.won && r.earned.includes('comebackBo3') && r.earned.includes('bagel') && r.earned.includes('breadstick'));
+  assert.ok(r.earned.includes('bakery') && !r.earned.includes('comeback'));
+  // a 6-0 set in a match that's lost still bakes a bagel
+  r = playBo3(games([0, 6], [1, 12]));
+  assert.ok(!r.over.won && r.earned.includes('bagel') && !r.earned.includes('matchBo3'));
+  // not on Club
+  r = playBo3(games([0, 12]), 'club');
+  assert.ok(r.earned.includes('matchBo3') && !r.earned.includes('bagel') && !r.earned.includes('proChampionBo3'));
 });
 
 test('6-6 goes to a first-to-7, win-by-2 tiebreak with the serve alternating every two points', () => {
@@ -1259,7 +1395,7 @@ test('point events carry who had match point and the last bounce\'s line margin'
   const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', control: ['cpu', 'cpu'], ...levelOpts(CT, 'club'), onEvent: (t, d) => { if (t === 'point') pts.push(d); } });
   for (let i = 0; i < 60 * 3600 && g.phase !== 'matchOver'; i++) CT.updateGame(g, 1 / 60);
   const last = pts[pts.length - 1];
-  assert.equal(last.result, 'set');
+  assert.equal(last.result, 'match');
   assert.equal(last.matchPoint[last.winner], true, 'the last point was a match point for the winner');
   assert.ok(pts.every((d) => d.matchPoint.length === 2));
   assert.ok(pts.filter((d) => d.text === 'Winner').every((d) => d.lineM <= 0), 'a winner landed in');

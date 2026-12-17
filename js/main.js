@@ -21,6 +21,14 @@
   let level = 'chill';
   let pickLevel = () => {};   // set up with the menu's level buttons
   try { const v = localStorage.getItem('ct.level'); if (CT.CPU_LEVELS[v]) level = v; } catch (e) { /* storage is optional */ }
+  // the match format against the CPU: 'tb' (a single tiebreak, the default),
+  // 'set' or 'bo3' (CT.createMatch). Online matches are always a tiebreak.
+  let format = 'tb';
+  let pickFormat = () => {};   // set up with the menu's format buttons
+  try { const v = localStorage.getItem('ct.format'); if (CT.MATCH_FORMATS.includes(v)) format = v; } catch (e) { /* storage is optional */ }
+  // what a format's winner wins ('You win the …')
+  const FORMAT_PRIZE = { tb: 'tiebreak', set: 'set', bo3: 'match' };
+  const FORMAT_SHORT = { tb: '', set: 'One set', bo3: 'Best of 3' };
   let tut = null;      // the tutorial in progress: { i: lesson index, done: reps passed }
   const SERVE_CLOCK = 20;   // seconds to start a serve in an online match
   let autoMove = true;
@@ -135,25 +143,29 @@
   // bounce, and the shot the player hit).
   const LESSONS = [
     { title: 'Serve', serve: true, need: 2, hint: 'Tap to toss, then swipe up as the ball tops out in the ring',
-      intro: 'Tap to toss the ball, then swipe up when it tops out', pass: (d) => d.ok },
+      intro: 'Tap to toss the ball, then swipe up when it tops out', pass: (d) => d.ok, swipe: 'up' },
     { title: 'Forehand', wing: 'fh', need: 3, hint: 'Swipe up as the ring around the ball closes',
-      intro: 'Swipe up as the ring around the ball closes', pass: (d) => d.ok },
+      intro: 'Swipe up as the ring around the ball closes', pass: (d) => d.ok, swipe: 'up' },
     { title: 'Backhand', wing: 'bh', need: 2, hint: 'Same swipe on your left side. Late backhands drift left',
-      intro: 'Now on your backhand side', pass: (d) => d.ok },
+      intro: 'Now on your backhand side', pass: (d) => d.ok, swipe: 'up' },
+    // (automove is off for this one, and the ball goes out of reach)
+    { title: 'Move', wing: 'mix', far: true, move: true, need: 2, hint: 'Tap the court where the ball is going to run there, then swipe',
+      intro: 'Tap where the ball is going: you run there', pass: (d) => d.ok, swipe: 'move',
+      miss: ['Tap where it\'s going', 'Tap the court early, then swipe as the ring closes'] },
     { title: 'Aim left', wing: 'fh', need: 2, hint: 'Swipe up and to the left. The ball goes where you swipe',
-      intro: 'Swipe towards the left of the court', pass: (d) => d.ok && d.x < -0.8 },
+      intro: 'Swipe towards the left of the court', pass: (d) => d.ok && d.x < -0.8, swipe: 'left', fix: 'Swipe further left', not: 'It went in, but not far enough left' },
     { title: 'Aim right', wing: 'bh', need: 2, hint: 'Swipe up and to the right',
-      intro: 'Now swipe towards the right', pass: (d) => d.ok && d.x > 0.8 },
+      intro: 'Now swipe towards the right', pass: (d) => d.ok && d.x > 0.8, swipe: 'right', fix: 'Swipe further right', not: 'It went in, but not far enough right' },
     { title: 'Slice', wing: 'bh', need: 2, hint: 'Swipe down for backspin. Top-left to bottom-right goes left',
-      intro: 'Swipe down to slice', pass: (d) => d.ok && d.shot && d.shot.spin === 'Slice' },
+      intro: 'Swipe down to slice', pass: (d) => d.ok && d.shot && d.shot.spin === 'Slice', swipe: 'down', fix: 'Swipe down', not: 'It went in, but a swipe up is a drive, not a slice' },
     { title: 'Drop shot', wing: 'fh', need: 1, hint: 'A short swipe drops the ball short. Land it in front of the service line',
-      intro: 'A short swipe drops it short', pass: (d) => d.ok && d.y < CT.COURT.SL },
+      intro: 'A short swipe drops it short', pass: (d) => d.ok && d.y < CT.COURT.SL, swipe: 'short', fix: 'Shorter swipe', not: 'It went in, but past the service line' },
     { title: 'Lob', wing: 'fh', need: 1, hint: 'Swipe up slowly over a quarter of the screen or more, as the ball arrives',
-      intro: 'A slow, long swipe up lobs', pass: (d) => d.ok && d.shot && d.shot.spin === 'Lob' },
+      intro: 'A slow, long swipe up lobs', pass: (d) => d.ok && d.shot && d.shot.spin === 'Lob', swipe: 'lob', fix: 'Slower, longer swipe', not: 'It went in, but too quick a swipe for a lob' },
     { title: 'Volley', feed: 'volley', wing: 'fh', need: 2, hint: 'At the net, swipe as the ring closes, before the ball bounces',
-      intro: 'You\'re at the net: hit it out of the air', pass: (d) => d.ok && d.shot && /volley/i.test(d.shot.kind) },
+      intro: 'You\'re at the net: hit it out of the air', pass: (d) => d.ok && d.shot && /volley/i.test(d.shot.kind), swipe: 'up', fix: 'Hit it before the bounce', not: 'It went in, but it had bounced first' },
     { title: 'Smash', feed: 'smash', need: 1, hint: 'Wait under the lob and swipe hard, up or down, as the ring closes',
-      intro: 'A lob is coming: smash it', pass: (d) => d.ok && d.shot && d.shot.kind === 'overhead' },
+      intro: 'A lob is coming: smash it', pass: (d) => d.ok && d.shot && d.shot.kind === 'overhead', swipe: 'smash', fix: 'Smash it out of the air', not: 'It went in, but it had bounced first' },
     { title: 'Play a point', rally: true, need: 1, hint: 'Rally with the CPU. Move it side to side and win one point',
       intro: 'Now win a point against the CPU', pass: (d) => d.ok },
   ];
@@ -162,21 +174,21 @@
   // never ends (`wing` true: fed to the wing picked on the practice screen).
   const SHOT_TYPES = [
     { id: 'drive', title: 'Drive', sub: 'Topspin or flat', wing: true, hint: 'Swipe up as the ring around the ball closes. A fast flick hits harder',
-      pass: (d) => d.ok && d.shot && d.shot.spin !== 'Slice' && d.shot.spin !== 'Lob', not: 'That was a slice or lob' },
+      pass: (d) => d.ok && d.shot && d.shot.spin !== 'Slice' && d.shot.spin !== 'Lob', not: 'It went in, but as a slice or lob', fix: 'Quick swipe up', swipe: 'up' },
     { id: 'slice', title: 'Slice', sub: 'Swipe down', wing: true, hint: 'Swipe down for backspin. Top-left to bottom-right goes left',
-      pass: (d) => d.ok && d.shot && d.shot.spin === 'Slice', not: 'Swipe down to slice' },
+      pass: (d) => d.ok && d.shot && d.shot.spin === 'Slice', not: 'It went in, but a swipe up is a drive', fix: 'Swipe down', swipe: 'down' },
     { id: 'drop', title: 'Drop shot', sub: 'Short swipe', wing: true, hint: 'A short swipe drops the ball short. Land it in front of the service line',
-      pass: (d) => d.ok && d.y < CT.COURT.SL, not: 'Land it in front of the service line' },
+      pass: (d) => d.ok && d.y < CT.COURT.SL, not: 'It went in, but past the service line', fix: 'Shorter swipe', swipe: 'short' },
     { id: 'lob', title: 'Lob', sub: 'Slow, long swipe', wing: true, hint: 'Swipe up slowly over a quarter of the screen or more, as the ball arrives',
-      pass: (d) => d.ok && d.shot && d.shot.spin === 'Lob', not: 'Slower and longer for a lob' },
+      pass: (d) => d.ok && d.shot && d.shot.spin === 'Lob', not: 'It went in, but too quick a swipe for a lob', fix: 'Slower, longer swipe', swipe: 'lob' },
     { id: 'volley', title: 'Volley', sub: 'At the net', wing: true, feed: 'volley', hint: 'At the net, swipe as the ring closes, before the ball bounces',
-      pass: (d) => d.ok && d.shot && /volley/i.test(d.shot.kind), not: 'Hit it before it bounces' },
+      pass: (d) => d.ok && d.shot && /volley/i.test(d.shot.kind), not: 'It went in, but it had bounced first', fix: 'Hit it before the bounce', swipe: 'up' },
     { id: 'smash', title: 'Smash', sub: 'Off a lob', feed: 'smash', hint: 'Wait under the lob and swipe hard, up or down, as the ring closes',
-      pass: (d) => d.ok && d.shot && d.shot.kind === 'overhead', not: 'Take it out of the air, above your head' },
+      pass: (d) => d.ok && d.shot && d.shot.kind === 'overhead', not: 'It went in, but it had bounced first', fix: 'Smash it out of the air', swipe: 'smash' },
     { id: 'serve', title: 'Serve', sub: 'Both boxes', serve: true, hint: 'Tap to toss, then swipe up as the ball tops out in the ring',
-      pass: (d) => d.ok },
+      pass: (d) => d.ok, swipe: 'up' },
     { id: 'return', title: 'Return', sub: 'Of a real serve', feed: 'return', hint: 'The machine serves at full pace. Swipe as the ring closes',
-      pass: (d) => d.ok },
+      pass: (d) => d.ok, swipe: 'up' },
   ];
   const WING_NAMES = { fh: 'forehand', bh: 'backhand', mix: 'both wings' };
   let practiceWing = 'fh';
@@ -202,8 +214,60 @@
     $('practice').scrollTop = 0;
   }
 
+  // A brand-new player lands straight in one guided point against Chill
+  // (the hand shows each swipe), then picks: the tutorial, a tiebreak or the
+  // menu. Only ever once ('ct.demo'); nothing is saved or counted.
+  let demo = false;
+  // ...and in it, time stops at the moment to hit ('toss': the top of your
+  // toss, 'hit': the ball at your racket) until you swipe
+  let demoFrozen = null, demoGo = -1;   // (game time until which it doesn't stop again: the swipe plays out)
+  function setDemo(on) {
+    demo = on;
+    demoFrozen = null; demoGo = -1;
+    document.body.classList.toggle('demo', on);
+  }
+  function demoHold() {
+    if (!demo || !game || game.control[me] !== 'human') return false;
+    if (!demoFrozen && game.time >= demoGo) {
+      const info = CT.incomingInfo(game, me);
+      if (game.phase === 'toss' && game.server === me && game.ball.vel.z <= 0) demoFrozen = 'toss';
+      else if (game.phase === 'rally' && info && info.reach && info.t <= 0.03) demoFrozen = 'hit';
+      if (demoFrozen) { showMsg('Swipe now', demoFrozen === 'toss' ? 'Swipe up to serve' : 'Swipe up to hit it back', 'neutral'); msgTimer = Infinity; }
+    }
+    return !!demoFrozen;
+  }
+  function startDemo() {
+    me = 0;
+    tut = null;
+    setDemo(true);
+    canSave = false;
+    try { localStorage.setItem('ct.demo', '1'); } catch (e) { /* storage is optional */ }
+    const cpuChar = humanChar === 'octopus' ? 'philosopher' : 'octopus';
+    beginMatch({ p0: humanChar, p1: cpuChar, control: ['human', 'cpu'], autoMove: [true, false], firstServer: 0, format: 'tb',
+      ...CT.levelOpts('chill'), timeScale: LESSON_TIME, demo: true });
+    showMsg('Your serve', 'Tap to toss the ball, then swipe up', 'neutral');
+  }
+  function demoOver(youWon) {
+    setDemo(false);
+    // (the scoreboard stays hidden behind the end card)
+    document.body.classList.add('demo');
+    setGhost(null); setHint('');
+    $('endTitle').textContent = youWon ? 'Nice point!' : 'Good try';
+    $('endScore').textContent = '';
+    $('endStats').hidden = true;
+    document.body.classList.add('ended');
+    $('end').classList.toggle('lost', !youWon);
+    $('endNote').textContent = 'That\'s the game. Learn every shot in the tutorial, or play a tiebreak against the CPU.';
+    $('endNote').hidden = false;
+    $('rematch').textContent = 'Play a tiebreak';
+    $('endTut').hidden = false;
+    $('end').hidden = false;
+    leaveFullscreen();
+  }
+
   function startTutorial() {
     me = 0;
+    setDemo(false);
     tut = { i: 0, done: 0 };
     runLesson();
   }
@@ -213,10 +277,32 @@
     tut.done = 0;
     const chars = { p0: humanChar, p1: humanChar === 'octopus' ? 'philosopher' : 'octopus' };
     // the last lesson is a real point against the easiest CPU
-    if (L.rally) beginMatch({ ...chars, control: ['human', 'cpu'], autoMove: [autoMove, false], ...CT.levelOpts('chill') });
-    else beginMatch({ ...chars, timeScale: CT.CPU_LEVELS.chill.timeScale, control: ['human', 'feeder'], autoMove: [autoMove, false],
-      drill: { serve: !!L.serve, wing: L.wing, feed: L.feed, reps: 0, vary: !!tut.practice } });
+    // (lessons and practice keep the old slow 75% clock, slower than Chill's)
+    if (L.rally) beginMatch({ ...chars, control: ['human', 'cpu'], autoMove: [autoMove, false], ...CT.levelOpts('chill'), timeScale: LESSON_TIME });
+    else beginMatch({ ...chars, timeScale: LESSON_TIME, control: ['human', 'feeder'], autoMove: [autoMove && !L.move, false],
+      drill: { serve: !!L.serve, wing: L.wing, feed: L.feed, far: !!L.far, reps: 0, vary: !!tut.practice } });
     showMsg(L.title, L.intro, 'neutral');
+    tut.ghost = !!L.swipe;
+    hintForState();
+  }
+
+  // What to do after a rep that didn't pass: the big words say what to do
+  // next time, the small ones what happened.
+  const TIMING_MS = 60;   // further off than this, the advice is about timing
+  function advice(L, d) {
+    if (d.ok) return [L.fix || 'Again', L.not || 'It went in, but not the shot this lesson wants'];
+    const s = d.shot;
+    if (d.text === 'Fault' || (d.text === 'Net' && L.serve)) {
+      return s && Math.abs(s.errMs) > TIMING_MS ? [s.errMs > 0 ? 'Swipe earlier' : 'Swipe later', 'The serve missed the box. Swipe as the ball tops out']
+        : [d.text === 'Net' ? 'Swipe longer' : 'Swipe shorter', d.text === 'Net' ? 'The serve hit the net' : 'The serve landed past the box'];
+    }
+    if ((!s || d.text === 'Missed') && L.miss) return L.miss;
+    if (!s || d.text === 'Missed') return ['Swipe as the ring closes', 'You didn\'t hit the ball'];
+    if (Math.abs(s.errMs) > TIMING_MS) return [s.errMs > 0 ? 'Swipe earlier' : 'Swipe later', (s.errMs > 0 ? 'Late' : 'Early') + ' by ' + Math.abs(s.errMs) + ' ms, so it missed'];
+    if (s.overhit) return ['Swipe slower', 'Too fast a flick flies long'];
+    if (d.text === 'Net') return ['Swipe longer', 'It hit the net. A longer swipe goes deeper'];
+    if (d.x != null && Math.abs(d.x) > CT.COURT.SW) return ['Aim more to the middle', 'It went wide'];
+    return ['Swipe shorter', 'It went long'];
   }
 
   function onDrill(d) {
@@ -229,14 +315,17 @@
       blip(good ? 520 : 200, 0.18, 'triangle', 0.07, good ? 780 : 120);
       const score = `${tut.made} of ${tut.tried}`;
       if (good) showMsg(tut.streak >= 3 ? tut.streak + ' in a row' : 'Nice', score, 'good');
-      else showMsg(d.ok ? 'In, but not quite' : d.text, (d.ok && L.not) || score, 'warn');
+      else { const [big, sub] = advice(L, d); showMsg(big, sub + ' · ' + score, 'warn'); }
+      showSwipe(L, !good);
       updateHud();
       return;
     }
     if (good) tut.done++;
     blip(good ? 520 : 200, 0.18, 'triangle', 0.07, good ? 780 : 120);
     if (tut.done < L.need) {
-      showMsg(good ? 'Nice' : d.ok ? 'In, but not quite' : d.text, good ? (L.need - tut.done) + ' more' : L.hint, good ? 'good' : 'warn');
+      if (good) showMsg('Nice', (L.need - tut.done) + ' more', 'good');
+      else { const [big, sub] = advice(L, d); showMsg(big, sub, 'warn'); }
+      showSwipe(L, !good);
       return;
     }
     if (tut.i + 1 < LESSONS.length) {
@@ -532,7 +621,7 @@
       } else if (kind === 'won') {
         // a soft rising chime in the zen track's key, ringing longer for a
         // game or the set
-        const big = d.result === 'set' ? 2 : d.result === 'game' ? 1 : 0;
+        const big = d.result === 'match' || d.result === 'set' ? 2 : d.result === 'game' ? 1 : 0;
         thump(t, 440, 440, 0.6, 0.02, master);
         thump(t + 0.14, 659, 659, 0.8 + big * 0.4, 0.018, master);
       } else if (kind === 'lost') {
@@ -549,6 +638,8 @@
     el.querySelector('.big').textContent = text;
     el.querySelector('.sub').textContent = sub || '';
     el.dataset.tone = tone || 'neutral';
+    // in a lesson it sits low, by the player, where the eyes are
+    el.classList.toggle('low', !!tut || demo);
     el.hidden = false;
     el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
     msgTimer = 1.6;
@@ -581,7 +672,69 @@
 
   function setHint(text, tip) { const el = $('hint'); el.textContent = text; el.classList.toggle('tip', !!tip); }
   // the ghost finger: 'tap', 'swipe' or nothing
-  function setGhost(kind) { const el = $('ghost'); el.hidden = !kind; el.classList.toggle('tap', kind === 'tap'); }
+  // (a swipe can also be one of the lesson gestures: 'left', 'right', 'down',
+  // 'short', 'lob' or 'smash'; 'swipe' and 'up' are a plain swipe up)
+  let ghostKind = null;
+  function setGhost(kind) {
+    const el = $('ghost');
+    el.hidden = !kind;
+    ghostKind = kind === 'swipe' ? (game && game.phase === 'toss' ? 'serve' : 'up') : kind;
+    el.className = kind ? (ghostKind === 'move' ? 'g-tap g-move' : 'g-' + ghostKind) : '';
+    if (!kind || kind === 'tap') el.removeAttribute('style');
+    else placeGhost();
+  }
+  // Each frame, the finger's swipe is laid over the court the way the game
+  // reads it: from the player towards where the shot should go (a swipe
+  // aims from the ball along its direction on screen). A slice is swiped
+  // the other way (down and mirrored), so it runs back from that target.
+  const GHOST_GO = {
+    up: [0, 0.8], left: [-0.75, 0.85], right: [0.75, 0.85], down: [0, 0.8],
+    short: [0, 0.35], lob: [0, 0.85], smash: [0, 0.8],
+  };
+  function placeGhost() {
+    const el = $('ghost');
+    if (el.hidden || !ghostKind || ghostKind === 'tap' || !game || !renderer.cam) return;
+    const p = game.players[me], C = CT.COURT;
+    // the move lesson: a tap where the fed ball is going to bounce, while
+    // it's on its way (between feeds, nothing)
+    if (ghostKind === 'move') {
+      const L = game.predLand, b = game.ball;
+      const Q = L && b.active && b.lastHitter !== me ? CT.project(renderer, L.x, L.y, 0) : null;
+      el.style.cssText = Q && !Q.behind ? `left:${Q.x.toFixed(1)}px;top:${(Q.y - 32).toFixed(1)}px;bottom:auto;margin-left:-22px` : 'display:none';
+      return;
+    }
+    // where it should land: a share of the half width, and of the way from
+    // the net to the far baseline (a serve: the middle of its box)
+    let tx, ty;
+    if (ghostKind === 'serve') {
+      const box = game.serveBox;
+      tx = box ? box.sign * C.SW / 2 : 0; ty = p.fwd * C.SL / 2;
+    } else {
+      const go = GHOST_GO[ghostKind] || GHOST_GO.up;
+      tx = go[0] * C.SW; ty = p.fwd * go[1] * C.HL;
+    }
+    const A = CT.project(renderer, p.x, p.y, 0), B = CT.project(renderer, tx, ty, 0);
+    if (A.behind || B.behind) { el.removeAttribute('style'); return; }
+    let dx = B.x - A.x, dy = B.y - A.y;
+    const n = Math.hypot(dx, dy) || 1;
+    dx /= n; dy /= n;
+    if (ghostKind === 'down') { dx = -dx; dy = -dy; }
+    const dim = Math.min(innerWidth, innerHeight);
+    const len = Math.round(dim * (ghostKind === 'short' ? 0.12 : ghostKind === 'lob' ? 0.32 : 0.26));
+    // start beside the player, a little to the side, clear of the ball
+    let sx = A.x + dim * 0.16, sy = A.y - dim * 0.04;
+    // (a slice comes down onto the player's level, clear of the hint below)
+    if (ghostKind === 'down') { sx -= dx * len; sy -= dy * len; }
+    const rot = Math.atan2(dx, -dy) * 180 / Math.PI;
+    el.style.cssText = `left:${sx.toFixed(1)}px;top:${(sy - len - 14).toFixed(1)}px;bottom:auto;margin-left:-22px;--len:${len}px;--rot:${rot.toFixed(1)}deg`;
+  }
+  // In a lesson the finger shows its swipe until a good rep, and again after
+  // each miss.
+  function showSwipe(L, on) {
+    if (!tut) return;
+    tut.ghost = on && !!L.swipe;
+    hintForState();
+  }
 
   // The HUD is refreshed every frame, but only what changed is written: a
   // DOM write each frame makes the browser restyle the HUD each frame too.
@@ -606,7 +759,11 @@
       // online, the other player's own name if they've set one
       const opp = side !== me && net && net.opp && net.opp.name;
       put(row, 'name', (opp || p.ch.name) + (side === me ? ' (you)' : '') + (p.stamina < 35 ? ' · tired' : ''), (v) => { q('.name').textContent = v; });
-      put(row, 'games', String(m.games[side]), (v) => { q('.games').textContent = v; });
+      // (best of 3: the sets before this one, then this set's games; a
+      // tiebreak match has no games, just its points)
+      const f = CT.matchFormat(m);
+      put(row, 'sets', f === 'bo3' ? CT.setScores(m, side).slice(0, (m.setLog || []).length).map((x) => x[0]).join(' ') : '', (v) => { q('.sets').textContent = v; });
+      put(row, 'games', f === 'tb' ? '' : String(m.games[side]), (v) => { q('.g').textContent = v; });
       put(row, 'pts', CT.pointLabel(m, side), (v) => { q('.pts').textContent = v; });
       put(row, 'serve', srv === side && !m.over ? 'visible' : 'hidden', (v) => { q('.serve').style.visibility = v; });
       put(row, 'stam', p.stamina.toFixed(1) + '%', (v) => { q('.stam-fill').style.width = v; });
@@ -629,7 +786,7 @@
       const opp = 1 - me;
       CT.showScore(renderer, {
         text: CT.pointLabel(m, me) + '–' + CT.pointLabel(m, opp),
-        label: m.games[me] + '–' + m.games[opp] + (call ? ' · ' + call.toUpperCase() : ''),
+        label: (CT.matchFormat(m) === 'tb' ? '' : CT.matchScoreText(m, me)) + (call ? (CT.matchFormat(m) === 'tb' ? '' : ' · ') + call.toUpperCase() : ''),
         server: m.over ? -1 : srv === me ? 0 : 1,
       });
     }
@@ -655,7 +812,12 @@
     const humanServing = game.server === me;
     // new players, and the tutorial's serve lesson, get the gesture shown
     const coach = (!seen && !tut) || (tut && lesson().serve);
-    setGhost(coach && humanServing && game.control[me] === 'human' ? (game.phase === 'preServe' ? 'tap' : game.phase === 'toss' ? 'swipe' : null) : null);
+    // the first point: the hand on every ball coming to you as well
+    if (demo && game.phase === 'rally' && game.ball.lastHitter !== me && game.ball.lastHitter >= 0) {
+      setGhost('up'); setHint('Swipe up as the ring around the ball closes'); return;
+    }
+    if (tut && !lesson().serve) setGhost(tut.ghost ? lesson().swipe : null);
+    else setGhost(coach && humanServing && game.control[me] === 'human' ? (game.phase === 'preServe' ? 'tap' : game.phase === 'toss' ? 'swipe' : null) : null);
     if (tut) { setHint(lesson().hint); return; }
     if (game.phase === 'preServe') setHint(humanServing ? 'Tap to toss the ball' : autoMove ? 'Get ready to return' : 'Tap the court to move into position');
     else if (game.phase === 'toss' && humanServing) setHint('Swipe up as the ball tops out in the ring');
@@ -715,7 +877,7 @@
     if (res.over) { lastTotals = res.over.totals; lastOppTotals = oppTracker && oppTracker.state().totals; }
     if (res.over && game) {
       CT.addHistory({ at: Date.now(), mode: tracker.mode, me: game.players[me].ch.id, opp: game.players[1 - me].ch.id,
-        won: res.over.won, games: res.over.games, tiebreak: res.over.tiebreak, totals: res.over.totals, oppTotals: oppTracker && oppTracker.state().totals });
+        won: res.over.won, games: res.over.games, tiebreak: res.over.tiebreak, format: res.over.format, sets: res.over.sets, totals: res.over.totals, oppTotals: oppTracker && oppTracker.state().totals });
     }
     if (res.earned.includes('rocket')) achData.rocket = { kmh: res.best.fastestServe };
     const show = res.earned.filter((id) => fresh.includes(id) || !CT.achievement(id).common);
@@ -739,6 +901,8 @@
     track(type, d);
     if (type === 'point' && canSave) saveMatch();
     if (type === 'hit') {
+      // the first point: say it big as each ball comes back to you
+      if (demo && d.side !== me) showMsg('Swipe up', 'As the ring around the ball closes', 'neutral');
       lineCallShown = false;
       rallyShots = d.kind === 'serve' ? 1 : rallyShots + 1;
       lastHit = d;
@@ -772,14 +936,25 @@
     } else if (type === 'point') {
       if (tut) { onDrill({ ok: d.winner === me, text: d.winner === me ? 'Point' : d.text }); updateHud(); return; }
       const youWon = d.winner === me;
+      if (demo) {
+        CT.stopGame(game);
+        setGhost(null); setHint('');
+        showMsg(d.text, youWon ? 'Your point' : names[d.winner] + ' wins the point', youWon ? 'good' : 'bad');
+        realSfx(youWon ? 'won' : 'lost', d);
+        stormPoint(d);
+        const g = game;
+        setTimeout(() => { if (game === g && !tut) demoOver(youWon); }, 1800);
+        return;
+      }
       let sub = names[d.winner] + ' wins the point';
       if (d.result === 'game') sub = names[d.winner] + ' takes the game';
-      if (d.result === 'set') sub = names[d.winner] + ' wins the set';
+      if (d.result === 'set') sub = names[d.winner] + ' takes the set ' + (game ? CT.setScores(game.match, d.winner).slice(-2)[0].slice(0, 2).join('–') : '');
+      if (d.result === 'match') sub = names[d.winner] + ' wins the ' + FORMAT_PRIZE[d.format];
       showMsg(d.text, sub, youWon ? 'good' : 'bad');
       const word = !youWon && (d.text === 'Ace' || d.text === 'Winner') ? BOARD_BEATEN : BOARD_WORDS[d.text];
       // a tip while the next point is set up, for a new player's first points
       setGhost(null);
-      if (!seen && !net && d.result !== 'set' && tipNo < TIPS.length * 2) setHint(TIPS[tipNo++ % TIPS.length], true);
+      if (!seen && !net && d.result !== 'match' && tipNo < TIPS.length * 2) setHint(TIPS[tipNo++ % TIPS.length], true);
       if (word && !lineCallShown) CT.showBillboard(renderer, word[0], word[1], 2.6);
       realSfx(youWon ? 'won' : 'lost', d);
       stormPoint(d);
@@ -805,7 +980,7 @@
     if (!m || m.over || !totals || !totals.played) return;
     const o = 1 - side, inGame = m.tiebreak || m.points[0] + m.points[1];
     CT.addHistory({ at: Date.now(), mode, me: myId, opp: oppId, won: false, retired: why,
-      games: [m.games[side], m.games[o]], tiebreak: null,
+      games: [m.games[side], m.games[o]], tiebreak: null, format: CT.matchFormat(m), sets: CT.setScores(m, side),
       score: inGame ? (m.tiebreak ? [m.points[side], m.points[o]] : [CT.pointLabel(m, side), CT.pointLabel(m, o)]) : null, totals, oppTotals });
   }
   function retireMatch(why) {
@@ -837,22 +1012,28 @@
   function showSaved() {
     const s = loadSaved(), btn = $('resumeMatch');
     btn.hidden = !s;
-    armPlay(false);
-    $('play').classList.toggle('primary', !s);
+    armPlay(null);
+    // (with Resume above it, Play steps back: smaller and outlined)
+    $('play').classList.toggle('quiet', !!s);
     if (!s) return;
     const m = s.game.match, name = (id) => CT.CHARACTERS[id].name;
     const pts = m.tiebreak ? m.points.join('–') : m.points[0] + m.points[1] ? CT.pointLabel(m, 0) + '–' + CT.pointLabel(m, 1) : '';
-    $('resumeScore').textContent = [`${name(s.p0)} ${m.games[0]}–${m.games[1]} ${name(s.p1)}`, pts, s.level[0].toUpperCase() + s.level.slice(1)].filter(Boolean).join(' · ');
+    const f = CT.matchFormat(m), sc = f === 'tb' ? '' : ' ' + CT.matchScoreText(m, 0) + ' ';
+    $('resumeScore').textContent = [`${name(s.p0)}${sc || ' v '}${name(s.p1)}`, f === 'tb' ? ('Tiebreak ' + pts).trim() : pts, FORMAT_SHORT[f], s.level[0].toUpperCase() + s.level.slice(1)].filter(Boolean).join(' · ');
   }
-  let playArmed = 0;   // when Play vs CPU was first tapped with a match saved
+  // With a match saved, a match tile takes a second tap (it would replace
+  // the save): the first lights it and says so. armPlay(tile) or (null).
+  let armedTile = null;
   let playTimer = 0;
-  function armPlay(on) {
-    if (!on) playArmed = 0;
-    $('play').firstChild.textContent = on ? 'Tap again to start' : 'Play vs CPU';
-    $('playNote').textContent = on ? 'This replaces your saved match' : '';
-    $('playNote').hidden = !on;
+  function armPlay(tile) {
+    if (armedTile) armedTile.classList.remove('armed');
+    armedTile = tile || null;
+    if (tile) tile.classList.add('armed');
+    // (said on the button itself: an extra line pushed the menu bar off a
+    // short screen)
+    $('playWhat').textContent = tile ? 'Tap again · replaces saved match' : playWhat();
     clearTimeout(playTimer);
-    if (on) playTimer = setTimeout(() => armPlay(false), 4000);
+    if (tile) playTimer = setTimeout(() => armPlay(null), 4000);
   }
   function resumeMatch() {
     const s = loadSaved();
@@ -870,10 +1051,10 @@
   function endMatch(winner) {
     const m = game.match;
     const w = game.players[winner].ch.name;
-    const score = `${m.games[winner]}–${m.games[1 - winner]}` + (m.tiebreak ? ` (${m.points[winner]}–${m.points[1 - winner]})` : '');
+    const score = CT.matchScoreText(m, winner), prize = FORMAT_PRIZE[CT.matchFormat(m)];
     markSeen();
     setGhost(null); setHint('');
-    $('endTitle').textContent = winner === me ? 'You win the set' : `${w} wins the set`;
+    $('endTitle').textContent = winner === me ? `You win the ${prize}` : `${w} wins the ${prize}`;
     $('end').classList.toggle('lost', winner !== me);
     $('endScore').textContent = score;
     // the match's numbers, you against them, as in pause and stats
@@ -975,6 +1156,12 @@
   // Hit `input` (as CT.requestSwipe takes it) now, or as if `late` seconds
   // ago (a swipe from the swipe pad, timed from when the finger let go).
   function playShot(input, late) {
+    // the first point waits for this swipe: it's on time, whenever it comes
+    if (demoFrozen) {
+      const was = demoFrozen;
+      demoFrozen = null; msgTimer = 0.3; demoGo = game.time + 0.4;
+      if (was === 'hit') { CT.requestSwipe(game, me, input, CT.swingLead(input) * game.timeScale); return; }
+    }
     const back = (late || 0) * game.timeScale;
     if (isGuest()) {
       // judge timing here, against the ball this player saw, play the shot
@@ -1443,7 +1630,7 @@
         meetOpponent(m.profile);
         $('lobby').hidden = true;
         net.again = [false, false];
-        beginMatch({ p0: m.p0, p1: m.p1, timeScale: m.timeScale, control: ['remote', 'human'], remote: true, serveClock: m.serveClock, firstServer: m.firstServer });
+        beginMatch({ p0: m.p0, p1: m.p1, timeScale: m.timeScale, control: ['remote', 'human'], remote: true, serveClock: m.serveClock, firstServer: m.firstServer, format: 'tb' });
       } else if (m.t === 'st' && game && game.remote) {
         net.lastSnap = performance.now();
         net.hostHeld = !!m.held;
@@ -1642,8 +1829,9 @@
     // the host serves first in the first match, then they take turns
     net.matches = (net.matches || 0) + 1;
     net.again = [false, false];
+    // (and are a single tiebreak)
     const cfg = { p0: humanChar, p1: net.guestChar, timeScale: 1, control: ['human', 'remote'], autoMove: [autoMove, net.guestAuto], serveClock: SERVE_CLOCK,
-      firstServer: (net.matches - 1) % 2 };
+      firstServer: (net.matches - 1) % 2, format: 'tb' };
     send({ t: 'start', p0: cfg.p0, p1: cfg.p1, timeScale: cfg.timeScale, serveClock: cfg.serveClock, firstServer: cfg.firstServer, profile: CT.Net.cleanProfile(profile) });
     $('lobby').hidden = true;
     beginMatch(cfg);
@@ -1689,6 +1877,7 @@
   function showMenu(note, keepVR) {
     // (only ever a line of text: a tap event handed in by mistake shows nothing)
     if (typeof note !== 'string') note = '';
+    setDemo(false);
     $('menuNote').textContent = note;
     $('menuNote').hidden = !note;
     requestAnimationFrame(drawPortraits);
@@ -1837,6 +2026,7 @@
     if (typeof lv !== 'string') lv = level;
     me = 0;
     tut = null;
+    setDemo(false);
     retireSaved();
     clearSaved();
     savedLevel = lv;
@@ -1845,7 +2035,7 @@
     // you serve first in your first match, then you and the CPU take turns
     let first = 0;
     try { first = localStorage.getItem('ct.first') === '0' ? 1 : 0; localStorage.setItem('ct.first', String(first)); } catch (e) { /* storage is optional */ }
-    beginMatch({ p0: humanChar, p1: cpuChar, control: ['human', 'cpu'], autoMove: [autoMove, false], firstServer: first, ...CT.levelOpts(lv) });
+    beginMatch({ p0: humanChar, p1: cpuChar, control: ['human', 'cpu'], autoMove: [autoMove, false], firstServer: first, format, ...CT.levelOpts(lv) });
   }
 
   function beginMatch(cfg) {
@@ -1865,7 +2055,7 @@
     // events fired while the game is being built are ignored; the HUD is
     // refreshed below once it exists. The host also forwards every event.
     let g = null;
-    tracker = tut || cfg.drill ? null : CT.createAchievementTracker(me, net ? 'online' : cfg.mode || level, cfg.trackerState, cfg['p' + me]);
+    tracker = tut || cfg.drill || cfg.demo ? null : CT.createAchievementTracker(me, net ? 'online' : cfg.mode || level, cfg.trackerState, cfg['p' + me]);
     oppTracker = tracker && CT.createAchievementTracker(1 - me, tracker.mode, cfg.oppTrackerState, cfg['p' + (1 - me)]);
     achQueue = []; achNew = [];
     g = CT.createGame({ ...cfg, firstServer: cfg.firstServer === 1 ? 1 : 0, onEvent: (t, d) => {
@@ -1876,6 +2066,7 @@
     game = g;
     $('menu').hidden = true;
     $('end').hidden = true;
+    $('endTut').hidden = true;
     document.body.classList.remove('ended');
     $('pauseMenu').hidden = true;
     paused = false;
@@ -1885,11 +2076,16 @@
     hintForState();
     if (cfg.resume) {
       const m = g.match;
-      showMsg('Match resumed', `${m.games[me]}–${m.games[1 - me]}` + (m.tiebreak ? ' · Tiebreak' : ''), 'neutral');
-    } else if (!cfg.drill) showMsg('First to 6', 'Tiebreak at 6–6', 'neutral');
+      showMsg('Match resumed', CT.matchScoreText(m, me) + (m.tiebreak ? ' · Tiebreak' : ''), 'neutral');
+    } else if (!cfg.drill && !cfg.demo) {
+      const f = CT.matchFormat(g.match);
+      if (f === 'tb') showMsg('Tiebreak', 'First to 7, win by 2', 'neutral');
+      else showMsg(f === 'bo3' ? 'Best of 3 sets' : 'First to 6', 'Tiebreak at 6–6', 'neutral');
+    }
   }
 
   function frame(now) {
+    animatePortraits(now);
     // 60 frames a second at most: a 90 or 120 Hz phone would otherwise draw
     // the whole scene up to twice as often for little gain
     if (now < frameDue - 2) { requestAnimationFrame(frame); return; }
@@ -1909,12 +2105,13 @@
     if (loading !== wasLoading) { wasLoading = loading; document.body.classList.toggle('loading3d', !!loading); }
     if (game && (!paused || net) && !(loading && !net) && !(vr && vr.wait && !net) && !(vr && vr.home)) {
       const held = !!(net && net.started && net.lag) && checkLag(now);
-      if (!held) CT.updateGame(game, dt);
+      if (!held && !demoHold()) CT.updateGame(game, dt);
       if (net && net.started) {
         if (net.role === 'host' && now - net.sendT > 50) { net.sendT = now; send({ t: 'st', s: CT.snapshot(game), held }); }
         if (now - net.lastHeard > 6000) { retireMatch('lost'); leaveOnline(false); showMenu('Connection to the other player was lost.'); }
       }
       updateHud();
+      placeGhost();
       if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0) $('msg').hidden = true; }
       if (shotTimer > 0) { shotTimer -= dt; if (shotTimer <= 0) $('shot').hidden = true; }
       showAchievements(now / 1000);
@@ -2098,7 +2295,8 @@
       // the score, and what Quit will do
       const m = game.match, o = 1 - me, name = (side) => (side === me ? 'You' : (net && net.opp && net.opp.name) || game.players[side].ch.name);
       const pts = m.tiebreak || m.points[0] + m.points[1] ? ' · ' + CT.pointLabel(m, me) + '–' + CT.pointLabel(m, o) : '';
-      $('pauseScore').textContent = tut && tut.practice ? `Practice: ${tut.practice.title} · ${tut.made} of ${tut.tried} made` : tut ? `Lesson ${tut.i + 1} of ${LESSONS.length}: ${LESSONS[tut.i].title}` : `${name(me)} ${m.games[me]}–${m.games[o]} ${name(o)}${pts}`;
+      const sc = CT.matchFormat(m) === 'tb' ? ' v ' : ' ' + CT.matchScoreText(m, me) + ' ', tbPts = CT.matchFormat(m) === 'tb' ? ' · Tiebreak' : '';
+      $('pauseScore').textContent = tut && tut.practice ? `Practice: ${tut.practice.title} · ${tut.made} of ${tut.tried} made` : tut ? `Lesson ${tut.i + 1} of ${LESSONS.length}: ${LESSONS[tut.i].title}` : `${name(me)}${sc}${name(o)}${tbPts}${pts}`;
       // this match's numbers so far, you against them, a row per stat
       const t = !tut && tracker && tracker.state().totals, u = t && oppTracker && oppTracker.state().totals;
       $('pauseStats').hidden = !t;
@@ -2192,22 +2390,42 @@
   // a chip-held canvas while another app has the screen, and a lost one
   // draws nothing, so they went blank. Painted again on coming back, when
   // the menu shows, and if the browser restores one)
+  // On the menu the picked character shows its shots: a forehand, a
+  // backhand and a serve, one swing every SHOW_EVERY seconds. The other one
+  // just stands there.
+  const SHOWCASE = ['fh', 'bh', 'serve'], SHOW_EVERY = 1.5, SHOW_SWING = 0.55;
+  const stillMenu = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function portraitPose(id, t) {
+    if (stillMenu || id !== humanChar) return { t, facing: 'front', swing: -1, wing: 'fh', running: false };
+    const k = t / SHOW_EVERY, n = Math.floor(k), f = (k - n) * SHOW_EVERY;
+    const wing = SHOWCASE[((n % 3) + 3) % 3];
+    return { t, facing: 'front', swing: f < SHOW_SWING ? f / SHOW_SWING : -1, wing, running: false };
+  }
   function drawPortraits() {
+    const t = performance.now() / 1000;
     document.querySelectorAll('canvas.portrait').forEach((cv) => {
       // (not while the menu is hidden: it has no size then)
       if (!cv.clientWidth) return;
       if (!cv.dataset.watched) { cv.dataset.watched = '1'; cv.addEventListener('contextrestored', drawPortraits); }
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const w = cv.clientWidth, h = cv.clientHeight;
-      cv.width = w * dpr; cv.height = h * dpr;
+      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
       const ctx = cv.getContext('2d', { willReadFrequently: true });
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      const s = h / 2.35;
+      // (room above the head for the serve's racket)
+      const s = h / 2.9;
       ctx.translate(w / 2, h - 6);
       ctx.scale(s, s);
-      CT.drawCharacter(ctx, cv.dataset.char, { t: performance.now() / 1000, facing: 'front', swing: -1, wing: 'fh', running: false }, 1);
+      CT.drawCharacter(ctx, cv.dataset.char, portraitPose(cv.dataset.char, t), 1);
     });
+  }
+  // the cards' swings run while the menu shows, about 30 times a second
+  let portraitAt = 0;
+  function animatePortraits(now) {
+    if (stillMenu || $('menu').hidden || now - portraitAt < 32) return;
+    portraitAt = now;
+    drawPortraits();
   }
 
   // ---------------- achievements screen ----------------
@@ -2240,7 +2458,8 @@
       if (!e) li.className = 'locked';
       else if (golden) li.className = 'golden';
       const nm = document.createElement('b'); nm.textContent = a.name;
-      const tag = a.pro ? 'Pro' : a.char ? CT.CHARACTERS[a.char].name : '';
+      // (a match format's own version says which format)
+      const tag = [a.pro ? 'Pro' : '', a.char ? CT.CHARACTERS[a.char].name : '', a.fmt ? FORMAT_NAMES[a.fmt] : ''].filter(Boolean).join(' · ');
       if (tag) { const t = document.createElement('i'); t.textContent = tag; nm.append(' ', t); }
       const ds = document.createElement('span'); ds.textContent = a.desc;
       const n = document.createElement('em'); n.textContent = e ? '×' + e.n : 'Locked';
@@ -2262,7 +2481,22 @@
   // Finished matches, newest first, for the same tab as the stats.
   // HIST_PAGE matches a page; switching tab goes back to the first page.
   const RETIRED = { me: 'You left', opp: 'Opponent left', lost: 'Connection lost', replaced: 'New match started' };
+  const LESSON_TIME = 0.82;
+  const FORMAT_NAMES = { tb: 'Tiebreak', set: 'One set', bo3: 'Best of 3' };
+  // what Play starts, under its label
+  const playWhat = () => FORMAT_NAMES[format] + ' · ' + MODE_NAMES[level];
   const MODE_NAMES = { chill: 'Chill', club: 'Club', pro: 'Pro', online: 'Online' };
+  // A history row's score, ours first: a tiebreak match's points, or each
+  // set's games with any tiebreak (older entries: the one set)
+  function historyScore(h) {
+    const ok = (x) => Array.isArray(x) && x.length >= 2;
+    if (h.format === 'tb') {
+      const s = ok(h.sets) && h.sets[0];
+      return s && s.length > 2 ? s[2] + '–' + s[3] : h.score ? h.score.join('–') : h.tiebreak ? h.tiebreak.join('–') : '0–0';
+    }
+    if (ok(h.sets) && h.sets.every(ok)) return h.sets.map((x) => x[0] + '–' + x[1] + (x.length > 2 ? ' (' + x[2] + '–' + x[3] + ')' : '')).join(' ');
+    return h.games[0] + '–' + h.games[1] + (h.tiebreak ? ' (' + h.tiebreak[0] + '–' + h.tiebreak[1] + ')' : '');
+  }
   const HIST_PAGE = 10;
   let histPage = 0, histMode = null;
   function showHistory(mode, page) {
@@ -2285,9 +2519,11 @@
       row.type = 'button';
       row.setAttribute('aria-expanded', 'false');
       const res = document.createElement('b');
-      res.textContent = (h.retired ? 'Retired ' : h.won ? 'Won ' : 'Lost ') + h.games[0] + '–' + h.games[1] + (h.tiebreak ? ' (' + h.tiebreak[0] + '–' + h.tiebreak[1] + ')' : '');
+      res.textContent = (h.retired ? 'Retired ' : h.won ? 'Won ' : 'Lost ') + historyScore(h);
       const lvl = document.createElement('em');
-      lvl.textContent = MODE_NAMES[h.mode] || '';
+      // the level and the kind of match (one set before match formats)
+      const kind = FORMAT_NAMES[h.format] || FORMAT_NAMES.set;
+      lvl.textContent = [MODE_NAMES[h.mode], kind].filter(Boolean).join(' · ');
       row.append(res, lvl);
       const d = new Date(h.at);
       const info = [['Date', isNaN(d) ? '–' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })],
@@ -2313,7 +2549,6 @@
     $('histEmpty').hidden = rows.length > 0;
   }
 
-  const LEVEL_NOTES = { chill: 'Slower ball, and the CPU covers less court.', club: 'Full pace against a steady CPU.', pro: 'Full pace against a CPU that rarely misses.' };
 
   function init() {
     canvas.addEventListener('pointerdown', onDown, { passive: false });
@@ -2338,17 +2573,22 @@
     // closing the trophies or help sheet lands back on the menu
     for (const id of ['trophies', 'help', 'settings', 'practice']) new MutationObserver(reloadIfNewBuild).observe($(id), { attributes: true, attributeFilter: ['hidden'] });
     document.querySelectorAll('.pick').forEach((b) => b.addEventListener('click', () => pickChar(b.dataset.char)));
+    // the chips picked, and what Play will start
+    const litTile = () => {
+      document.querySelectorAll('[data-level]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.level === level)));
+      document.querySelectorAll('[data-format]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.format === format)));
+      $('playWhat').textContent = playWhat();
+    };
     pickLevel = (id) => {
       level = id;
       try { localStorage.setItem('ct.level', id); } catch (e) { /* storage is optional */ }
-      document.querySelectorAll('[data-level]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.level === id)));
-      // (6–6 kept on one line: a narrow phone used to break it after the dash)
-      const at = document.createElement('span');
-      at.className = 'nowrap';
-      at.textContent = '6–6.';
-      $('levelNote').replaceChildren(LEVEL_NOTES[id] + ' One set, tiebreak at ', at);
+      litTile();
     };
-    document.querySelectorAll('[data-level]').forEach((b) => b.addEventListener('click', () => pickLevel(b.dataset.level)));
+    pickFormat = (id) => {
+      format = id;
+      try { localStorage.setItem('ct.format', id); } catch (e) { /* storage is optional */ }
+      litTile();
+    };
     if (installed) document.body.classList.add('installed');
     pickLevel(level);
     document.querySelectorAll('[data-auto]').forEach((b) => b.addEventListener('click', () => setAutoMove(!autoMove)));
@@ -2367,20 +2607,20 @@
     // the setting does nothing where pages can't go full screen (iPhone)
     document.querySelectorAll('[data-full]').forEach((b) => { b.hidden = !canFull; });
     setupInstall();
-    // A saved match would be retired by a new one, so that takes a second tap.
+    // A tile starts that level and format at once. A saved match would be
+    // retired by a new one, so then it takes a second tap.
     $('play').addEventListener('click', () => {
-      const now = performance.now();
-      if (loadSaved() && now - playArmed > 4000) {
-        playArmed = now;
-        armPlay(true);
-        return;
-      }
-      armPlay(false);
+      const b = $('play');
+      if (loadSaved() && armedTile !== b) { armPlay(b); return; }
+      armPlay(null);
       ensureAudio(); startMatch();
     });
+    document.querySelectorAll('[data-level]').forEach((b) => b.addEventListener('click', () => pickLevel(b.dataset.level)));
+    document.querySelectorAll('[data-format]').forEach((b) => b.addEventListener('click', () => pickFormat(b.dataset.format)));
     $('resumeMatch').addEventListener('click', () => { ensureAudio(); resumeMatch(); });
     $('rematch').addEventListener('click', startMatch);
     $('toMenu').addEventListener('click', () => showMenu());
+    $('endTut').addEventListener('click', () => { ensureAudio(); startTutorial(); });
     $('pauseBtn').addEventListener('click', () => setPaused(true));
     document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
     $('camBtn').addEventListener('click', () => setView(view === 'first' ? 'chase' : 'first'));
@@ -2526,6 +2766,9 @@
     document.addEventListener('focusout', () => setTimeout(reloadIfNewBuild, 0));
     pickChar(humanChar);
     showMenu();
+    let demoDone = true;
+    try { demoDone = localStorage.getItem('ct.demo') === '1'; } catch (e) { /* storage is optional */ }
+    if (!seen && !demoDone && !loadSaved() && !new URLSearchParams(location.search).has('menu')) startDemo();
     setZen(zen);
     setFull(fullOn);
     const fontsReady = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();

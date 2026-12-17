@@ -41,6 +41,7 @@
   // changeover), so long rallies leave you tired for the next few points.
   const STAMINA_POINT = 0.3;
   const STAMINA_CHANGEOVER = 0.6;
+  const SET_BREAK_REST = 0.5;   // share of the hard spend a set break gives back
   const STAMINA_STILL = 0.4;     // per second standing still mid-rally
   const STAMINA_SWING = 0.4;     // every shot
   // An online guest's swipe arrives a round trip after they saw the ball, so
@@ -80,7 +81,7 @@
     return {
       side, fwd: fwdOf(side), ch,
       x: 0, y: -fwdOf(side) * ch.home, tx: 0, ty: -fwdOf(side) * ch.home,
-      stamina: 100, cap: 100, run: 0, streak: 0,
+      stamina: 100, cap: 100, run: 0, rest: 0, streak: 0,
       swing: -1, swingWing: 'fh', moving: false, anim: side * 1.7,
       prevRel: null, cross: null, pending: null, plan: null,
       v: 0, dirX: 0, dirY: 0, reactUntil: 0, speedF: 1,
@@ -97,7 +98,7 @@
       control: opts.control || ['human', 'cpu'],
       autoMove: opts.autoMove || [false, false],
       ball: CT.makeBall(),
-      match: opts.resume ? opts.resume.match : CT.createMatch(opts.firstServer != null ? opts.firstServer : 0),
+      match: opts.resume ? opts.resume.match : CT.createMatch(opts.firstServer != null ? opts.firstServer : 0, opts.format),
       phase: 'preServe',
       phaseWall: 0,
       peakT: null,
@@ -150,9 +151,11 @@
       // The cap (the striped hard spend) is worked out from the metres run
       // each step, so the run comes back too or the next step undoes it.
       // (A save from before the run was kept: take it from the cap.)
-      r.stamina.forEach(([st, cap, run], i) => {
+      // (and the metres the set breaks gave back: none before best of 3)
+      r.stamina.forEach(([st, cap, run, rest], i) => {
         const p = g.players[i];
         p.stamina = st; p.cap = cap; p.run = run !== undefined ? run : (100 - cap) / p.ch.capDrain;
+        p.rest = rest !== undefined ? rest : 0;
       });
       g.scout = r.scout;
       g.lastGames = r.lastGames;
@@ -165,7 +168,7 @@
   function saveState(g) {
     return {
       match: JSON.parse(JSON.stringify(g.match)),
-      stamina: g.players.map((p) => [p.stamina, p.cap, p.run]),
+      stamina: g.players.map((p) => [p.stamina, p.cap, p.run, p.rest]),
       scout: JSON.parse(JSON.stringify(g.scout)),
       lastGames: g.lastGames,
     };
@@ -184,9 +187,16 @@
     if (!m || typeof m !== 'object' || m.over !== false) return false;
     if (!pair(m.games, (v) => int(v, 0, 7)) || !pair(m.points, (v) => int(v, 0, 999))) return false;
     if (!int(m.server, 0, 1) || !int(m.tbFirstServer, 0, 1) || typeof m.tiebreak !== 'boolean' || !Array.isArray(m.log)) return false;
-    // [stamina, cap, metres run] (older saves: no run)
-    const legs = (p) => Array.isArray(p) && (p.length === 2 || p.length === 3) && pair(p.slice(0, 2), (v) => Number.isFinite(v) && v >= 0 && v <= 100) &&
-      (p.length === 2 || (Number.isFinite(p[2]) && p[2] >= 0));
+    // (saves from before match formats have none of these: one set)
+    if (m.format !== undefined && !CT.MATCH_FORMATS.includes(m.format)) return false;
+    const toWin = m.format === 'bo3' ? 2 : 1;
+    if (m.sets !== undefined && !pair(m.sets, (v) => int(v, 0, toWin - 1))) return false;
+    if (m.setLog !== undefined && !(Array.isArray(m.setLog) && m.setLog.length === (m.sets ? m.sets[0] + m.sets[1] : 0) &&
+      m.setLog.every((x) => Array.isArray(x) && (x.length === 2 || x.length === 4) && x.every((v) => int(v, 0, 999))))) return false;
+    // [stamina, cap, metres run, metres given back by set breaks] (older
+    // saves: no run, or no set breaks)
+    const legs = (p) => Array.isArray(p) && p.length >= 2 && p.length <= 4 && pair(p.slice(0, 2), (v) => Number.isFinite(v) && v >= 0 && v <= 100) &&
+      p.slice(2).every((v) => Number.isFinite(v) && v >= 0) && (p.length < 4 || p[3] <= p[2]);
     if (!pair(s.game.stamina, legs)) return false;
     if (!pair(s.game.scout, (sc) => !!sc && wing(sc.fh) && wing(sc.bh) && Number.isFinite(sc.points) && Number.isFinite(sc.net))) return false;
     return s.game.lastGames == null || Number.isFinite(s.game.lastGames);
@@ -225,9 +235,21 @@
     // A short breather between points; a proper rest at the changeover
     // (after every odd game). Never above the cap. This is all the rest there
     // is between points: standing around before serving doesn't add to it.
-    const gamesPlayed = m.games[0] + m.games[1];
-    const changeover = gamesPlayed !== g.lastGames && gamesPlayed % 2 === 1;
+    // (games counted over the whole match; a set break is a rest too, and in
+    // a tiebreak the players change ends after every six points)
+    const setGames = m.games[0] + m.games[1];
+    const gamesPlayed = (m.setLog || []).reduce((n, s) => n + s[0] + s[1], 0) + setGames;
+    const tbPts = m.tiebreak ? m.points[0] + m.points[1] : 0;
+    const newSet = gamesPlayed !== g.lastGames && setGames === 0 && !fresh;
+    const changeover = (gamesPlayed !== g.lastGames && setGames % 2 === 1) || newSet || (tbPts > 0 && tbPts % 6 === 0);
     g.lastGames = gamesPlayed;
+    // The set break gives back half of the hard spend (the striped cap) run
+    // up so far: without it, the third set of a best of 3 was played on the
+    // 45% floor.
+    if (newSet) for (const p of g.players) {
+      p.rest += (p.run - p.rest) * SET_BREAK_REST;
+      p.cap = Math.max(45, 100 - (p.run - p.rest) * p.ch.capDrain);
+    }
     for (const p of g.players) {
       p.tx = p.x; p.ty = p.y; p.swing = -1; p.pending = null; p.plan = null;
       p.cross = null; p.prevRel = null; p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null;
@@ -287,7 +309,8 @@
     emit(g, 'serveReady', { server: g.server, first: true });
   }
 
-  // The ball machine feeds an easy ball to the player's `wing` side: a
+  // The ball machine feeds an easy ball to the player's `wing` side (out
+  // wide with drill.far, so the player has to run to it): a
   // groundstroke by default, a ball to volley out of the air (feed 'volley'),
   // or a short lob to smash (feed 'smash'). (Both reach a player at the net
   // at the right height: about waist high, and about 2.7 m.)
@@ -310,7 +333,8 @@
     g.phase = 'rally';
     let input;
     if (!vary) {
-      const landX = clamp(P.x + side * 0.9, -3, 3);
+      // (drill.far: out wide, past the player's reach, to run for)
+      const landX = g.drill.far ? side * 3.3 : clamp(P.x + side * 0.9, -3, 3);
       input = feed === 'volley' ? { aim: 0, landX, pace: 0.2, spinDir: 1, curve: 0, depth: 0.45, clear: 0.6 }
         : feed === 'smash' ? { aim: 0, landX: P.x, pace: 0, spinDir: 1, curve: 0, depth: 0.32, lob: true }
         : { aim: 0, landX, pace: 0.2, spinDir: 1, curve: 0, depth: 0.75, clear: 0.6 };
@@ -989,7 +1013,10 @@
   function scoreMood(g, c) {
     const m = g.match, s = c.side, o = 1 - s;
     let mood = clamp((m.games[o] - m.games[s]) * 0.25, -0.5, 0.5);
-    if (!m.tiebreak) {
+    // (a set down: more; in a tiebreak, the points are what's at stake)
+    if (m.sets) mood += clamp((m.sets[o] - m.sets[s]) * 0.25, -0.25, 0.25);
+    if (m.tiebreak) mood += clamp((m.points[o] - m.points[s]) * 0.1, -0.4, 0.4);
+    else {
       if (m.points[s] >= 3 && m.points[s] - m.points[o] >= 2) mood -= 0.4;
       if (m.points[o] >= 3 && m.points[o] - m.points[s] >= 2) mood += 0.4;
     }
@@ -1236,7 +1263,13 @@
   function pointTo(g, w, text, detail) {
     if (g.phase === 'pointOver' || g.phase === 'matchOver') return;
     // (a feed that misses the court doesn't count either way)
-    if (g.drill) { drillEnd(g, g.ball.lastHitter === 1 && w === 0 ? null : w === 0, w === 0 ? text : 'Missed'); return; }
+    // (our own shot that missed says how: 'Net' or 'Out', and where it landed;
+    // a ball we never hit back is 'Missed')
+    if (g.drill) {
+      const ours = g.ball.lastHitter === 0;
+      drillEnd(g, !ours && w === 0 ? null : w === 0, w === 0 || ours ? text : 'Missed', ours && w !== 0 ? g.ball.pos : null);
+      return;
+    }
     g.held = null;
     // an unforced miss counts against the wing it was hit with
     const ls = g.lastShot, sc = g.scout;
@@ -1252,6 +1285,7 @@
     g.phaseWall = 0;
     for (const p of g.players) p.pending = null;
     emit(g, 'point', { winner: w, text, detail, result: res, server: g.server, shots: g.shots, tiebreak, games: g.match.games.slice(), points: g.match.points.slice(),
+      format: CT.matchFormat(g.match), setLog: (g.match.setLog || []).map((x) => x.slice()),
       matchPoint, lineM: g.lineM, parked: g.players.map((p) => !!p.parked), run: g.players.map((p) => p.run) });
   }
 
@@ -1346,7 +1380,7 @@
         if (g.phase === 'rally') {
           p.run += step;
           p.stamina = Math.max(0, p.stamina - step * p.ch.drain);
-          p.cap = Math.max(45, 100 - p.run * p.ch.capDrain);
+          p.cap = Math.max(45, 100 - (p.run - p.rest) * p.ch.capDrain);
           p.stamina = Math.min(p.stamina, p.cap);
         }
       } else {
@@ -1644,9 +1678,12 @@
   // (patterns, learning your game, touch shots, the score). Tuned with `npm run sim` so a
   // loose player beats Chill, an average one usually beats Club, and Pro
   // takes sharp timing.
+  // Chill and Club differ from Pro in how well the CPU plays; the game's
+  // clock is full speed at Club and 90% at Chill (Rahul, 2026-12-17: it was
+  // 75% / 88%, and Club's CPU also hit at 86% pace, 88% depth).
   CT.CPU_LEVELS = {
-    chill: { timeScale: 0.75, err: 1.9, react: 0.36, cover: 0.1, speed: 0.8, pace: 1, depth: 1, attack: 0, smart: 0.15 },
-    club: { timeScale: 0.88, err: 1.75, react: 0.26, cover: 0.2, speed: 0.9, pace: 0.86, depth: 0.88, attack: 0.15, smart: 0.55 },
+    chill: { timeScale: 0.9, err: 1.9, react: 0.36, cover: 0.1, speed: 0.8, pace: 1, depth: 1, attack: 0, smart: 0.15 },
+    club: { timeScale: 1, err: 1.75, react: 0.26, cover: 0.2, speed: 0.9, pace: 1, depth: 1, attack: 0.15, smart: 0.55 },
     pro: { timeScale: 1, err: 1.3, errFast: 1.1, react: 0.14, cover: 0.38, speed: 1, pace: 1, depth: 1, attack: 0.3, smart: 1 },
   };
   CT.levelOpts = (level) => {
@@ -1676,6 +1713,7 @@
   CT.requestToss = requestToss;
   CT.requestSwipe = requestSwipe;
   CT.incomingInfo = incomingInfo;
+  CT.swingLead = swingLead;
   CT.landingFor = landingFor;
   CT.fwdOf = fwdOf;
   CT.viewAim = viewAim;
