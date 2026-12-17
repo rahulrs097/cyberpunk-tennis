@@ -4,7 +4,8 @@
 (function () {
   const CT = (window.CT = window.CT || {});
 
-  // `pro`: only counts against the Pro CPU. `char`: only counts playing that
+  // `fmt`: one of the match format's own versions ('tb', 'set' or 'bo3'; the
+  // plain id is the one-set one, as before formats). `pro`: only counts against the Pro CPU. `char`: only counts playing that
   // character. `common` ones only go up on the billboard the first time.
   const ACHIEVEMENTS = [
     { id: 'ace', name: 'Ace', desc: 'Serve an ace', common: true },
@@ -13,26 +14,41 @@
     { id: 'break', name: 'Breaker', desc: 'Win a game on your opponent\'s serve', common: true },
     { id: 'rocket', name: 'Rocket Serve', desc: 'Serve at 200 km/h or faster' },
     { id: 'marathon', name: 'Marathon', desc: 'Win a rally of 20 shots or more' },
-    { id: 'match', name: 'Match Won', desc: 'Win a match' },
+    { id: 'match', name: 'Match Won', desc: 'Win a one-set match', fmt: 'set' },
+    { id: 'matchTb', name: 'Match Won', desc: 'Win a tiebreak match', fmt: 'tb' },
+    { id: 'matchBo3', name: 'Match Won', desc: 'Win a best-of-3 match', fmt: 'bo3' },
     { id: 'tiebreak', name: 'Ice Cold', desc: 'Win a match in the tiebreak' },
-    { id: 'comeback', name: 'Comeback', desc: 'Win a match after trailing by three games' },
-    { id: 'noLove', name: 'No Love', desc: 'Win a match and score in every game' },
+    { id: 'comeback', name: 'Comeback', desc: 'Win a one-set match after trailing by three games', fmt: 'set' },
+    { id: 'comebackBo3', name: 'Comeback', desc: 'Win a best-of-3 match after losing the first set', fmt: 'bo3' },
+    { id: 'noLove', name: 'No Love', desc: 'Win a one-set match and score in every game', fmt: 'set' },
+    { id: 'noLoveBo3', name: 'No Love', desc: 'Win a best-of-3 match and score in every game', fmt: 'bo3' },
     { id: 'tetraAce', name: 'Tetra Ace', desc: 'Serve four aces in one game', pro: true },
     { id: 'pentaAce', name: 'Penta Ace', desc: 'Serve five aces in one game', pro: true },
-    { id: 'breadstick', name: 'Breadstick', desc: 'Win a match 6–1', pro: true },
-    { id: 'bagel', name: 'Bagel', desc: 'Win a match 6–0', pro: true },
-    { id: 'proChampion', name: 'Pro Champion', desc: 'Win a match on Pro', pro: true },
+    { id: 'breadstick', name: 'Breadstick', desc: 'Win a set 6–1', pro: true },
+    { id: 'bagel', name: 'Bagel', desc: 'Win a set 6–0', pro: true },
+    { id: 'bakery', name: 'Bakery', desc: 'Win a set 6–0 and another 6–1 in one best-of-3 match', pro: true, fmt: 'bo3' },
+    { id: 'proChampion', name: 'Pro Champion', desc: 'Win a one-set match on Pro', pro: true, fmt: 'set' },
+    { id: 'proChampionTb', name: 'Pro Champion', desc: 'Win a tiebreak match on Pro', pro: true, fmt: 'tb' },
+    { id: 'proChampionBo3', name: 'Pro Champion', desc: 'Win a best-of-3 match on Pro', pro: true, fmt: 'bo3' },
     { id: 'paint', name: 'Painting the Lines', desc: 'Hit a winner or an ace that lands on the line' },
     { id: 'saveMP', name: 'Escape Artist', desc: 'Save a match point and go on to win the match' },
     { id: 'parking', name: 'Parallel Parking', desc: 'Make your opponent run past the yellow line into the parking bays' },
-    { id: 'clinical', name: 'Clinical', desc: 'Win a match with only 24 points won' },
+    { id: 'clinical', name: 'Clinical', desc: 'Win a one-set match with only 24 points won', fmt: 'set' },
+    { id: 'clinicalTb', name: 'Clinical', desc: 'Win a tiebreak match with only 7 points won', fmt: 'tb' },
+    { id: 'clinicalBo3', name: 'Clinical', desc: 'Win a best-of-3 match with only 48 points won', fmt: 'bo3' },
     { id: 'tentacle', name: 'The Tentacle', desc: 'Hit a winner from outside the court, past the sideline', char: 'octopus' },
     { id: 'thought', name: 'The Thought', desc: 'Hit a forehand, a backhand, a volley and a smash in one rally, and win it with a winner', char: 'philosopher' },
     { id: 'lobBack', name: 'I Lob You Too', desc: 'Lob a lob back for a winner' },
-    { id: 'demolition', name: 'Demolition', desc: 'Hit 25 winners in one match', pro: true },
-    { id: 'machine', name: 'The Machine', desc: 'Win a match without an unforced error', pro: true },
+    { id: 'demolition', name: 'Demolition', desc: 'Hit 25 winners in a one-set match', pro: true, fmt: 'set' },
+    { id: 'demolitionTb', name: 'Demolition', desc: 'Hit 7 winners in a tiebreak match', pro: true, fmt: 'tb' },
+    { id: 'demolitionBo3', name: 'Demolition', desc: 'Hit 50 winners in a best-of-3 match', pro: true, fmt: 'bo3' },
+    { id: 'machine', name: 'The Machine', desc: 'Win a one-set match without an unforced error', pro: true, fmt: 'set' },
+    { id: 'machineTb', name: 'The Machine', desc: 'Win a tiebreak match without an unforced error', pro: true, fmt: 'tb' },
+    { id: 'machineBo3', name: 'The Machine', desc: 'Win a best-of-3 match without an unforced error', pro: true, fmt: 'bo3' },
     { id: 'servebot', name: 'Servebot', desc: 'Win a match with more than half your serves unreturned', pro: true },
-    { id: 'limit', name: 'Pushed to the Limit', desc: 'Win a match without a single winner or ace', pro: true },
+    { id: 'limit', name: 'Pushed to the Limit', desc: 'Win a one-set match without a single winner or ace', pro: true, fmt: 'set' },
+    { id: 'limitTb', name: 'Pushed to the Limit', desc: 'Win a tiebreak match without a single winner or ace', pro: true, fmt: 'tb' },
+    { id: 'limitBo3', name: 'Pushed to the Limit', desc: 'Win a best-of-3 match without a single winner or ace', pro: true, fmt: 'bo3' },
     { id: 'goldenSet', name: 'Golden Set', desc: 'Win a match without losing a single point', pro: true },
   ];
   const BY_ID = Object.fromEntries(ACHIEVEMENTS.map((a) => [a.id, a]));
@@ -40,7 +56,11 @@
   // a bounce that keeps no more than this much of the ball (m) inside the
   // line's outer edge is on the line (the same as the billboard's close call)
   const ON_LINE = 0.05;
-  const DEMOLITION = 25;  // winners in one match
+  // winners in one match, by format
+  const DEMOLITION = { tb: 7, set: 25, bo3: 50 };
+  // an achievement's version for match format `f`
+  const SUFFIX = { tb: 'Tb', set: '', bo3: 'Bo3' };
+  const forFmt = (id, f) => id + SUFFIX[f];
   const ROCKET = 200;   // km/h: only a perfect full-pace serve on fresh legs gets there
 
   // Follows `side` through one match. mode: the CPU level id, or 'online'.
@@ -64,6 +84,7 @@
     let lostPoint = false;
     let maxBehind = 0;
     let savedMP = false;           // won a point that was their match point
+    let baked = [false, false];    // won a set 6–0, won a set 6–1 (Pro, this match)
     // our last serve's speed: it only counts (fastest serve, rocket) once
     // it has landed in, i.e. they returned it or the point was played out
     let serveKmh = 0;
@@ -86,10 +107,11 @@
     if (saved) {
       ({ aces, won, everyGame, lostPoint, maxBehind } = saved);
       savedMP = !!saved.savedMP;
+      if (Array.isArray(saved.baked)) baked = [!!saved.baked[0], !!saved.baked[1]];
       servePts = saved.servePts || 0; unreturned = saved.unreturned || 0;
       if (saved.totals) for (const k in totals) if (typeof saved.totals[k] === 'number') totals[k] = saved.totals[k];
     }
-    const state = () => ({ aces, won: won.slice(), everyGame, lostPoint, maxBehind, savedMP, servePts, unreturned, totals: { ...totals } });
+    const state = () => ({ aces, won: won.slice(), everyGame, lostPoint, maxBehind, savedMP, baked: baked.slice(), servePts, unreturned, totals: { ...totals } });
     function out(got, stats, best, over) {
       for (const k in stats) if (k in totals) totals[k] += stats[k];
       for (const k in best) if (k in totals) totals[k] = Math.max(totals[k], best[k]);
@@ -122,7 +144,8 @@
         // (if they put the return in, we'd have had to hit again)
         if (mine && oppHits <= 1) unreturned++;
       }
-      if (stats.winners && totals.winners + 1 === DEMOLITION) got.add('demolition');
+      const fmt = d.format || 'set';
+      if (stats.winners && totals.winners + 1 === DEMOLITION[fmt]) got.add(forFmt('demolition', fmt));
       if (mine && (d.text === 'Winner' || d.text === 'Ace') && d.lineM != null && d.lineM <= 0 && d.lineM >= -ON_LINE) got.add('paint');
       if (mine && d.matchPoint && d.matchPoint[opp]) savedMP = true;
       // (a missed serve is a fault; the second one counts as a double fault)
@@ -154,6 +177,17 @@
         won = [0, 0];
         aces = 0;
       }
+      // a set just won 6–0 or 6–1 (not in a tiebreak match): the set's
+      // score is the last in setLog (an old event without one: the games)
+      if (!tbOnly && (d.result === 'set' || end)) {
+        const last = d.setLog && d.setLog.length ? d.setLog[d.setLog.length - 1] : d.games || [0, 0];
+        if (last[side] === 6 && last[opp] <= 1) {
+          const k = last[opp];
+          got.add(k ? 'breadstick' : 'bagel');
+          baked[k] = true;
+          if (fmt === 'bo3' && baked[0] && baked[1]) got.add('bakery');
+        }
+      }
       if (d.games) maxBehind = Math.max(maxBehind, d.games[opp] - d.games[side]);
       let over = null;
       if (end) {
@@ -162,26 +196,26 @@
         const sets = (d.setLog || [[g[0], g[1]]]).map((x) => (x.length > 2 ? [x[side], x[opp], x[2 + side], x[2 + opp]] : [x[side], x[opp]]));
         over = { won: mine, games: [g[side], g[opp]], tiebreak: d.tiebreak ? [p[side], p[opp]] : null, format: d.format || 'set', sets };
         if (mine) {
-          ['match', 'proChampion'].forEach((id) => got.add(id));
+          ['match', 'proChampion'].forEach((id) => got.add(forFmt(id, fmt)));
           // (in a tiebreak match every win is in the tiebreak, and there are
           // no games to score in or count)
           if (d.tiebreak && !tbOnly) got.add('tiebreak');
-          if (maxBehind >= 3) got.add('comeback');
+          // (one set: three games down; best of 3: the first set lost)
+          if (fmt === 'set' && maxBehind >= 3) got.add('comeback');
+          if (fmt === 'bo3' && sets[0][0] < sets[0][1]) got.add('comebackBo3');
           // (once a match, however many match points were saved)
           if (savedMP) got.add('saveMP');
-          // (best of 3: every set 6–0, or 6–1 and 6–0 at worst)
-          if (sets.every((x) => x[0] === 6 && x[1] === 0)) got.add('bagel');
-          else if (sets.every((x) => x[0] === 6 && x[1] <= 1)) got.add('breadstick');
-          if (everyGame && !tbOnly) got.add('noLove');
+          if (everyGame && !tbOnly) got.add(forFmt('noLove', fmt));
           if (!lostPoint) got.add('goldenSet');
           // the fewest points a match can be won with: every game won with
-          // exactly four points, and none at all in the games lost
+          // exactly four points, and none at all in the games lost (a
+          // tiebreak match: seven)
           const setsWon = sets.filter((x) => x[0] > x[1]).length;
-          if (!tbOnly && totals.points + (stats.points || 0) === 24 * setsWon) got.add('clinical');
+          if (totals.points + (stats.points || 0) === (tbOnly ? 7 : 24 * setsWon)) got.add(forFmt('clinical', fmt));
           // (this point's stats aren't in totals yet)
           const sum = (k) => totals[k] + (stats[k] || 0);
-          if (sum('unforcedErrors') === 0) got.add('machine');
-          if (sum('winners') === 0 && sum('aces') === 0) got.add('limit');
+          if (sum('unforcedErrors') === 0) got.add(forFmt('machine', fmt));
+          if (sum('winners') === 0 && sum('aces') === 0) got.add(forFmt('limit', fmt));
           if (unreturned * 2 > servePts) got.add('servebot');
         }
       }
