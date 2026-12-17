@@ -278,8 +278,10 @@
     min-width: 0; min-height: 52px;
   }
   .pick[aria-pressed="true"] { border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan), 0 0 22px rgba(37,217,255,0.25); }
-  .pick .portrait { width: 30px; height: 48px; display: block; flex: none; }
+  .pick .portrait { width: 40px; height: 64px; display: block; flex: none; }
   .pick .nm { font-family: var(--display); font-weight: 700; font-size: clamp(11px, 3.3vw, 14px); text-transform: uppercase; letter-spacing: 0.02em; white-space: nowrap; }
+  .pick .txt { display: grid; gap: 2px; min-width: 0; }
+  .pick .af { font-size: 12px; line-height: 1.3; color: var(--muted); }
   /* the one-tap match grid (Lichess's quick pairing, for tennis) */
   .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .tiles.two { grid-template-columns: 1fr 1fr; }
@@ -483,8 +485,8 @@
     <button class="start" id="tutBtn" hidden><i class="ico" aria-hidden="true">↑</i><div><b>Learn the swipe</b><span>11 short drills, a few minutes</span></div><em>Start here</em></button>
     <!-- you, and the court: small, a tap to switch -->
     <div class="picks">
-      <button class="pick" data-char="octopus" aria-pressed="false"><canvas class="portrait" data-char="octopus"></canvas><span class="nm">Octopus</span></button>
-      <button class="pick" data-char="philosopher" aria-pressed="true"><canvas class="portrait" data-char="philosopher"></canvas><span class="nm">Philosopher</span></button>
+      <button class="pick" data-char="octopus" aria-pressed="false"><canvas class="portrait" data-char="octopus"></canvas><span class="txt"><span class="nm">Octopus</span><span class="af">Deep defender, longest reach</span></span></button>
+      <button class="pick" data-char="philosopher" aria-pressed="true"><canvas class="portrait" data-char="philosopher"></canvas><span class="txt"><span class="nm">Philosopher</span><span class="af">Topspin attacker, quickest feet</span></span></button>
     </div>
     <button class="pill" id="courtPill" aria-label="Change court">Court: Rain 3D</button>
     <button class="btn primary" id="resumeMatch" hidden>Resume match<small id="resumeScore"></small></button>
