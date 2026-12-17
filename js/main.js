@@ -214,8 +214,40 @@
     $('practice').scrollTop = 0;
   }
 
+  // A brand-new player lands straight in one guided point against Chill
+  // (the hand shows each swipe), then picks: the tutorial, a tiebreak or the
+  // menu. Only ever once ('ct.demo'); nothing is saved or counted.
+  let demo = false;
+  function startDemo() {
+    me = 0;
+    tut = null;
+    demo = true;
+    canSave = false;
+    try { localStorage.setItem('ct.demo', '1'); } catch (e) { /* storage is optional */ }
+    const cpuChar = humanChar === 'octopus' ? 'philosopher' : 'octopus';
+    beginMatch({ p0: humanChar, p1: cpuChar, control: ['human', 'cpu'], autoMove: [true, false], firstServer: 0, format: 'tb',
+      ...CT.levelOpts('chill'), timeScale: LESSON_TIME, demo: true });
+    showMsg('Your serve', 'Tap to toss the ball, then swipe up', 'neutral');
+  }
+  function demoOver(youWon) {
+    demo = false;
+    setGhost(null); setHint('');
+    $('endTitle').textContent = youWon ? 'Nice point!' : 'Good try';
+    $('endScore').textContent = '';
+    $('endStats').hidden = true;
+    document.body.classList.add('ended');
+    $('end').classList.toggle('lost', !youWon);
+    $('endNote').textContent = 'That\'s the game. Learn every shot in the tutorial, or play a tiebreak against the CPU.';
+    $('endNote').hidden = false;
+    $('rematch').textContent = 'Play a tiebreak';
+    $('endTut').hidden = false;
+    $('end').hidden = false;
+    leaveFullscreen();
+  }
+
   function startTutorial() {
     me = 0;
+    demo = false;
     tut = { i: 0, done: 0 };
     runLesson();
   }
@@ -587,7 +619,7 @@
     el.querySelector('.sub').textContent = sub || '';
     el.dataset.tone = tone || 'neutral';
     // in a lesson it sits low, by the player, where the eyes are
-    el.classList.toggle('low', !!tut);
+    el.classList.toggle('low', !!tut || demo);
     el.hidden = false;
     el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
     msgTimer = 1.6;
@@ -760,6 +792,10 @@
     const humanServing = game.server === me;
     // new players, and the tutorial's serve lesson, get the gesture shown
     const coach = (!seen && !tut) || (tut && lesson().serve);
+    // the first point: the hand on every ball coming to you as well
+    if (demo && game.phase === 'rally' && game.ball.lastHitter !== me && game.ball.lastHitter >= 0) {
+      setGhost('up'); setHint('Swipe up as the ring around the ball closes'); return;
+    }
     if (tut && !lesson().serve) setGhost(tut.ghost ? lesson().swipe : null);
     else setGhost(coach && humanServing && game.control[me] === 'human' ? (game.phase === 'preServe' ? 'tap' : game.phase === 'toss' ? 'swipe' : null) : null);
     if (tut) { setHint(lesson().hint); return; }
@@ -845,6 +881,8 @@
     track(type, d);
     if (type === 'point' && canSave) saveMatch();
     if (type === 'hit') {
+      // the first point: say it big as each ball comes back to you
+      if (demo && d.side !== me) showMsg('Swipe up', 'As the ring around the ball closes', 'neutral');
       lineCallShown = false;
       rallyShots = d.kind === 'serve' ? 1 : rallyShots + 1;
       lastHit = d;
@@ -878,6 +916,16 @@
     } else if (type === 'point') {
       if (tut) { onDrill({ ok: d.winner === me, text: d.winner === me ? 'Point' : d.text }); updateHud(); return; }
       const youWon = d.winner === me;
+      if (demo) {
+        CT.stopGame(game);
+        setGhost(null); setHint('');
+        showMsg(d.text, youWon ? 'Your point' : names[d.winner] + ' wins the point', youWon ? 'good' : 'bad');
+        realSfx(youWon ? 'won' : 'lost', d);
+        stormPoint(d);
+        const g = game;
+        setTimeout(() => { if (game === g && !tut) demoOver(youWon); }, 1800);
+        return;
+      }
       let sub = names[d.winner] + ' wins the point';
       if (d.result === 'game') sub = names[d.winner] + ' takes the game';
       if (d.result === 'set') sub = names[d.winner] + ' takes the set ' + (game ? CT.setScores(game.match, d.winner).slice(-2)[0].slice(0, 2).join('–') : '');
@@ -1803,6 +1851,7 @@
   function showMenu(note, keepVR) {
     // (only ever a line of text: a tap event handed in by mistake shows nothing)
     if (typeof note !== 'string') note = '';
+    demo = false;
     $('menuNote').textContent = note;
     $('menuNote').hidden = !note;
     requestAnimationFrame(drawPortraits);
@@ -1951,6 +2000,7 @@
     if (typeof lv !== 'string') lv = level;
     me = 0;
     tut = null;
+    demo = false;
     retireSaved();
     clearSaved();
     savedLevel = lv;
@@ -1979,7 +2029,7 @@
     // events fired while the game is being built are ignored; the HUD is
     // refreshed below once it exists. The host also forwards every event.
     let g = null;
-    tracker = tut || cfg.drill ? null : CT.createAchievementTracker(me, net ? 'online' : cfg.mode || level, cfg.trackerState, cfg['p' + me]);
+    tracker = tut || cfg.drill || cfg.demo ? null : CT.createAchievementTracker(me, net ? 'online' : cfg.mode || level, cfg.trackerState, cfg['p' + me]);
     oppTracker = tracker && CT.createAchievementTracker(1 - me, tracker.mode, cfg.oppTrackerState, cfg['p' + (1 - me)]);
     achQueue = []; achNew = [];
     g = CT.createGame({ ...cfg, firstServer: cfg.firstServer === 1 ? 1 : 0, onEvent: (t, d) => {
@@ -1990,6 +2040,7 @@
     game = g;
     $('menu').hidden = true;
     $('end').hidden = true;
+    $('endTut').hidden = true;
     document.body.classList.remove('ended');
     $('pauseMenu').hidden = true;
     paused = false;
@@ -2000,7 +2051,7 @@
     if (cfg.resume) {
       const m = g.match;
       showMsg('Match resumed', CT.matchScoreText(m, me) + (m.tiebreak ? ' · Tiebreak' : ''), 'neutral');
-    } else if (!cfg.drill) {
+    } else if (!cfg.drill && !cfg.demo) {
       const f = CT.matchFormat(g.match);
       if (f === 'tb') showMsg('Tiebreak', 'First to 7, win by 2', 'neutral');
       else showMsg(f === 'bo3' ? 'Best of 3 sets' : 'First to 6', 'Tiebreak at 6–6', 'neutral');
@@ -2543,6 +2594,7 @@
     $('resumeMatch').addEventListener('click', () => { ensureAudio(); resumeMatch(); });
     $('rematch').addEventListener('click', startMatch);
     $('toMenu').addEventListener('click', () => showMenu());
+    $('endTut').addEventListener('click', () => { ensureAudio(); startTutorial(); });
     $('pauseBtn').addEventListener('click', () => setPaused(true));
     document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
     $('camBtn').addEventListener('click', () => setView(view === 'first' ? 'chase' : 'first'));
@@ -2688,6 +2740,9 @@
     document.addEventListener('focusout', () => setTimeout(reloadIfNewBuild, 0));
     pickChar(humanChar);
     showMenu();
+    let demoDone = true;
+    try { demoDone = localStorage.getItem('ct.demo') === '1'; } catch (e) { /* storage is optional */ }
+    if (!seen && !demoDone && !loadSaved() && !new URLSearchParams(location.search).has('menu')) startDemo();
     setZen(zen);
     setFull(fullOn);
     const fontsReady = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
