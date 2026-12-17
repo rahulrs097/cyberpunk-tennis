@@ -221,8 +221,9 @@
     tut.done = 0;
     const chars = { p0: humanChar, p1: humanChar === 'octopus' ? 'philosopher' : 'octopus' };
     // the last lesson is a real point against the easiest CPU
-    if (L.rally) beginMatch({ ...chars, control: ['human', 'cpu'], autoMove: [autoMove, false], ...CT.levelOpts('chill') });
-    else beginMatch({ ...chars, timeScale: CT.CPU_LEVELS.chill.timeScale, control: ['human', 'feeder'], autoMove: [autoMove, false],
+    // (lessons and practice keep the old slow 75% clock, slower than Chill's)
+    if (L.rally) beginMatch({ ...chars, control: ['human', 'cpu'], autoMove: [autoMove, false], ...CT.levelOpts('chill'), timeScale: LESSON_TIME });
+    else beginMatch({ ...chars, timeScale: LESSON_TIME, control: ['human', 'feeder'], autoMove: [autoMove, false],
       drill: { serve: !!L.serve, wing: L.wing, feed: L.feed, reps: 0, vary: !!tut.practice } });
     showMsg(L.title, L.intro, 'neutral');
   }
@@ -2308,6 +2309,7 @@
   // Finished matches, newest first, for the same tab as the stats.
   // HIST_PAGE matches a page; switching tab goes back to the first page.
   const RETIRED = { me: 'You left', opp: 'Opponent left', lost: 'Connection lost', replaced: 'New match started' };
+  const LESSON_TIME = 0.75;
   const FORMAT_NAMES = { tb: 'Tiebreak', set: 'One set', bo3: 'Best of 3' };
   // what Play starts, under its label
   const playWhat = () => FORMAT_NAMES[format] + ' · ' + MODE_NAMES[level];
