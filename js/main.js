@@ -2079,8 +2079,8 @@
     tr(['', 'You', them], true);
     for (const r of rows) tr(r[2] === undefined ? r.slice(0, 2) : r);
   }
-  // metres run in rallies, as 850 m or 1.25 km
-  const metres = (v) => (!v ? '–' : v < 1000 ? Math.round(v) + ' m' : (v / 1000).toFixed(2) + ' km');
+  // metres run in rallies, always in metres (Rahul: no km)
+  const metres = (v) => (!v ? '–' : Math.round(v) + ' m');
   // one match's rows (t: your totals, u: theirs, if known)
   function matchStatRows(t, u) {
     const them = (k, f) => (u ? (f ? f(u[k]) : u[k] || 0) : '–');
