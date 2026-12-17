@@ -297,6 +297,8 @@
   .tile.armed { border-color: var(--pink); box-shadow: 0 0 0 1px var(--pink), 0 0 22px rgba(255,63,180,0.45); }
   .tile.armed span { color: var(--pink); }
   .tile-note { text-align: center; font-size: 13px; }
+  /* online sits apart from the CPU block: a gap and a thin rule above it */
+  .online-label { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
   #play { flex: 0 0 auto; min-height: 76px; font-size: 26px; letter-spacing: 0.08em; }
   #play small { font-family: var(--ui); font-weight: 600; font-size: 14px; letter-spacing: 0.06em; text-transform: uppercase; color: #14001a; opacity: 0.75; }
   #play.armed { background: var(--gold); border-color: var(--gold); }
@@ -503,7 +505,7 @@
       <button data-format="bo3" aria-pressed="false">Best of 3</button>
     </div>
     <p class="lede tile-note" id="playNote" hidden></p>
-    <div class="label">Play online</div>
+    <div class="label online-label">Play online</div>
     <div class="tiles two">
       <button class="tile" id="quickBtn"><b>Quick match</b><span>Anyone who's looking</span></button>
       <button class="tile" id="friendBtn"><b>Play a friend</b><span>Create or join a room</span></button>
