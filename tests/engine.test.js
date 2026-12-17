@@ -385,6 +385,11 @@ test('a match saved between points resumes at the same score, server and stamina
   assert.equal(r.phase, 'preServe');
   assert.deepEqual(plain(r.players.map((p) => [p.stamina, p.cap, p.x, p.y])), plain(g.players.map((p) => [p.stamina, p.cap, p.x, p.y])));
   assert.deepEqual(plain(r.scout), plain(g.scout));
+  // the hard spend (cap) stays after running on: it comes from the metres run
+  r.players.forEach((p, i) => assert.ok(Math.abs(p.run - g.players[i].run) < 1e-6 || p.cap === 45, 'run restored'));
+  assert.ok(g.players.some((p) => p.cap < 100), 'the save had some hard spend to keep');
+  for (let k = 0; k < 2; k++) while (r.phase !== 'rally' || !r.players.some((p) => p.moving)) CT.updateGame(r, 1 / 60);
+  r.players.forEach((p, i) => assert.ok(p.cap <= g.players[i].cap + 1e-9, 'hard spend not undone by the first step'));
   for (let i = 0; i < 60 * 60 * 30 && !r.match.over; i++) CT.updateGame(r, 1 / 60);
   assert.ok(r.match.over, 'the resumed set finished');
 });

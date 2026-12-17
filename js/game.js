@@ -147,7 +147,13 @@
     // the last one played, with the legs and the scouting it had
     const r = opts.resume;
     if (r) {
-      r.stamina.forEach(([st, cap], i) => { g.players[i].stamina = st; g.players[i].cap = cap; });
+      // The cap (the striped hard spend) is worked out from the metres run
+      // each step, so the run has to come back too or the next step undoes
+      // it. Taking it from the cap is exact: below the 45 floor it's the same.
+      r.stamina.forEach(([st, cap], i) => {
+        const p = g.players[i];
+        p.stamina = st; p.cap = cap; p.run = (100 - cap) / p.ch.capDrain;
+      });
       g.scout = r.scout;
       g.lastGames = r.lastGames;
     }
