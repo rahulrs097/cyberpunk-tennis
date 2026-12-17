@@ -295,6 +295,12 @@
   .tile.armed { border-color: var(--pink); box-shadow: 0 0 0 1px var(--pink), 0 0 22px rgba(255,63,180,0.45); }
   .tile.armed span { color: var(--pink); }
   .tile-note { text-align: center; font-size: 13px; }
+  #play { flex: 0 0 auto; min-height: 76px; font-size: 26px; letter-spacing: 0.08em; }
+  #play small { font-family: var(--ui); font-weight: 600; font-size: 14px; letter-spacing: 0.06em; text-transform: uppercase; color: #14001a; opacity: 0.75; }
+  #play.armed { background: var(--gold); border-color: var(--gold); }
+  .chips { display: flex; justify-content: center; gap: 6px; }
+  .chips button { min-height: 36px; padding: 4px 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: 500 14px var(--ui); letter-spacing: 0.03em; }
+  .chips button[aria-pressed="true"] { border-color: var(--cyan); color: var(--ink); background: rgba(37,217,255,0.12); }
   .seg { display: flex; gap: 8px; }
   .seg button, .btn {
     flex: 1; min-height: 44px; border-radius: 6px; border: 1px solid var(--line);
@@ -482,19 +488,17 @@
     </div>
     <button class="pill" id="courtPill" aria-label="Change court">Court: Rain 3D</button>
     <button class="btn primary" id="resumeMatch" hidden>Resume match<small id="resumeScore"></small></button>
-    <!-- one tap starts a match: a row per CPU level, a column per match format
-         (the last one played is lit) -->
-    <div class="label">Play the CPU</div>
-    <div class="tiles" id="cpuTiles">
-        <button class="tile" data-level="chill" data-format="tb" aria-pressed="false"><b>Tiebreak</b><span>Chill</span></button>
-        <button class="tile" data-level="chill" data-format="set" aria-pressed="false"><b>One set</b><span>Chill</span></button>
-        <button class="tile" data-level="chill" data-format="bo3" aria-pressed="false"><b>Best of 3</b><span>Chill</span></button>
-        <button class="tile" data-level="club" data-format="tb" aria-pressed="false"><b>Tiebreak</b><span>Club</span></button>
-        <button class="tile" data-level="club" data-format="set" aria-pressed="false"><b>One set</b><span>Club</span></button>
-        <button class="tile" data-level="club" data-format="bo3" aria-pressed="false"><b>Best of 3</b><span>Club</span></button>
-        <button class="tile" data-level="pro" data-format="tb" aria-pressed="false"><b>Tiebreak</b><span>Pro</span></button>
-        <button class="tile" data-level="pro" data-format="set" aria-pressed="false"><b>One set</b><span>Pro</span></button>
-        <button class="tile" data-level="pro" data-format="bo3" aria-pressed="false"><b>Best of 3</b><span>Pro</span></button>
+    <!-- one tap plays the level and format last picked; the chips under it change them -->
+    <button class="btn primary" id="play">Play<small id="playWhat"></small></button>
+    <div class="chips" role="group" aria-label="CPU level">
+      <button data-level="chill" aria-pressed="false">Chill</button>
+      <button data-level="club" aria-pressed="false">Club</button>
+      <button data-level="pro" aria-pressed="false">Pro</button>
+    </div>
+    <div class="chips" role="group" aria-label="Match">
+      <button data-format="tb" aria-pressed="false">Tiebreak</button>
+      <button data-format="set" aria-pressed="false">One set</button>
+      <button data-format="bo3" aria-pressed="false">Best of 3</button>
     </div>
     <p class="lede tile-note" id="playNote" hidden></p>
     <div class="label">Play online</div>

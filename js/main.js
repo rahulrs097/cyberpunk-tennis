@@ -865,7 +865,7 @@
     if (armedTile) armedTile.classList.remove('armed');
     armedTile = tile || null;
     if (tile) tile.classList.add('armed');
-    $('playNote').textContent = tile ? 'Tap it again to start. This replaces your saved match.' : '';
+    $('playNote').textContent = tile ? 'Tap Play again to start. This replaces your saved match.' : '';
     $('playNote').hidden = !tile;
     clearTimeout(playTimer);
     if (tile) playTimer = setTimeout(() => armPlay(null), 4000);
@@ -2370,8 +2370,12 @@
     // closing the trophies or help sheet lands back on the menu
     for (const id of ['trophies', 'help', 'settings', 'practice']) new MutationObserver(reloadIfNewBuild).observe($(id), { attributes: true, attributeFilter: ['hidden'] });
     document.querySelectorAll('.pick').forEach((b) => b.addEventListener('click', () => pickChar(b.dataset.char)));
-    // the tile of the level and format last played is lit
-    const litTile = () => document.querySelectorAll('#cpuTiles .tile').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.level === level && x.dataset.format === format)));
+    // the chips picked, and what Play will start
+    const litTile = () => {
+      document.querySelectorAll('[data-level]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.level === level)));
+      document.querySelectorAll('[data-format]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.format === format)));
+      $('playWhat').textContent = { tb: 'Tiebreak', set: 'One set', bo3: 'Best of 3' }[format] + ' · ' + MODE_NAMES[level];
+    };
     pickLevel = (id) => {
       level = id;
       try { localStorage.setItem('ct.level', id); } catch (e) { /* storage is optional */ }
@@ -2402,13 +2406,14 @@
     setupInstall();
     // A tile starts that level and format at once. A saved match would be
     // retired by a new one, so then it takes a second tap.
-    document.querySelectorAll('#cpuTiles .tile').forEach((b) => b.addEventListener('click', () => {
+    $('play').addEventListener('click', () => {
+      const b = $('play');
       if (loadSaved() && armedTile !== b) { armPlay(b); return; }
       armPlay(null);
-      pickFormat(b.dataset.format);
-      pickLevel(b.dataset.level);
       ensureAudio(); startMatch();
-    }));
+    });
+    document.querySelectorAll('[data-level]').forEach((b) => b.addEventListener('click', () => pickLevel(b.dataset.level)));
+    document.querySelectorAll('[data-format]').forEach((b) => b.addEventListener('click', () => pickFormat(b.dataset.format)));
     $('resumeMatch').addEventListener('click', () => { ensureAudio(); resumeMatch(); });
     $('rematch').addEventListener('click', startMatch);
     $('toMenu').addEventListener('click', () => showMenu());
