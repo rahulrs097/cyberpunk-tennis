@@ -17,7 +17,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { buildCharacter3d } from './chars3d.js';
+import { buildCharacter3d, repaintChars3d } from './chars3d.js';
 
 const CT = window.CT;
 const V = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
@@ -204,6 +204,7 @@ export function create3d(r, R) {
   // lost and comes back later)
   function refresh() {
     repaintAll();
+    repaintChars3d();
     board.refresh();
     for (const p of players) p.refresh();
   }
