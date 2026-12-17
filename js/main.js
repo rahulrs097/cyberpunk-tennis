@@ -148,6 +148,10 @@
       intro: 'Swipe up as the ring around the ball closes', pass: (d) => d.ok, swipe: 'up' },
     { title: 'Backhand', wing: 'bh', need: 2, hint: 'Same swipe on your left side. Late backhands drift left',
       intro: 'Now on your backhand side', pass: (d) => d.ok, swipe: 'up' },
+    // (automove is off for this one, and the ball goes out of reach)
+    { title: 'Move', wing: 'mix', far: true, move: true, need: 2, hint: 'Tap the court where the ball is going to run there, then swipe',
+      intro: 'Tap where the ball is going: you run there', pass: (d) => d.ok, swipe: 'move',
+      miss: ['Tap where it\'s going', 'Tap the court early, then swipe as the ring closes'] },
     { title: 'Aim left', wing: 'fh', need: 2, hint: 'Swipe up and to the left. The ball goes where you swipe',
       intro: 'Swipe towards the left of the court', pass: (d) => d.ok && d.x < -0.8, swipe: 'left', fix: 'Swipe further left', not: 'It went in, but not far enough left' },
     { title: 'Aim right', wing: 'bh', need: 2, hint: 'Swipe up and to the right',
@@ -223,8 +227,8 @@
     // the last lesson is a real point against the easiest CPU
     // (lessons and practice keep the old slow 75% clock, slower than Chill's)
     if (L.rally) beginMatch({ ...chars, control: ['human', 'cpu'], autoMove: [autoMove, false], ...CT.levelOpts('chill'), timeScale: LESSON_TIME });
-    else beginMatch({ ...chars, timeScale: LESSON_TIME, control: ['human', 'feeder'], autoMove: [autoMove, false],
-      drill: { serve: !!L.serve, wing: L.wing, feed: L.feed, reps: 0, vary: !!tut.practice } });
+    else beginMatch({ ...chars, timeScale: LESSON_TIME, control: ['human', 'feeder'], autoMove: [autoMove && !L.move, false],
+      drill: { serve: !!L.serve, wing: L.wing, feed: L.feed, far: !!L.far, reps: 0, vary: !!tut.practice } });
     showMsg(L.title, L.intro, 'neutral');
     tut.ghost = !!L.swipe;
     hintForState();
@@ -240,6 +244,7 @@
       return s && Math.abs(s.errMs) > TIMING_MS ? [s.errMs > 0 ? 'Swipe earlier' : 'Swipe later', 'The serve missed the box. Swipe as the ball tops out']
         : [d.text === 'Net' ? 'Swipe longer' : 'Swipe shorter', d.text === 'Net' ? 'The serve hit the net' : 'The serve landed past the box'];
     }
+    if ((!s || d.text === 'Missed') && L.miss) return L.miss;
     if (!s || d.text === 'Missed') return ['Swipe as the ring closes', 'You didn\'t hit the ball'];
     if (Math.abs(s.errMs) > TIMING_MS) return [s.errMs > 0 ? 'Swipe earlier' : 'Swipe later', (s.errMs > 0 ? 'Late' : 'Early') + ' by ' + Math.abs(s.errMs) + ' ms, so it missed'];
     if (s.overhit) return ['Swipe slower', 'Too fast a flick flies long'];
@@ -622,7 +627,7 @@
     const el = $('ghost');
     el.hidden = !kind;
     ghostKind = kind === 'swipe' ? (game && game.phase === 'toss' ? 'serve' : 'up') : kind;
-    el.className = kind ? 'g-' + ghostKind : '';
+    el.className = kind ? (ghostKind === 'move' ? 'g-tap g-move' : 'g-' + ghostKind) : '';
     if (!kind || kind === 'tap') el.removeAttribute('style');
     else placeGhost();
   }
@@ -638,6 +643,14 @@
     const el = $('ghost');
     if (el.hidden || !ghostKind || ghostKind === 'tap' || !game || !renderer.cam) return;
     const p = game.players[me], C = CT.COURT;
+    // the move lesson: a tap where the fed ball is going to bounce, while
+    // it's on its way (between feeds, nothing)
+    if (ghostKind === 'move') {
+      const L = game.predLand, b = game.ball;
+      const Q = L && b.active && b.lastHitter !== me ? CT.project(renderer, L.x, L.y, 0) : null;
+      el.style.cssText = Q && !Q.behind ? `left:${Q.x.toFixed(1)}px;top:${(Q.y - 32).toFixed(1)}px;bottom:auto;margin-left:-22px` : 'display:none';
+      return;
+    }
     // where it should land: a share of the half width, and of the way from
     // the net to the far baseline (a serve: the middle of its box)
     let tx, ty;

@@ -309,7 +309,8 @@
     emit(g, 'serveReady', { server: g.server, first: true });
   }
 
-  // The ball machine feeds an easy ball to the player's `wing` side: a
+  // The ball machine feeds an easy ball to the player's `wing` side (out
+  // wide with drill.far, so the player has to run to it): a
   // groundstroke by default, a ball to volley out of the air (feed 'volley'),
   // or a short lob to smash (feed 'smash'). (Both reach a player at the net
   // at the right height: about waist high, and about 2.7 m.)
@@ -332,7 +333,8 @@
     g.phase = 'rally';
     let input;
     if (!vary) {
-      const landX = clamp(P.x + side * 0.9, -3, 3);
+      // (drill.far: out wide, past the player's reach, to run for)
+      const landX = g.drill.far ? side * 3.3 : clamp(P.x + side * 0.9, -3, 3);
       input = feed === 'volley' ? { aim: 0, landX, pace: 0.2, spinDir: 1, curve: 0, depth: 0.45, clear: 0.6 }
         : feed === 'smash' ? { aim: 0, landX: P.x, pace: 0, spinDir: 1, curve: 0, depth: 0.32, lob: true }
         : { aim: 0, landX, pace: 0.2, spinDir: 1, curve: 0, depth: 0.75, clear: 0.6 };
