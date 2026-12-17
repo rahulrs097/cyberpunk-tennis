@@ -11,7 +11,7 @@
 // it asks for `update` below, which downloads the whole new build here
 // before the page reloads into it. VERSION only needs a change if the
 // list of files below does, to start a clean cache.
-const VERSION = 'ct-2';
+const VERSION = 'ct-3';
 const SHELL = [
   './',
   'manifest.webmanifest',
@@ -27,6 +27,12 @@ const SHELL = [
   'js/net.js',
   'js/main.js',
   'img/billboard.jpg',
+  'fonts/tektur-latin-500-normal.woff2',
+  'fonts/tektur-latin-700-normal.woff2',
+  'fonts/tektur-latin-900-normal.woff2',
+  'fonts/chakra-petch-latin-400-normal.woff2',
+  'fonts/chakra-petch-latin-500-normal.woff2',
+  'fonts/chakra-petch-latin-600-normal.woff2',
   'sound/net-1.wav',
   'sound/net-2.wav',
   'icons/icon.svg',
@@ -38,8 +44,6 @@ const SHELL_URLS = new Set(SHELL.map((p) => new URL(p, self.registration.scope).
 // The 3D graphics level's files: not fetched at install (most never use
 // them), but kept once they have been, so 3D works offline after that.
 const LAZY = /\/(js\/(render3d|chars3d)\.js|vendor\/three\/.+\.js|models\/.+|sound\/(thunder-.+|rain-loop)\.mp3)$/;
-// Google Fonts: the stylesheet and the font files, kept once seen
-const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
@@ -70,8 +74,6 @@ self.addEventListener('fetch', (e) => {
     if (url.pathname.endsWith('/version') || url.pathname.endsWith('/where')) return;
     if (req.url.split('?')[0] === BUILD_KEY) { e.respondWith(keptBuild()); return; }
     e.respondWith(savedFirst(req));
-  } else if (FONT_HOSTS.includes(url.hostname)) {
-    e.respondWith(cachedFirst(req));
   }
 });
 
@@ -99,15 +101,6 @@ async function liveBuild() {
     const res = await fetch(new URL('version', self.registration.scope), { cache: 'no-store' });
     return res.ok ? (await res.json()).v || null : null;
   } catch (e) { return null; }
-}
-
-async function cachedFirst(req) {
-  const cache = await caches.open(VERSION);
-  const hit = await cache.match(req);
-  if (hit) return hit;
-  const res = await fetch(req);
-  if (res.ok || res.type === 'opaque') await cache.put(req, res.clone());
-  return res;
 }
 
 // A new build is live (the page asks: main.js checkBuild). Fetch every file
