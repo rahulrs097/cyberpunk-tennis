@@ -298,7 +298,9 @@
   .tile.armed span { color: var(--pink); }
   .tile-note { text-align: center; font-size: 13px; }
   /* online sits apart from the CPU block: a gap and a thin rule above it */
-  .online-label { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .online-label { margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+  #menu .cpu { display: flex; flex-direction: column; gap: 12px; margin: auto 0; padding: 16px 0; }
+  #menu .nav { margin-top: 4px; }
   #play { flex: 0 0 auto; min-height: 76px; font-size: 26px; letter-spacing: 0.08em; }
   #play small { font-family: var(--ui); font-weight: 600; font-size: 14px; letter-spacing: 0.06em; text-transform: uppercase; color: #14001a; opacity: 0.75; }
   #play.armed { background: var(--gold); border-color: var(--gold); }
@@ -491,6 +493,8 @@
       <button class="pick" data-char="philosopher" aria-pressed="true"><canvas class="portrait" data-char="philosopher"></canvas><span class="txt"><span class="nm">Philosopher</span><span class="af">Topspin attacker, quickest feet</span></span></button>
     </div>
     <button class="pill" id="courtPill" aria-label="Change court">Court: Rain 3D</button>
+    <!-- the CPU block sits in the middle of the free space; online goes to the bottom -->
+    <div class="cpu">
     <button class="btn primary" id="resumeMatch" hidden>Resume match<small id="resumeScore"></small></button>
     <!-- one tap plays the level and format last picked; the chips under it change them -->
     <button class="btn primary" id="play">Play<small id="playWhat"></small></button>
@@ -505,6 +509,7 @@
       <button data-format="bo3" aria-pressed="false">Best of 3</button>
     </div>
     <p class="lede tile-note" id="playNote" hidden></p>
+    </div>
     <div class="label online-label">Play online</div>
     <div class="tiles two">
       <button class="tile" id="quickBtn"><b>Quick match</b><span>Anyone who's looking</span></button>
