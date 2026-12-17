@@ -26,7 +26,6 @@
   let format = 'tb';
   let pickFormat = () => {};   // set up with the menu's format buttons
   try { const v = localStorage.getItem('ct.format'); if (CT.MATCH_FORMATS.includes(v)) format = v; } catch (e) { /* storage is optional */ }
-  const FORMAT_NOTES = { tb: 'One tiebreak, first to 7, win by 2.', set: 'One set, tiebreak at ', bo3: 'Best of 3 sets, tiebreak at ' };
   // what a format's winner wins ('You win the …')
   const FORMAT_PRIZE = { tb: 'tiebreak', set: 'set', bo3: 'match' };
   const FORMAT_SHORT = { tb: '', set: 'One set', bo3: 'Best of 3' };
@@ -851,23 +850,25 @@
   function showSaved() {
     const s = loadSaved(), btn = $('resumeMatch');
     btn.hidden = !s;
-    armPlay(false);
-    $('play').classList.toggle('primary', !s);
+    armPlay(null);
     if (!s) return;
     const m = s.game.match, name = (id) => CT.CHARACTERS[id].name;
     const pts = m.tiebreak ? m.points.join('–') : m.points[0] + m.points[1] ? CT.pointLabel(m, 0) + '–' + CT.pointLabel(m, 1) : '';
     const f = CT.matchFormat(m), sc = f === 'tb' ? '' : ' ' + CT.matchScoreText(m, 0) + ' ';
     $('resumeScore').textContent = [`${name(s.p0)}${sc || ' v '}${name(s.p1)}`, f === 'tb' ? ('Tiebreak ' + pts).trim() : pts, FORMAT_SHORT[f], s.level[0].toUpperCase() + s.level.slice(1)].filter(Boolean).join(' · ');
   }
-  let playArmed = 0;   // when Play vs CPU was first tapped with a match saved
+  // With a match saved, a match tile takes a second tap (it would replace
+  // the save): the first lights it and says so. armPlay(tile) or (null).
+  let armedTile = null;
   let playTimer = 0;
-  function armPlay(on) {
-    if (!on) playArmed = 0;
-    $('play').firstChild.textContent = on ? 'Tap again to start' : 'Play vs CPU';
-    $('playNote').textContent = on ? 'This replaces your saved match' : '';
-    $('playNote').hidden = !on;
+  function armPlay(tile) {
+    if (armedTile) armedTile.classList.remove('armed');
+    armedTile = tile || null;
+    if (tile) tile.classList.add('armed');
+    $('playNote').textContent = tile ? 'Tap it again to start. This replaces your saved match.' : '';
+    $('playNote').hidden = !tile;
     clearTimeout(playTimer);
-    if (on) playTimer = setTimeout(() => armPlay(false), 4000);
+    if (tile) playTimer = setTimeout(() => armPlay(null), 4000);
   }
   function resumeMatch() {
     const s = loadSaved();
@@ -2345,7 +2346,6 @@
     $('histEmpty').hidden = rows.length > 0;
   }
 
-  const LEVEL_NOTES = { chill: 'Slower ball, and the CPU covers less court.', club: 'Full pace against a steady CPU.', pro: 'Full pace against a CPU that rarely misses.' };
 
   function init() {
     canvas.addEventListener('pointerdown', onDown, { passive: false });
@@ -2370,25 +2370,18 @@
     // closing the trophies or help sheet lands back on the menu
     for (const id of ['trophies', 'help', 'settings', 'practice']) new MutationObserver(reloadIfNewBuild).observe($(id), { attributes: true, attributeFilter: ['hidden'] });
     document.querySelectorAll('.pick').forEach((b) => b.addEventListener('click', () => pickChar(b.dataset.char)));
+    // the tile of the level and format last played is lit
+    const litTile = () => document.querySelectorAll('#cpuTiles .tile').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.level === level && x.dataset.format === format)));
     pickLevel = (id) => {
       level = id;
       try { localStorage.setItem('ct.level', id); } catch (e) { /* storage is optional */ }
-      document.querySelectorAll('[data-level]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.level === id)));
-      // (6–6 kept on one line: a narrow phone used to break it after the dash)
-      const at = document.createElement('span');
-      at.className = 'nowrap';
-      at.textContent = '6–6.';
-      $('levelNote').replaceChildren(LEVEL_NOTES[id] + ' ' + FORMAT_NOTES[format], ...(format === 'tb' ? [] : [at]));
+      litTile();
     };
-    document.querySelectorAll('[data-level]').forEach((b) => b.addEventListener('click', () => pickLevel(b.dataset.level)));
     pickFormat = (id) => {
       format = id;
       try { localStorage.setItem('ct.format', id); } catch (e) { /* storage is optional */ }
-      document.querySelectorAll('[data-format]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.format === id)));
-      pickLevel(level);
+      litTile();
     };
-    document.querySelectorAll('[data-format]').forEach((b) => b.addEventListener('click', () => pickFormat(b.dataset.format)));
-    pickFormat(format);
     if (installed) document.body.classList.add('installed');
     pickLevel(level);
     document.querySelectorAll('[data-auto]').forEach((b) => b.addEventListener('click', () => setAutoMove(!autoMove)));
@@ -2407,17 +2400,15 @@
     // the setting does nothing where pages can't go full screen (iPhone)
     document.querySelectorAll('[data-full]').forEach((b) => { b.hidden = !canFull; });
     setupInstall();
-    // A saved match would be retired by a new one, so that takes a second tap.
-    $('play').addEventListener('click', () => {
-      const now = performance.now();
-      if (loadSaved() && now - playArmed > 4000) {
-        playArmed = now;
-        armPlay(true);
-        return;
-      }
-      armPlay(false);
+    // A tile starts that level and format at once. A saved match would be
+    // retired by a new one, so then it takes a second tap.
+    document.querySelectorAll('#cpuTiles .tile').forEach((b) => b.addEventListener('click', () => {
+      if (loadSaved() && armedTile !== b) { armPlay(b); return; }
+      armPlay(null);
+      pickFormat(b.dataset.format);
+      pickLevel(b.dataset.level);
       ensureAudio(); startMatch();
-    });
+    }));
     $('resumeMatch').addEventListener('click', () => { ensureAudio(); resumeMatch(); });
     $('rematch').addEventListener('click', startMatch);
     $('toMenu').addEventListener('click', () => showMenu());
