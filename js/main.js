@@ -2305,6 +2305,7 @@
   // Finished matches, newest first, for the same tab as the stats.
   // HIST_PAGE matches a page; switching tab goes back to the first page.
   const RETIRED = { me: 'You left', opp: 'Opponent left', lost: 'Connection lost', replaced: 'New match started' };
+  const FORMAT_NAMES = { tb: 'Tiebreak', set: 'One set', bo3: 'Best of 3' };
   const MODE_NAMES = { chill: 'Chill', club: 'Club', pro: 'Pro', online: 'Online' };
   // A history row's score, ours first: a tiebreak match's points, or each
   // set's games with any tiebreak (older entries: the one set)
@@ -2341,7 +2342,9 @@
       const res = document.createElement('b');
       res.textContent = (h.retired ? 'Retired ' : h.won ? 'Won ' : 'Lost ') + historyScore(h);
       const lvl = document.createElement('em');
-      lvl.textContent = MODE_NAMES[h.mode] || '';
+      // the level and the kind of match (one set before match formats)
+      const kind = FORMAT_NAMES[h.format] || FORMAT_NAMES.set;
+      lvl.textContent = [MODE_NAMES[h.mode], kind].filter(Boolean).join(' · ');
       row.append(res, lvl);
       const d = new Date(h.at);
       const info = [['Date', isNaN(d) ? '–' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })],
