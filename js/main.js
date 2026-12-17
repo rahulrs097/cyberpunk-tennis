@@ -851,6 +851,8 @@
     const s = loadSaved(), btn = $('resumeMatch');
     btn.hidden = !s;
     armPlay(null);
+    // (with Resume above it, Play steps back: smaller and outlined)
+    $('play').classList.toggle('quiet', !!s);
     if (!s) return;
     const m = s.game.match, name = (id) => CT.CHARACTERS[id].name;
     const pts = m.tiebreak ? m.points.join('–') : m.points[0] + m.points[1] ? CT.pointLabel(m, 0) + '–' + CT.pointLabel(m, 1) : '';
@@ -865,8 +867,9 @@
     if (armedTile) armedTile.classList.remove('armed');
     armedTile = tile || null;
     if (tile) tile.classList.add('armed');
-    $('playNote').textContent = tile ? 'Tap Play again to start. This replaces your saved match.' : '';
-    $('playNote').hidden = !tile;
+    // (said on the button itself: an extra line pushed the menu bar off a
+    // short screen)
+    $('playWhat').textContent = tile ? 'Tap again · replaces saved match' : playWhat();
     clearTimeout(playTimer);
     if (tile) playTimer = setTimeout(() => armPlay(null), 4000);
   }
@@ -2306,6 +2309,8 @@
   // HIST_PAGE matches a page; switching tab goes back to the first page.
   const RETIRED = { me: 'You left', opp: 'Opponent left', lost: 'Connection lost', replaced: 'New match started' };
   const FORMAT_NAMES = { tb: 'Tiebreak', set: 'One set', bo3: 'Best of 3' };
+  // what Play starts, under its label
+  const playWhat = () => FORMAT_NAMES[format] + ' · ' + MODE_NAMES[level];
   const MODE_NAMES = { chill: 'Chill', club: 'Club', pro: 'Pro', online: 'Online' };
   // A history row's score, ours first: a tiebreak match's points, or each
   // set's games with any tiebreak (older entries: the one set)
@@ -2398,7 +2403,7 @@
     const litTile = () => {
       document.querySelectorAll('[data-level]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.level === level)));
       document.querySelectorAll('[data-format]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.format === format)));
-      $('playWhat').textContent = { tb: 'Tiebreak', set: 'One set', bo3: 'Best of 3' }[format] + ' · ' + MODE_NAMES[level];
+      $('playWhat').textContent = playWhat();
     };
     pickLevel = (id) => {
       level = id;

@@ -304,7 +304,10 @@
   #menu .nav { margin-top: 4px; }
   #play { flex: 0 0 auto; min-height: 76px; font-size: 26px; letter-spacing: 0.08em; }
   #play small { font-family: var(--ui); font-weight: 600; font-size: 14px; letter-spacing: 0.06em; text-transform: uppercase; color: #14001a; opacity: 0.75; }
+  #play.quiet { min-height: 52px; font-size: 19px; background: var(--panel); color: var(--ink); box-shadow: none; }
+  #play.quiet small { color: var(--muted); opacity: 1; font-size: 13px; }
   #play.armed { background: var(--gold); border-color: var(--gold); }
+  #play.armed, #play.armed small { color: #14001a; }
   .chips { display: flex; justify-content: center; gap: 6px; }
   .chips button { min-height: 36px; padding: 4px 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: 500 14px var(--ui); letter-spacing: 0.03em; }
   .chips button[aria-pressed="true"] { border-color: var(--cyan); color: var(--ink); background: rgba(37,217,255,0.12); }
@@ -512,7 +515,6 @@
       <button data-format="set" aria-pressed="false">One set</button>
       <button data-format="bo3" aria-pressed="false">Best of 3</button>
     </div>
-    <p class="lede tile-note" id="playNote" hidden></p>
     </div>
     <div class="label online-label">Play online</div>
     <div class="tiles two">
