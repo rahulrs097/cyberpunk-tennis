@@ -386,7 +386,7 @@ test('a match saved between points resumes at the same score, server and stamina
   assert.deepEqual(plain(r.players.map((p) => [p.stamina, p.cap, p.x, p.y])), plain(g.players.map((p) => [p.stamina, p.cap, p.x, p.y])));
   assert.deepEqual(plain(r.scout), plain(g.scout));
   // the hard spend (cap) stays after running on: it comes from the metres run
-  r.players.forEach((p, i) => assert.ok(Math.abs(p.run - g.players[i].run) < 1e-6 || p.cap === 45, 'run restored'));
+  assert.deepEqual(r.players.map((p) => p.run), g.players.map((p) => p.run), 'metres run restored');
   assert.ok(g.players.some((p) => p.cap < 100), 'the save had some hard spend to keep');
   for (let k = 0; k < 2; k++) while (r.phase !== 'rally' || !r.players.some((p) => p.moving)) CT.updateGame(r, 1 / 60);
   r.players.forEach((p, i) => assert.ok(p.cap <= g.players[i].cap + 1e-9, 'hard spend not undone by the first step'));
@@ -445,6 +445,12 @@ test('only a sound saved match is offered to resume: a broken, finished or made-
   const r = CT.createGame({ ...opts, control: ['cpu', 'cpu'], resume: old.game });
   for (let i = 0; i < 60 * 60 * 30 && !r.match.over; i++) CT.updateGame(r, 1 / 60);
   assert.ok(r.match.over, 'the older save played to the end');
+  // one from before the metres run were kept takes them from the hard spend
+  const noRun = good();
+  noRun.game.stamina = noRun.game.stamina.map(([st, cap]) => [st, cap]);
+  assert.equal(CT.validSave(noRun), true, 'a save without the metres run');
+  const nr = CT.createGame({ ...opts, control: ['cpu', 'cpu'], resume: noRun.game });
+  nr.players.forEach((p, i) => assert.ok(Math.abs(Math.max(45, 100 - p.run * p.ch.capDrain) - g.players[i].cap) < 1e-9, 'run taken from the cap'));
   const bad = {
     'nothing': () => null,
     'not an object': () => 'saved',
@@ -464,6 +470,9 @@ test('only a sound saved match is offered to resume: a broken, finished or made-
     'stamina one-sided': (s) => { s.game.stamina = [[50, 100]]; },
     'stamina not a number': (s) => { s.game.stamina[1] = [null, 100]; },
     'stamina out of range': (s) => { s.game.stamina[0] = [900, 100]; },
+    'metres run negative': (s) => { s.game.stamina[0][2] = -5; },
+    'metres run not a number': (s) => { s.game.stamina[0][2] = 'far'; },
+    'stamina too long': (s) => { s.game.stamina[0].push(1); },
     'scouting missing': (s) => { delete s.game.scout; },
     'scouting broken': (s) => { s.game.scout[1].bh = null; },
     'games counter broken': (s) => { s.game.lastGames = 'two'; },
@@ -1406,4 +1415,24 @@ test("opponent stats: a tracker for side 1 counts their points, aces and double 
   assert.equal(o.aces, 2); assert.equal(o.points, 3); assert.equal(s.aces, 0); assert.equal(s.points, 2);
   assert.equal(CT.oppStats(rec, 'all').aces, 2);
   assert.equal(CT.oppStats(rec, 'pro').aces, 0);
+});
+
+test('the distance each player runs in rallies is a match stat, and carries on across a resume', () => {
+  const CT = loadEngine(5);
+  const opts = { p0: 'octopus', p1: 'philosopher', control: ['cpu', 'cpu'], ...levelOpts(CT, 'club') };
+  let t = CT.createAchievementTracker(0, 'club'), u = CT.createAchievementTracker(1, 'club'), saved = null, r = null;
+  const ev = (type, d) => { if (t[type]) { t[type](d); u[type](d); } };
+  const g = CT.createGame({ ...opts, onEvent: (type, d) => {
+    ev(type, d);
+    if (type === 'point' && !saved && g.match.games[0] + g.match.games[1] >= 2) saved = JSON.parse(JSON.stringify({ game: CT.saveGameState(g), t: t.state(), u: u.state() }));
+  } });
+  for (let i = 0; i < 60 * 60 * 20 && !saved; i++) CT.updateGame(g, 1 / 60);
+  assert.ok(saved, 'got to a save point');
+  [t, u].forEach((x, i) => assert.ok(Math.abs(x.state().totals.distance - g.players[i].run) < 1e-6, 'matches the metres run'));
+  assert.ok(t.state().totals.distance > 50, 'ran a fair way in two games: ' + t.state().totals.distance);
+  // picked up again, it keeps counting from where it was
+  t = CT.createAchievementTracker(0, 'club', saved.t); u = CT.createAchievementTracker(1, 'club', saved.u);
+  r = CT.createGame({ ...opts, resume: saved.game, onEvent: (type, d) => ev(type, d) });
+  for (let i = 0; i < 60 * 60 * 30 && !r.match.over; i++) CT.updateGame(r, 1 / 60);
+  [t, u].forEach((x, i) => assert.ok(Math.abs(x.state().totals.distance - r.players[i].run) < 1e-6, 'still matches after the resume'));
 });

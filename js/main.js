@@ -2079,13 +2079,16 @@
     tr(['', 'You', them], true);
     for (const r of rows) tr(r[2] === undefined ? r.slice(0, 2) : r);
   }
+  // metres run in rallies, as 850 m or 1.25 km
+  const metres = (v) => (!v ? '–' : v < 1000 ? Math.round(v) + ' m' : (v / 1000).toFixed(2) + ' km');
   // one match's rows (t: your totals, u: theirs, if known)
   function matchStatRows(t, u) {
     const them = (k, f) => (u ? (f ? f(u[k]) : u[k] || 0) : '–');
     const kmh = (v) => (v ? v + ' km/h' : '–');
     return [['Points won', t.points || 0, them('points')], ['Winners', t.winners || 0, them('winners')], ['Unforced errors', t.unforcedErrors || 0, them('unforcedErrors')],
       ['Aces', t.aces || 0, them('aces')], ['Double faults', t.doubleFaults || 0, them('doubleFaults')],
-      ['Fastest serve', kmh(t.fastestServe), them('fastestServe', kmh)], ['Longest rally', t.longestRally ? t.longestRally + ' shots' : '–']];
+      ['Fastest serve', kmh(t.fastestServe), them('fastestServe', kmh)], ['Distance run', metres(t.distance), them('distance', metres)],
+      ['Longest rally', t.longestRally ? t.longestRally + ' shots' : '–']];
   }
   let pauseStatsLine = '';   // the pause menu's stats, for the headset
   let quitArmed = 0;   // when Quit was first tapped in an online match
@@ -2218,7 +2221,8 @@
     ['Win streak', (s) => s.streak], ['Best streak', (s) => s.bestStreak], ['Games won', (s) => s.games, (o) => o.games], ['Points won', (s) => s.points, (o) => o.points],
     ['Aces', (s) => s.aces, (o) => o.aces], ['Double faults', (s) => s.doubleFaults, (o) => o.doubleFaults], ['Winners', (s) => s.winners, (o) => o.winners],
     ['Unforced errors', (s) => s.unforcedErrors, (o) => o.unforcedErrors], ['Longest rally', (s) => s.longestRally ? s.longestRally + ' shots' : '–'],
-    ['Fastest serve', (s) => s.fastestServe ? s.fastestServe + ' km/h' : '–', (o) => o.fastestServe ? o.fastestServe + ' km/h' : '–']];
+    ['Fastest serve', (s) => s.fastestServe ? s.fastestServe + ' km/h' : '–', (o) => o.fastestServe ? o.fastestServe + ' km/h' : '–'],
+    ['Distance run', (s) => metres(s.distance), (o) => metres(o.distance)]];
   let statMode = 'all';
   const GOLDEN = 1000;
   // The menu has separate Achievements and Stats buttons; both open this

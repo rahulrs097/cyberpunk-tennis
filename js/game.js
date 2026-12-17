@@ -148,11 +148,11 @@
     const r = opts.resume;
     if (r) {
       // The cap (the striped hard spend) is worked out from the metres run
-      // each step, so the run has to come back too or the next step undoes
-      // it. Taking it from the cap is exact: below the 45 floor it's the same.
-      r.stamina.forEach(([st, cap], i) => {
+      // each step, so the run comes back too or the next step undoes it.
+      // (A save from before the run was kept: take it from the cap.)
+      r.stamina.forEach(([st, cap, run], i) => {
         const p = g.players[i];
-        p.stamina = st; p.cap = cap; p.run = (100 - cap) / p.ch.capDrain;
+        p.stamina = st; p.cap = cap; p.run = run !== undefined ? run : (100 - cap) / p.ch.capDrain;
       });
       g.scout = r.scout;
       g.lastGames = r.lastGames;
@@ -165,7 +165,7 @@
   function saveState(g) {
     return {
       match: JSON.parse(JSON.stringify(g.match)),
-      stamina: g.players.map((p) => [p.stamina, p.cap]),
+      stamina: g.players.map((p) => [p.stamina, p.cap, p.run]),
       scout: JSON.parse(JSON.stringify(g.scout)),
       lastGames: g.lastGames,
     };
@@ -184,7 +184,10 @@
     if (!m || typeof m !== 'object' || m.over !== false) return false;
     if (!pair(m.games, (v) => int(v, 0, 7)) || !pair(m.points, (v) => int(v, 0, 999))) return false;
     if (!int(m.server, 0, 1) || !int(m.tbFirstServer, 0, 1) || typeof m.tiebreak !== 'boolean' || !Array.isArray(m.log)) return false;
-    if (!pair(s.game.stamina, (p) => pair(p, (v) => Number.isFinite(v) && v >= 0 && v <= 100))) return false;
+    // [stamina, cap, metres run] (older saves: no run)
+    const legs = (p) => Array.isArray(p) && (p.length === 2 || p.length === 3) && pair(p.slice(0, 2), (v) => Number.isFinite(v) && v >= 0 && v <= 100) &&
+      (p.length === 2 || (Number.isFinite(p[2]) && p[2] >= 0));
+    if (!pair(s.game.stamina, legs)) return false;
     if (!pair(s.game.scout, (sc) => !!sc && wing(sc.fh) && wing(sc.bh) && Number.isFinite(sc.points) && Number.isFinite(sc.net))) return false;
     return s.game.lastGames == null || Number.isFinite(s.game.lastGames);
   }
@@ -1249,7 +1252,7 @@
     g.phaseWall = 0;
     for (const p of g.players) p.pending = null;
     emit(g, 'point', { winner: w, text, detail, result: res, server: g.server, shots: g.shots, tiebreak, games: g.match.games.slice(), points: g.match.points.slice(),
-      matchPoint, lineM: g.lineM, parked: g.players.map((p) => !!p.parked) });
+      matchPoint, lineM: g.lineM, parked: g.players.map((p) => !!p.parked), run: g.players.map((p) => p.run) });
   }
 
   function fault(g, text) {

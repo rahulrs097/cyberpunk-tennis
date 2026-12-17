@@ -113,6 +113,8 @@
         if (aces === 5) got.add('pentaAce');
       }
       if (mine && d.text === 'Winner') stats.winners = 1;
+      // metres run in rallies: the game keeps the set's total, so add what's new
+      if (d.run && Number.isFinite(d.run[side])) stats.distance = Math.max(0, d.run[side] - totals.distance);
       if (d.server === side && d.text !== 'Double fault') {
         servePts++;
         // (if they put the return in, we'd have had to hit again)
@@ -207,7 +209,7 @@
   }
 
   // one match's stats: points won (and played), aces and so on
-  const TOTAL_KEYS = ['points', 'played', 'aces', 'doubleFaults', 'winners', 'unforcedErrors', 'longestRally', 'fastestServe'];
+  const TOTAL_KEYS = ['points', 'played', 'aces', 'doubleFaults', 'winners', 'unforcedErrors', 'longestRally', 'fastestServe', 'distance'];
   function blankTotals() { return Object.fromEntries(TOTAL_KEYS.map((k) => [k, 0])); }
 
   // ---------------- saved record ----------------
@@ -215,7 +217,7 @@
   //   stats: { all | chill | club | pro | online: STAT_KEYS },
   //   opp: the same for your opponents (no played/won/streaks; kept since 2026-12-13) }
   const KEY = 'ct.achievements';
-  const STAT_KEYS = ['played', 'won', 'streak', 'bestStreak', 'games', 'points', 'aces', 'doubleFaults', 'winners', 'unforcedErrors', 'longestRally', 'fastestServe'];
+  const STAT_KEYS = ['played', 'won', 'streak', 'bestStreak', 'games', 'points', 'aces', 'doubleFaults', 'winners', 'unforcedErrors', 'longestRally', 'fastestServe', 'distance'];
   const blankStats = () => Object.fromEntries(STAT_KEYS.map((k) => [k, 0]));
 
   function load() {
