@@ -1911,6 +1911,7 @@
   }
 
   function frame(now) {
+    animatePortraits(now);
     // 60 frames a second at most: a 90 or 120 Hz phone would otherwise draw
     // the whole scene up to twice as often for little gain
     if (now < frameDue - 2) { requestAnimationFrame(frame); return; }
@@ -2214,22 +2215,42 @@
   // a chip-held canvas while another app has the screen, and a lost one
   // draws nothing, so they went blank. Painted again on coming back, when
   // the menu shows, and if the browser restores one)
+  // On the menu the picked character shows its shots: a forehand, a
+  // backhand and a serve, one swing every SHOW_EVERY seconds. The other one
+  // just stands there.
+  const SHOWCASE = ['fh', 'bh', 'serve'], SHOW_EVERY = 1.5, SHOW_SWING = 0.55;
+  const stillMenu = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function portraitPose(id, t) {
+    if (stillMenu || id !== humanChar) return { t, facing: 'front', swing: -1, wing: 'fh', running: false };
+    const k = t / SHOW_EVERY, n = Math.floor(k), f = (k - n) * SHOW_EVERY;
+    const wing = SHOWCASE[((n % 3) + 3) % 3];
+    return { t, facing: 'front', swing: f < SHOW_SWING ? f / SHOW_SWING : -1, wing, running: false };
+  }
   function drawPortraits() {
+    const t = performance.now() / 1000;
     document.querySelectorAll('canvas.portrait').forEach((cv) => {
       // (not while the menu is hidden: it has no size then)
       if (!cv.clientWidth) return;
       if (!cv.dataset.watched) { cv.dataset.watched = '1'; cv.addEventListener('contextrestored', drawPortraits); }
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const w = cv.clientWidth, h = cv.clientHeight;
-      cv.width = w * dpr; cv.height = h * dpr;
+      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
       const ctx = cv.getContext('2d', { willReadFrequently: true });
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      const s = h / 2.35;
+      // (room above the head for the serve's racket)
+      const s = h / 2.9;
       ctx.translate(w / 2, h - 6);
       ctx.scale(s, s);
-      CT.drawCharacter(ctx, cv.dataset.char, { t: performance.now() / 1000, facing: 'front', swing: -1, wing: 'fh', running: false }, 1);
+      CT.drawCharacter(ctx, cv.dataset.char, portraitPose(cv.dataset.char, t), 1);
     });
+  }
+  // the cards' swings run while the menu shows, about 30 times a second
+  let portraitAt = 0;
+  function animatePortraits(now) {
+    if (stillMenu || $('menu').hidden || now - portraitAt < 32) return;
+    portraitAt = now;
+    drawPortraits();
   }
 
   // ---------------- achievements screen ----------------
