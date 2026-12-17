@@ -617,10 +617,51 @@
   // the ghost finger: 'tap', 'swipe' or nothing
   // (a swipe can also be one of the lesson gestures: 'left', 'right', 'down',
   // 'short', 'lob' or 'smash'; 'swipe' and 'up' are a plain swipe up)
+  let ghostKind = null;
   function setGhost(kind) {
     const el = $('ghost');
     el.hidden = !kind;
-    el.className = kind ? 'g-' + (kind === 'swipe' ? 'up' : kind) : '';
+    ghostKind = kind === 'swipe' ? (game && game.phase === 'toss' ? 'serve' : 'up') : kind;
+    el.className = kind ? 'g-' + ghostKind : '';
+    if (!kind || kind === 'tap') el.removeAttribute('style');
+    else placeGhost();
+  }
+  // Each frame, the finger's swipe is laid over the court the way the game
+  // reads it: from the player towards where the shot should go (a swipe
+  // aims from the ball along its direction on screen). A slice is swiped
+  // the other way (down and mirrored), so it runs back from that target.
+  const GHOST_GO = {
+    up: [0, 0.8], left: [-0.75, 0.85], right: [0.75, 0.85], down: [0, 0.8],
+    short: [0, 0.35], lob: [0, 0.85], smash: [0, 0.8],
+  };
+  function placeGhost() {
+    const el = $('ghost');
+    if (el.hidden || !ghostKind || ghostKind === 'tap' || !game || !renderer.cam) return;
+    const p = game.players[me], C = CT.COURT;
+    // where it should land: a share of the half width, and of the way from
+    // the net to the far baseline (a serve: the middle of its box)
+    let tx, ty;
+    if (ghostKind === 'serve') {
+      const box = game.serveBox;
+      tx = box ? box.sign * C.SW / 2 : 0; ty = p.fwd * C.SL / 2;
+    } else {
+      const go = GHOST_GO[ghostKind] || GHOST_GO.up;
+      tx = go[0] * C.SW; ty = p.fwd * go[1] * C.HL;
+    }
+    const A = CT.project(renderer, p.x, p.y, 0), B = CT.project(renderer, tx, ty, 0);
+    if (A.behind || B.behind) { el.removeAttribute('style'); return; }
+    let dx = B.x - A.x, dy = B.y - A.y;
+    const n = Math.hypot(dx, dy) || 1;
+    dx /= n; dy /= n;
+    if (ghostKind === 'down') { dx = -dx; dy = -dy; }
+    const dim = Math.min(innerWidth, innerHeight);
+    const len = Math.round(dim * (ghostKind === 'short' ? 0.12 : ghostKind === 'lob' ? 0.32 : 0.26));
+    // start beside the player, a little to the side, clear of the ball
+    let sx = A.x + dim * 0.16, sy = A.y - dim * 0.04;
+    // (a slice comes down onto the player's level, clear of the hint below)
+    if (ghostKind === 'down') { sx -= dx * len; sy -= dy * len; }
+    const rot = Math.atan2(dx, -dy) * 180 / Math.PI;
+    el.style.cssText = `left:${sx.toFixed(1)}px;top:${(sy - len - 14).toFixed(1)}px;bottom:auto;margin-left:-22px;--len:${len}px;--rot:${rot.toFixed(1)}deg`;
   }
   // In a lesson the finger shows its swipe until a good rep, and again after
   // each miss.
@@ -1980,6 +2021,7 @@
         if (now - net.lastHeard > 6000) { retireMatch('lost'); leaveOnline(false); showMenu('Connection to the other player was lost.'); }
       }
       updateHud();
+      placeGhost();
       if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0) $('msg').hidden = true; }
       if (shotTimer > 0) { shotTimer -= dt; if (shotTimer <= 0) $('shot').hidden = true; }
       showAchievements(now / 1000);

@@ -187,21 +187,19 @@
     #shot { max-width: 32vw; justify-content: flex-end; order: 2; margin-left: auto; }
   }
   /* the first serves and returns: a ghost finger shows the swipe */
-  #ghost { position: fixed; left: 76%; bottom: calc(env(safe-area-inset-bottom, 0px) + 16%); width: 44px; height: 120px; margin-left: -22px; pointer-events: none;
-    --len: 92px; --dur: 1.3s; transform: rotate(var(--rot, 0deg)); }
+  #ghost { position: fixed; left: 76%; bottom: calc(env(safe-area-inset-bottom, 0px) + 16%); width: 44px; height: calc(var(--len) + 28px); margin-left: -22px; pointer-events: none;
+    --len: 92px; --dur: 1.3s; transform: rotate(var(--rot, 0deg)); transform-origin: 50% calc(100% - 14px); }
   #ghost::before { content: ''; position: absolute; left: 20px; top: 14px; bottom: 14px; width: 4px; border-radius: 2px; background: linear-gradient(to top, rgba(228,255,74,0), rgba(228,255,74,0.7)); }
-  #ghost::after { content: ''; position: absolute; left: 8px; bottom: 0; width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--ball); background: rgba(228,255,74,0.3); box-shadow: 0 0 14px rgba(228,255,74,0.7); animation: ghostUp var(--dur) ease-in-out infinite; }
+  #ghost::after { content: ''; position: absolute; left: 8px; top: calc(100% - 16px); width: 42px; height: 59px; transform-origin: 13.6px 2px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 56'%3E%3Cg stroke='%230b0b1a' stroke-width='3'%3E%3Crect x='8' y='2' width='10' height='30' rx='5' fill='%23fff'/%3E%3Crect x='6' y='22' width='29' height='27' rx='8' fill='%23fff'/%3E%3Crect x='17' y='21' width='7' height='11' rx='3.5' fill='%23fff'/%3E%3Crect x='23' y='23' width='7' height='11' rx='3.5' fill='%23fff'/%3E%3Crect x='28.5' y='26' width='6.5' height='11' rx='3.25' fill='%23fff'/%3E%3C/g%3E%3Crect x='8' y='2' width='10' height='30' rx='5' fill='%23fff' stroke='none'/%3E%3Crect x='6' y='22' width='29' height='27' rx='8' fill='%23fff' stroke='none'/%3E%3Crect x='17' y='21' width='7' height='11' rx='3.5' fill='%23fff' stroke='none'/%3E%3Crect x='23' y='23' width='7' height='11' rx='3.5' fill='%23fff' stroke='none'/%3E%3Crect x='28.5' y='26' width='6.5' height='11' rx='3.25' fill='%23fff' stroke='none'/%3E%3Crect x='5' y='33' width='20' height='8' rx='4' fill='%23fff' stroke='%230b0b1a' stroke-width='1.5'/%3E%3Crect x='10' y='4' width='6' height='5' rx='2.5' fill='%23dde' /%3E%3Crect x='9' y='47' width='22' height='8' rx='2' fill='%2325d9ff' stroke='%230b0b1a' stroke-width='1.5'/%3E%3C/svg%3E") center / contain no-repeat; filter: drop-shadow(0 0 8px rgba(228,255,74,0.8));
+    animation: ghostUp var(--dur) ease-in-out infinite; }
   #ghost.g-tap::before { display: none; }
-  #ghost.g-tap::after { bottom: 46px; animation: ghostTap 1.1s ease-in-out infinite; }
+  #ghost.g-tap::after { top: 30px; animation: ghostTap 1.1s ease-in-out infinite; }
   /* the lessons' gestures: the same finger, turned, shorter or slower */
-  #ghost.g-left { --rot: -35deg; }
-  #ghost.g-right { --rot: 35deg; }
-  #ghost.g-down { --rot: 180deg; }
-  #ghost.g-short { --len: 38px; --dur: 0.9s; }
-  #ghost.g-short::before { top: 64px; }
+  #ghost.g-short { --dur: 0.9s; }
   #ghost.g-lob { --dur: 2.4s; }
   #ghost.g-smash { --dur: 0.8s; }
-  @keyframes ghostUp { 0% { transform: translateY(0); opacity: 0; } 15% { opacity: 1; } 75% { transform: translateY(calc(-1 * var(--len))); opacity: 1; } 100% { transform: translateY(calc(-1 * var(--len))); opacity: 0; } }
+  @keyframes ghostUp { 0% { transform: translateY(0) rotate(calc(-1 * var(--rot, 0deg))); opacity: 0; } 15% { opacity: 1; } 75% { transform: translateY(calc(-1 * var(--len))) rotate(calc(-1 * var(--rot, 0deg))); opacity: 1; } 100% { transform: translateY(calc(-1 * var(--len))) rotate(calc(-1 * var(--rot, 0deg))); opacity: 0; } }
   @keyframes ghostTap { 0%, 100% { transform: scale(1); opacity: 0.9; } 50% { transform: scale(0.7); opacity: 0.5; } }
 
   /* Zen mode: nothing on screen but the pause button. The score goes up on
@@ -475,7 +473,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     #msg.pop, .row.tired .stam-fill, #ghost::after, #lobbyText.busy::before { animation: none; }
-    #ghost::after { transform: translateY(calc(-0.5 * var(--len))); }
+    #ghost::after { transform: translateY(calc(-0.5 * var(--len))) rotate(calc(-1 * var(--rot, 0deg))); }
   }
 </style>
 </head>
