@@ -147,6 +147,11 @@
   #msg[data-tone="warn"] .big { text-shadow: 0 0 22px var(--gold); color: #fff3d6; }
   #msg .sub { margin-top: 8px; font-size: 15px; color: var(--muted); letter-spacing: 0.05em; }
   #msg.pop { animation: pop 0.35s ease-out; }
+  /* in a lesson: lower down, over the player, where the eyes are, and smaller
+     so it covers less of the court */
+  #msg.low { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 30%); }
+  #msg.low .big { font-size: clamp(26px, 8vw, 46px); }
+  #msg.low .sub { color: var(--ink); font-size: 15px; text-shadow: 0 1px 4px #000, 0 0 10px #000; }
   @keyframes pop { from { transform: scale(1.25); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 
   /* The foot of the screen: what you just hit, as chips, over the hint for
@@ -182,12 +187,21 @@
     #shot { max-width: 32vw; justify-content: flex-end; order: 2; margin-left: auto; }
   }
   /* the first serves and returns: a ghost finger shows the swipe */
-  #ghost { position: fixed; left: 76%; bottom: calc(env(safe-area-inset-bottom, 0px) + 16%); width: 44px; height: 120px; margin-left: -22px; pointer-events: none; }
+  #ghost { position: fixed; left: 76%; bottom: calc(env(safe-area-inset-bottom, 0px) + 16%); width: 44px; height: 120px; margin-left: -22px; pointer-events: none;
+    --len: 92px; --dur: 1.3s; transform: rotate(var(--rot, 0deg)); }
   #ghost::before { content: ''; position: absolute; left: 20px; top: 14px; bottom: 14px; width: 4px; border-radius: 2px; background: linear-gradient(to top, rgba(228,255,74,0), rgba(228,255,74,0.7)); }
-  #ghost::after { content: ''; position: absolute; left: 8px; bottom: 0; width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--ball); background: rgba(228,255,74,0.3); box-shadow: 0 0 14px rgba(228,255,74,0.7); animation: ghostUp 1.3s ease-in-out infinite; }
-  #ghost.tap::before { display: none; }
-  #ghost.tap::after { bottom: 46px; animation: ghostTap 1.1s ease-in-out infinite; }
-  @keyframes ghostUp { 0% { transform: translateY(0); opacity: 0; } 15% { opacity: 1; } 75% { transform: translateY(-92px); opacity: 1; } 100% { transform: translateY(-92px); opacity: 0; } }
+  #ghost::after { content: ''; position: absolute; left: 8px; bottom: 0; width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--ball); background: rgba(228,255,74,0.3); box-shadow: 0 0 14px rgba(228,255,74,0.7); animation: ghostUp var(--dur) ease-in-out infinite; }
+  #ghost.g-tap::before { display: none; }
+  #ghost.g-tap::after { bottom: 46px; animation: ghostTap 1.1s ease-in-out infinite; }
+  /* the lessons' gestures: the same finger, turned, shorter or slower */
+  #ghost.g-left { --rot: -35deg; }
+  #ghost.g-right { --rot: 35deg; }
+  #ghost.g-down { --rot: 180deg; }
+  #ghost.g-short { --len: 38px; --dur: 0.9s; }
+  #ghost.g-short::before { top: 64px; }
+  #ghost.g-lob { --dur: 2.4s; }
+  #ghost.g-smash { --dur: 0.8s; }
+  @keyframes ghostUp { 0% { transform: translateY(0); opacity: 0; } 15% { opacity: 1; } 75% { transform: translateY(calc(-1 * var(--len))); opacity: 1; } 100% { transform: translateY(calc(-1 * var(--len))); opacity: 0; } }
   @keyframes ghostTap { 0%, 100% { transform: scale(1); opacity: 0.9; } 50% { transform: scale(0.7); opacity: 0.5; } }
 
   /* Zen mode: nothing on screen but the pause button. The score goes up on
@@ -461,7 +475,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     #msg.pop, .row.tired .stam-fill, #ghost::after, #lobbyText.busy::before { animation: none; }
-    #ghost::after { transform: translateY(-46px); }
+    #ghost::after { transform: translateY(calc(-0.5 * var(--len))); }
   }
 </style>
 </head>

@@ -143,25 +143,25 @@
   // bounce, and the shot the player hit).
   const LESSONS = [
     { title: 'Serve', serve: true, need: 2, hint: 'Tap to toss, then swipe up as the ball tops out in the ring',
-      intro: 'Tap to toss the ball, then swipe up when it tops out', pass: (d) => d.ok },
+      intro: 'Tap to toss the ball, then swipe up when it tops out', pass: (d) => d.ok, swipe: 'up' },
     { title: 'Forehand', wing: 'fh', need: 3, hint: 'Swipe up as the ring around the ball closes',
-      intro: 'Swipe up as the ring around the ball closes', pass: (d) => d.ok },
+      intro: 'Swipe up as the ring around the ball closes', pass: (d) => d.ok, swipe: 'up' },
     { title: 'Backhand', wing: 'bh', need: 2, hint: 'Same swipe on your left side. Late backhands drift left',
-      intro: 'Now on your backhand side', pass: (d) => d.ok },
+      intro: 'Now on your backhand side', pass: (d) => d.ok, swipe: 'up' },
     { title: 'Aim left', wing: 'fh', need: 2, hint: 'Swipe up and to the left. The ball goes where you swipe',
-      intro: 'Swipe towards the left of the court', pass: (d) => d.ok && d.x < -0.8 },
+      intro: 'Swipe towards the left of the court', pass: (d) => d.ok && d.x < -0.8, swipe: 'left', fix: 'Swipe further left', not: 'It went in, but not far enough left' },
     { title: 'Aim right', wing: 'bh', need: 2, hint: 'Swipe up and to the right',
-      intro: 'Now swipe towards the right', pass: (d) => d.ok && d.x > 0.8 },
+      intro: 'Now swipe towards the right', pass: (d) => d.ok && d.x > 0.8, swipe: 'right', fix: 'Swipe further right', not: 'It went in, but not far enough right' },
     { title: 'Slice', wing: 'bh', need: 2, hint: 'Swipe down for backspin. Top-left to bottom-right goes left',
-      intro: 'Swipe down to slice', pass: (d) => d.ok && d.shot && d.shot.spin === 'Slice' },
+      intro: 'Swipe down to slice', pass: (d) => d.ok && d.shot && d.shot.spin === 'Slice', swipe: 'down', fix: 'Swipe down', not: 'It went in, but a swipe up is a drive, not a slice' },
     { title: 'Drop shot', wing: 'fh', need: 1, hint: 'A short swipe drops the ball short. Land it in front of the service line',
-      intro: 'A short swipe drops it short', pass: (d) => d.ok && d.y < CT.COURT.SL },
+      intro: 'A short swipe drops it short', pass: (d) => d.ok && d.y < CT.COURT.SL, swipe: 'short', fix: 'Shorter swipe', not: 'It went in, but past the service line' },
     { title: 'Lob', wing: 'fh', need: 1, hint: 'Swipe up slowly over a quarter of the screen or more, as the ball arrives',
-      intro: 'A slow, long swipe up lobs', pass: (d) => d.ok && d.shot && d.shot.spin === 'Lob' },
+      intro: 'A slow, long swipe up lobs', pass: (d) => d.ok && d.shot && d.shot.spin === 'Lob', swipe: 'lob', fix: 'Slower, longer swipe', not: 'It went in, but too quick a swipe for a lob' },
     { title: 'Volley', feed: 'volley', wing: 'fh', need: 2, hint: 'At the net, swipe as the ring closes, before the ball bounces',
-      intro: 'You\'re at the net: hit it out of the air', pass: (d) => d.ok && d.shot && /volley/i.test(d.shot.kind) },
+      intro: 'You\'re at the net: hit it out of the air', pass: (d) => d.ok && d.shot && /volley/i.test(d.shot.kind), swipe: 'up', fix: 'Hit it before the bounce', not: 'It went in, but it had bounced first' },
     { title: 'Smash', feed: 'smash', need: 1, hint: 'Wait under the lob and swipe hard, up or down, as the ring closes',
-      intro: 'A lob is coming: smash it', pass: (d) => d.ok && d.shot && d.shot.kind === 'overhead' },
+      intro: 'A lob is coming: smash it', pass: (d) => d.ok && d.shot && d.shot.kind === 'overhead', swipe: 'smash', fix: 'Smash it out of the air', not: 'It went in, but it had bounced first' },
     { title: 'Play a point', rally: true, need: 1, hint: 'Rally with the CPU. Move it side to side and win one point',
       intro: 'Now win a point against the CPU', pass: (d) => d.ok },
   ];
@@ -170,21 +170,21 @@
   // never ends (`wing` true: fed to the wing picked on the practice screen).
   const SHOT_TYPES = [
     { id: 'drive', title: 'Drive', sub: 'Topspin or flat', wing: true, hint: 'Swipe up as the ring around the ball closes. A fast flick hits harder',
-      pass: (d) => d.ok && d.shot && d.shot.spin !== 'Slice' && d.shot.spin !== 'Lob', not: 'That was a slice or lob' },
+      pass: (d) => d.ok && d.shot && d.shot.spin !== 'Slice' && d.shot.spin !== 'Lob', not: 'It went in, but as a slice or lob', fix: 'Quick swipe up', swipe: 'up' },
     { id: 'slice', title: 'Slice', sub: 'Swipe down', wing: true, hint: 'Swipe down for backspin. Top-left to bottom-right goes left',
-      pass: (d) => d.ok && d.shot && d.shot.spin === 'Slice', not: 'Swipe down to slice' },
+      pass: (d) => d.ok && d.shot && d.shot.spin === 'Slice', not: 'It went in, but a swipe up is a drive', fix: 'Swipe down', swipe: 'down' },
     { id: 'drop', title: 'Drop shot', sub: 'Short swipe', wing: true, hint: 'A short swipe drops the ball short. Land it in front of the service line',
-      pass: (d) => d.ok && d.y < CT.COURT.SL, not: 'Land it in front of the service line' },
+      pass: (d) => d.ok && d.y < CT.COURT.SL, not: 'It went in, but past the service line', fix: 'Shorter swipe', swipe: 'short' },
     { id: 'lob', title: 'Lob', sub: 'Slow, long swipe', wing: true, hint: 'Swipe up slowly over a quarter of the screen or more, as the ball arrives',
-      pass: (d) => d.ok && d.shot && d.shot.spin === 'Lob', not: 'Slower and longer for a lob' },
+      pass: (d) => d.ok && d.shot && d.shot.spin === 'Lob', not: 'It went in, but too quick a swipe for a lob', fix: 'Slower, longer swipe', swipe: 'lob' },
     { id: 'volley', title: 'Volley', sub: 'At the net', wing: true, feed: 'volley', hint: 'At the net, swipe as the ring closes, before the ball bounces',
-      pass: (d) => d.ok && d.shot && /volley/i.test(d.shot.kind), not: 'Hit it before it bounces' },
+      pass: (d) => d.ok && d.shot && /volley/i.test(d.shot.kind), not: 'It went in, but it had bounced first', fix: 'Hit it before the bounce', swipe: 'up' },
     { id: 'smash', title: 'Smash', sub: 'Off a lob', feed: 'smash', hint: 'Wait under the lob and swipe hard, up or down, as the ring closes',
-      pass: (d) => d.ok && d.shot && d.shot.kind === 'overhead', not: 'Take it out of the air, above your head' },
+      pass: (d) => d.ok && d.shot && d.shot.kind === 'overhead', not: 'It went in, but it had bounced first', fix: 'Smash it out of the air', swipe: 'smash' },
     { id: 'serve', title: 'Serve', sub: 'Both boxes', serve: true, hint: 'Tap to toss, then swipe up as the ball tops out in the ring',
-      pass: (d) => d.ok },
+      pass: (d) => d.ok, swipe: 'up' },
     { id: 'return', title: 'Return', sub: 'Of a real serve', feed: 'return', hint: 'The machine serves at full pace. Swipe as the ring closes',
-      pass: (d) => d.ok },
+      pass: (d) => d.ok, swipe: 'up' },
   ];
   const WING_NAMES = { fh: 'forehand', bh: 'backhand', mix: 'both wings' };
   let practiceWing = 'fh';
@@ -226,6 +226,26 @@
     else beginMatch({ ...chars, timeScale: LESSON_TIME, control: ['human', 'feeder'], autoMove: [autoMove, false],
       drill: { serve: !!L.serve, wing: L.wing, feed: L.feed, reps: 0, vary: !!tut.practice } });
     showMsg(L.title, L.intro, 'neutral');
+    tut.ghost = !!L.swipe;
+    hintForState();
+  }
+
+  // What to do after a rep that didn't pass: the big words say what to do
+  // next time, the small ones what happened.
+  const TIMING_MS = 60;   // further off than this, the advice is about timing
+  function advice(L, d) {
+    if (d.ok) return [L.fix || 'Again', L.not || 'It went in, but not the shot this lesson wants'];
+    const s = d.shot;
+    if (d.text === 'Fault' || (d.text === 'Net' && L.serve)) {
+      return s && Math.abs(s.errMs) > TIMING_MS ? [s.errMs > 0 ? 'Swipe earlier' : 'Swipe later', 'The serve missed the box. Swipe as the ball tops out']
+        : [d.text === 'Net' ? 'Swipe longer' : 'Swipe shorter', d.text === 'Net' ? 'The serve hit the net' : 'The serve landed past the box'];
+    }
+    if (!s || d.text === 'Missed') return ['Swipe as the ring closes', 'You didn\'t hit the ball'];
+    if (Math.abs(s.errMs) > TIMING_MS) return [s.errMs > 0 ? 'Swipe earlier' : 'Swipe later', (s.errMs > 0 ? 'Late' : 'Early') + ' by ' + Math.abs(s.errMs) + ' ms, so it missed'];
+    if (s.overhit) return ['Swipe slower', 'Too fast a flick flies long'];
+    if (d.text === 'Net') return ['Swipe longer', 'It hit the net. A longer swipe goes deeper'];
+    if (d.x != null && Math.abs(d.x) > CT.COURT.SW) return ['Aim more to the middle', 'It went wide'];
+    return ['Swipe shorter', 'It went long'];
   }
 
   function onDrill(d) {
@@ -238,14 +258,17 @@
       blip(good ? 520 : 200, 0.18, 'triangle', 0.07, good ? 780 : 120);
       const score = `${tut.made} of ${tut.tried}`;
       if (good) showMsg(tut.streak >= 3 ? tut.streak + ' in a row' : 'Nice', score, 'good');
-      else showMsg(d.ok ? 'In, but not quite' : d.text, (d.ok && L.not) || score, 'warn');
+      else { const [big, sub] = advice(L, d); showMsg(big, sub + ' · ' + score, 'warn'); }
+      showSwipe(L, !good);
       updateHud();
       return;
     }
     if (good) tut.done++;
     blip(good ? 520 : 200, 0.18, 'triangle', 0.07, good ? 780 : 120);
     if (tut.done < L.need) {
-      showMsg(good ? 'Nice' : d.ok ? 'In, but not quite' : d.text, good ? (L.need - tut.done) + ' more' : L.hint, good ? 'good' : 'warn');
+      if (good) showMsg('Nice', (L.need - tut.done) + ' more', 'good');
+      else { const [big, sub] = advice(L, d); showMsg(big, sub, 'warn'); }
+      showSwipe(L, !good);
       return;
     }
     if (tut.i + 1 < LESSONS.length) {
@@ -558,6 +581,8 @@
     el.querySelector('.big').textContent = text;
     el.querySelector('.sub').textContent = sub || '';
     el.dataset.tone = tone || 'neutral';
+    // in a lesson it sits low, by the player, where the eyes are
+    el.classList.toggle('low', !!tut);
     el.hidden = false;
     el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
     msgTimer = 1.6;
@@ -590,7 +615,20 @@
 
   function setHint(text, tip) { const el = $('hint'); el.textContent = text; el.classList.toggle('tip', !!tip); }
   // the ghost finger: 'tap', 'swipe' or nothing
-  function setGhost(kind) { const el = $('ghost'); el.hidden = !kind; el.classList.toggle('tap', kind === 'tap'); }
+  // (a swipe can also be one of the lesson gestures: 'left', 'right', 'down',
+  // 'short', 'lob' or 'smash'; 'swipe' and 'up' are a plain swipe up)
+  function setGhost(kind) {
+    const el = $('ghost');
+    el.hidden = !kind;
+    el.className = kind ? 'g-' + (kind === 'swipe' ? 'up' : kind) : '';
+  }
+  // In a lesson the finger shows its swipe until a good rep, and again after
+  // each miss.
+  function showSwipe(L, on) {
+    if (!tut) return;
+    tut.ghost = on && !!L.swipe;
+    hintForState();
+  }
 
   // The HUD is refreshed every frame, but only what changed is written: a
   // DOM write each frame makes the browser restyle the HUD each frame too.
@@ -668,7 +706,8 @@
     const humanServing = game.server === me;
     // new players, and the tutorial's serve lesson, get the gesture shown
     const coach = (!seen && !tut) || (tut && lesson().serve);
-    setGhost(coach && humanServing && game.control[me] === 'human' ? (game.phase === 'preServe' ? 'tap' : game.phase === 'toss' ? 'swipe' : null) : null);
+    if (tut && !lesson().serve) setGhost(tut.ghost ? lesson().swipe : null);
+    else setGhost(coach && humanServing && game.control[me] === 'human' ? (game.phase === 'preServe' ? 'tap' : game.phase === 'toss' ? 'swipe' : null) : null);
     if (tut) { setHint(lesson().hint); return; }
     if (game.phase === 'preServe') setHint(humanServing ? 'Tap to toss the ball' : autoMove ? 'Get ready to return' : 'Tap the court to move into position');
     else if (game.phase === 'toss' && humanServing) setHint('Swipe up as the ball tops out in the ring');

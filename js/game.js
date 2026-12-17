@@ -1261,7 +1261,13 @@
   function pointTo(g, w, text, detail) {
     if (g.phase === 'pointOver' || g.phase === 'matchOver') return;
     // (a feed that misses the court doesn't count either way)
-    if (g.drill) { drillEnd(g, g.ball.lastHitter === 1 && w === 0 ? null : w === 0, w === 0 ? text : 'Missed'); return; }
+    // (our own shot that missed says how: 'Net' or 'Out', and where it landed;
+    // a ball we never hit back is 'Missed')
+    if (g.drill) {
+      const ours = g.ball.lastHitter === 0;
+      drillEnd(g, !ours && w === 0 ? null : w === 0, w === 0 || ours ? text : 'Missed', ours && w !== 0 ? g.ball.pos : null);
+      return;
+    }
     g.held = null;
     // an unforced miss counts against the wing it was hit with
     const ls = g.lastShot, sc = g.scout;
