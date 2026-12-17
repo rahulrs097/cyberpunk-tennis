@@ -24,19 +24,46 @@ const L = (rx, up, fw) => new THREE.Vector3(-rx, up, fw);
 const set = (v, rx, up, fw) => v.set(-rx, up, fw);
 
 // ---------------- materials ----------------
+// The two painted textures here (the matcap and the racket strings) keep
+// their painter and live in ordinary memory (willReadFrequently), like
+// render3d's canvasTex: on a phone, switching apps can wipe GPU-backed 2D
+// canvases, and three.js then re-uploads a blank one, which turned the
+// whole skin black (only the glowing trim and the rim were left).
+const PAINTED = new Set();
+function repaint(p) {
+  const g = p.cv.getContext('2d', { willReadFrequently: true });
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, p.cv.width, p.cv.height);
+  p.draw(g);
+  p.t.needsUpdate = true;
+}
+// shared: the matcap is one texture for every model, so render3d disposing
+// an old model (which frees its GPU copy) must not stop it being repainted
+function paintedTex(size, draw, shared = false) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  const t = new THREE.CanvasTexture(cv);
+  const p = { cv, draw, t };
+  repaint(p);
+  PAINTED.add(p);
+  cv.addEventListener('contextrestored', () => repaint(p));
+  if (!shared) t.addEventListener('dispose', () => PAINTED.delete(p));
+  return t;
+}
+// back from another app (render3d's refresh): paint them all again
+export function repaintChars3d() { for (const p of PAINTED) repaint(p); }
+
 let matcap = null;
 function paintMatcap() {
-  const cv = document.createElement('canvas');
-  cv.width = cv.height = 128;
-  const g = cv.getContext('2d');
-  g.fillStyle = '#000'; g.fillRect(0, 0, 128, 128);
-  const ball = g.createRadialGradient(52, 40, 4, 64, 64, 66);
-  ball.addColorStop(0, '#ffffff'); ball.addColorStop(0.35, '#c9c4d6'); ball.addColorStop(0.75, '#5d5870'); ball.addColorStop(1, '#25222f');
-  g.fillStyle = ball; g.beginPath(); g.arc(64, 64, 63, 0, Math.PI * 2); g.fill();
-  const hot = (x, y, r, c) => { const h = g.createRadialGradient(x, y, 0, x, y, r); h.addColorStop(0, c); h.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = h; g.fillRect(0, 0, 128, 128); };
-  hot(44, 28, 20, 'rgba(255,236,210,0.9)');    // the floodlight's sheen
-  hot(104, 70, 26, 'rgba(255,120,200,0.35)');  // pink lamp from the side
-  const t = new THREE.CanvasTexture(cv);
+  const t = paintedTex(128, (g) => {
+    g.fillStyle = '#000'; g.fillRect(0, 0, 128, 128);
+    const ball = g.createRadialGradient(52, 40, 4, 64, 64, 66);
+    ball.addColorStop(0, '#ffffff'); ball.addColorStop(0.35, '#c9c4d6'); ball.addColorStop(0.75, '#5d5870'); ball.addColorStop(1, '#25222f');
+    g.fillStyle = ball; g.beginPath(); g.arc(64, 64, 63, 0, Math.PI * 2); g.fill();
+    const hot = (x, y, r, c) => { const h = g.createRadialGradient(x, y, 0, x, y, r); h.addColorStop(0, c); h.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = h; g.fillRect(0, 0, 128, 128); };
+    hot(44, 28, 20, 'rgba(255,236,210,0.9)');    // the floodlight's sheen
+    hot(104, 70, 26, 'rgba(255,120,200,0.35)');  // pink lamp from the side
+  }, true);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -199,13 +226,12 @@ function buildRacket(glow) {
     { geo: new THREE.CylinderGeometry(0.009, 0.011, 0.16, 6), at: at([0.04, 0.3, 0], [0, 0, -0.32]) },
     { geo: new THREE.TorusGeometry(0.135, 0.011, 6, 32), at: at([0, 0.53, 0], null, [0.95, 1.25, 1]) },
   ]), glowMat(glow, 1.6));
-  const cv = document.createElement('canvas');
-  cv.width = cv.height = 64;
-  const c = cv.getContext('2d');
-  c.strokeStyle = 'rgba(160,255,240,0.55)'; c.lineWidth = 1.5;
-  for (let i = 4; i < 64; i += 6) { c.beginPath(); c.moveTo(i, 0); c.lineTo(i, 64); c.moveTo(0, i); c.lineTo(64, i); c.stroke(); }
+  const stringTex = paintedTex(64, (c) => {
+    c.strokeStyle = 'rgba(160,255,240,0.55)'; c.lineWidth = 1.5;
+    for (let i = 4; i < 64; i += 6) { c.beginPath(); c.moveTo(i, 0); c.lineTo(i, 64); c.moveTo(0, i); c.lineTo(64, i); c.stroke(); }
+  });
   const strings = new THREE.Mesh(new THREE.CircleGeometry(0.13, 24), new THREE.MeshBasicMaterial({
-    map: new THREE.CanvasTexture(cv), color: new THREE.Color(glow), transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, toneMapped: false,
+    map: stringTex, color: new THREE.Color(glow), transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, toneMapped: false,
   }));
   strings.scale.set(0.95, 1.25, 1);
   strings.position.y = 0.53;
