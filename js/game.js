@@ -1713,6 +1713,7 @@
   CT.requestToss = requestToss;
   CT.requestSwipe = requestSwipe;
   CT.incomingInfo = incomingInfo;
+  CT.swingLead = swingLead;
   CT.landingFor = landingFor;
   CT.fwdOf = fwdOf;
   CT.viewAim = viewAim;

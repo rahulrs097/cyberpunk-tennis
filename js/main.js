@@ -218,10 +218,28 @@
   // (the hand shows each swipe), then picks: the tutorial, a tiebreak or the
   // menu. Only ever once ('ct.demo'); nothing is saved or counted.
   let demo = false;
+  // ...and in it, time stops at the moment to hit ('toss': the top of your
+  // toss, 'hit': the ball at your racket) until you swipe
+  let demoFrozen = null, demoGo = -1;   // (game time until which it doesn't stop again: the swipe plays out)
+  function setDemo(on) {
+    demo = on;
+    demoFrozen = null; demoGo = -1;
+    document.body.classList.toggle('demo', on);
+  }
+  function demoHold() {
+    if (!demo || !game || game.control[me] !== 'human') return false;
+    if (!demoFrozen && game.time >= demoGo) {
+      const info = CT.incomingInfo(game, me);
+      if (game.phase === 'toss' && game.server === me && game.ball.vel.z <= 0) demoFrozen = 'toss';
+      else if (game.phase === 'rally' && info && info.reach && info.t <= 0.03) demoFrozen = 'hit';
+      if (demoFrozen) { showMsg('Swipe now', demoFrozen === 'toss' ? 'Swipe up to serve' : 'Swipe up to hit it back', 'neutral'); msgTimer = Infinity; }
+    }
+    return !!demoFrozen;
+  }
   function startDemo() {
     me = 0;
     tut = null;
-    demo = true;
+    setDemo(true);
     canSave = false;
     try { localStorage.setItem('ct.demo', '1'); } catch (e) { /* storage is optional */ }
     const cpuChar = humanChar === 'octopus' ? 'philosopher' : 'octopus';
@@ -230,7 +248,9 @@
     showMsg('Your serve', 'Tap to toss the ball, then swipe up', 'neutral');
   }
   function demoOver(youWon) {
-    demo = false;
+    setDemo(false);
+    // (the scoreboard stays hidden behind the end card)
+    document.body.classList.add('demo');
     setGhost(null); setHint('');
     $('endTitle').textContent = youWon ? 'Nice point!' : 'Good try';
     $('endScore').textContent = '';
@@ -247,7 +267,7 @@
 
   function startTutorial() {
     me = 0;
-    demo = false;
+    setDemo(false);
     tut = { i: 0, done: 0 };
     runLesson();
   }
@@ -1136,6 +1156,12 @@
   // Hit `input` (as CT.requestSwipe takes it) now, or as if `late` seconds
   // ago (a swipe from the swipe pad, timed from when the finger let go).
   function playShot(input, late) {
+    // the first point waits for this swipe: it's on time, whenever it comes
+    if (demoFrozen) {
+      const was = demoFrozen;
+      demoFrozen = null; msgTimer = 0.3; demoGo = game.time + 0.4;
+      if (was === 'hit') { CT.requestSwipe(game, me, input, CT.swingLead(input) * game.timeScale); return; }
+    }
     const back = (late || 0) * game.timeScale;
     if (isGuest()) {
       // judge timing here, against the ball this player saw, play the shot
@@ -1851,7 +1877,7 @@
   function showMenu(note, keepVR) {
     // (only ever a line of text: a tap event handed in by mistake shows nothing)
     if (typeof note !== 'string') note = '';
-    demo = false;
+    setDemo(false);
     $('menuNote').textContent = note;
     $('menuNote').hidden = !note;
     requestAnimationFrame(drawPortraits);
@@ -2000,7 +2026,7 @@
     if (typeof lv !== 'string') lv = level;
     me = 0;
     tut = null;
-    demo = false;
+    setDemo(false);
     retireSaved();
     clearSaved();
     savedLevel = lv;
@@ -2079,7 +2105,7 @@
     if (loading !== wasLoading) { wasLoading = loading; document.body.classList.toggle('loading3d', !!loading); }
     if (game && (!paused || net) && !(loading && !net) && !(vr && vr.wait && !net) && !(vr && vr.home)) {
       const held = !!(net && net.started && net.lag) && checkLag(now);
-      if (!held) CT.updateGame(game, dt);
+      if (!held && !demoHold()) CT.updateGame(game, dt);
       if (net && net.started) {
         if (net.role === 'host' && now - net.sendT > 50) { net.sendT = now; send({ t: 'st', s: CT.snapshot(game), held }); }
         if (now - net.lastHeard > 6000) { retireMatch('lost'); leaveOnline(false); showMenu('Connection to the other player was lost.'); }
