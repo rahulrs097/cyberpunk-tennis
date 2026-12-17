@@ -355,6 +355,8 @@
   #trophies .sheet { margin-top: 0; }
   #pauseMenu .sheet { margin: auto auto 0; }
   #pauseMenu .btns { flex-direction: column; }
+  /* the first point's end card has three choices: one under another */
+  #end .btns:has(#endTut:not([hidden])) { flex-direction: column; }
   #pauseScore { color: var(--ink); font-variant-numeric: tabular-nums; }
   .hist .vs-stats { margin: 0 10px 10px; width: calc(100% - 20px); }
   #pauseStats { margin-bottom: 32px; }
