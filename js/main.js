@@ -312,7 +312,7 @@
     if (tut.practice) {
       tut.tried++;
       if (good) { tut.made++; tut.streak++; tut.best = Math.max(tut.best, tut.streak); } else tut.streak = 0;
-      blip(good ? 520 : 200, 0.18, 'triangle', 0.07, good ? 780 : 120);
+      realSfx(good ? 'won' : 'lost', {});
       const score = `${tut.made} of ${tut.tried}`;
       if (good) showMsg(tut.streak >= 3 ? tut.streak + ' in a row' : 'Nice', score, 'good');
       else { const [big, sub] = advice(L, d); showMsg(big, sub + ' · ' + score, 'warn'); }
@@ -321,7 +321,8 @@
       return;
     }
     if (good) tut.done++;
-    blip(good ? 520 : 200, 0.18, 'triangle', 0.07, good ? 780 : 120);
+    // the same chimes as a point in a match, ringing longer for a lesson done
+    realSfx(good ? 'won' : 'lost', { result: tut.done >= L.need ? 'game' : null });
     if (tut.done < L.need) {
       if (good) showMsg('Nice', (L.need - tut.done) + ' more', 'good');
       else { const [big, sub] = advice(L, d); showMsg(big, sub, 'warn'); }
