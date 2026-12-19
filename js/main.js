@@ -2331,10 +2331,16 @@
     $('camPause').querySelector('small').textContent = v === 'first' ? 'First person' : 'Chase';
   }
 
+  // Settings' Sound row: which of Real, Cyberpunk and Off is picked
+  function showSound() {
+    const v = muted ? 'off' : realSounds ? 'real' : 'cyber';
+    document.querySelectorAll('[data-sound]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sound === v)));
+  }
   function setSfx(on) {
     muted = !on;
     try { localStorage.setItem('ct.sfx', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
     document.querySelectorAll('[data-sfx]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
+    showSound();
     updateRain();
   }
 
@@ -2441,6 +2447,7 @@
     ballLook = value;
     try { localStorage.setItem('ct.ball', value); } catch (e) { /* storage is optional */ }
     document.querySelectorAll('[data-ball]').forEach((b) => b.setAttribute('aria-pressed', String(value === 'real')));
+    document.querySelectorAll('[data-ball-look]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ballLook === value)));
     CT.setBall(renderer, value);
   }
 
@@ -2686,17 +2693,21 @@
       if (on) buzz(14);   // a sample of what it feels like
     };
     pickRows();
-    document.querySelectorAll('[data-realsfx]').forEach((b) => {
-      b.setAttribute('aria-pressed', String(realSounds));
-      b.addEventListener('click', () => {
-        realSounds = !realSounds;
+    // Sound: Real (recordings), Cyberpunk (the made-up sounds) or Off. Off
+    // is the same as the pause menu's Sound switch.
+    document.querySelectorAll('[data-sound]').forEach((b) => b.addEventListener('click', () => {
+      const v = b.dataset.sound;
+      if (v !== 'off') {
+        realSounds = v === 'real';
         try { localStorage.setItem('ct.realsfx', realSounds ? '1' : '0'); } catch (e) { /* storage is optional */ }
-        b.setAttribute('aria-pressed', String(realSounds));
-        // a sample of what it sounds like now
-        ensureAudio();
-        realSfx('hit', { side: me, kmh: 110, x: 0, y: 0, z: 1 });
-      });
-    });
+      }
+      ensureAudio();
+      setSfx(v !== 'off');
+      // a sample of what it sounds like now
+      if (v !== 'off') realSfx('hit', { side: me, kmh: 110, x: 0, y: 0, z: 1 });
+    }));
+    showSound();
+    document.querySelectorAll('[data-ball-look]').forEach((b) => b.addEventListener('click', () => setBall(b.dataset.ballLook)));
     document.querySelectorAll('[data-ballcam]').forEach((b) => {
       b.setAttribute('aria-pressed', String(ballCamOn));
       b.addEventListener('click', () => {
