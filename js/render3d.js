@@ -1272,7 +1272,9 @@ function buildBall(scene) {
       const sh = CT.ballShadow(b.pos.z, 0.09);
       shadow.scale.setScalar(2 * sh.rad * 1.4);
       shadow.material.opacity = sh.alpha;
-      const T = g.trail, n = Math.min(T.length, TRAIL_MAX);
+      // a fast shot's trail burns longer and hotter (render.js trailHeat)
+      const heat = CT.trailHeat ? CT.trailHeat(r) : 0;
+      const T = g.trail, n = Math.min(T.length, heat > 0 ? TRAIL_MAX : 10);
       const off = T.length - n;
       for (let i = 0; i < TRAIL_MAX; i++) {
         const k = Math.min(i, n - 1), t = T[off + Math.max(0, k)];
@@ -1284,12 +1286,13 @@ function buildBall(scene) {
         side.crossVectors(d, view).normalize();
         const fr = n > 1 ? k / (n - 1) : 0;
         const dd = Math.max(0.4, view.length());
-        const w = Math.max((r.vr ? 0.6 : 1.5) * dd / f, 0.08) * fr * 0.5;
+        const w = Math.max((r.vr ? 0.6 : 1.5) * dd / f, 0.08) * fr * 0.5 * (1 + heat * 1.2) * (CT.trailWidth ? CT.trailWidth(r) : 1);
         tpos[i * 6] = a.x + side.x * w; tpos[i * 6 + 1] = a.y + side.y * w; tpos[i * 6 + 2] = a.z + side.z * w;
         tpos[i * 6 + 3] = a.x - side.x * w; tpos[i * 6 + 4] = a.y - side.y * w; tpos[i * 6 + 5] = a.z - side.z * w;
         // (the real ball leaves a faint motion streak, the neon one a bright tail)
-        const c = (real ? fr * fr * 0.16 : fr * 0.45) * (i < n ? 1 : 0);
-        const tc = real ? [0.85, 0.9, 0.55] : [0.89, 1.0, 0.29];
+        const c = (real ? fr * fr * (0.16 + 0.3 * heat) : fr * (0.45 + 0.4 * heat)) * (i < n ? 1 : 0);
+        // (hot: magenta-orange at the tail to the ball's yellow at its head)
+        const tc = real ? [0.85, 0.9, 0.55] : heat > 0 ? [1, 0.35 + 0.65 * fr * fr, 0.55 * (1 - fr) + 0.29 * fr] : [0.89, 1.0, 0.29];
         for (const o of [0, 3]) { tcol[i * 6 + o] = tc[0] * c; tcol[i * 6 + o + 1] = tc[1] * c; tcol[i * 6 + o + 2] = tc[2] * c; }
       }
       tg.attributes.position.needsUpdate = true;

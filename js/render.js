@@ -22,7 +22,10 @@
 
   // Chase-camera framing. Raised high enough that the ball stays visible over
   // your player's head, looking a little past the net.
-  const CAM = { back: 7.2, height: 6.4, lookAhead: 13, follow: 0.75, ballPull: 0.4, ease: 3.2 };
+  // (spring: how quickly it settles, higher = quicker; lead: seconds ahead
+  // of a running player; serveIn / serveDown: metres closer and lower while
+  // a serve is set up, on a softer spring so the move is slow and smooth)
+  const CAM = { back: 7.2, height: 6.4, lookAhead: 13, follow: 0.75, ballPull: 0.45, spring: 3.4, serveSpring: 2.2, lead: 0.25, serveIn: 1.4, serveDown: 0.7 };
   // First-person framing: eyes a little behind the player's centre so the
   // ball stays in view as it comes onto the racket. The head follows the
   // ball all the time, on a spring so it never snaps.
@@ -220,24 +223,138 @@
 
   // ---------------- camera control ----------------
   function updateCamera(r, g, human, dt) {
-    if (r.vr) { updateHead(r, g, human, dt); return; }
-    if (r.view === 'first') { updateEye(r, g, human, dt); return; }
+    const c = r.cam;
+    // the effects below move the camera for this frame only: put back where
+    // the view itself left it, so its own smoothing never sees them
+    if (c.base) { Object.assign(c, c.base); c.base = null; }
+    if (r.vr) { r.fx = null; updateHead(r, g, human, dt); return; }
+    if (r.view === 'first') updateEye(r, g, human, dt);
+    else updateChase(r, g, human, dt);
+    cameraFx(r, g, dt);
+  }
+
+  // Chase view. Every part of the framing rides on a critically damped
+  // spring (no lag then lurch when the target jumps, as at a hit), leads a
+  // little where the player is running, and steps in closer and lower for
+  // the serve, easing back out to the rally framing once the ball is struck.
+  function updateChase(r, g, human, dt) {
     const c = r.cam;
     const p = g.players[human];
     const b = g.ball;
     const fwd = p.fwd;
+    const serve = g.phase === 'preServe' || g.phase === 'toss' ? 1 : 0;
+    // where the player is heading, a moment from now
+    const lead = p.moving ? Math.min(1.5, (p.v || 0) * CAM.lead) : 0;
+    const px = p.x + (p.dirX || 0) * lead, py = p.y + (p.dirY || 0) * lead;
     // follow the player across the court, staying behind them
-    const tx = p.x * CAM.follow, ty = p.y - fwd * CAM.back;
+    const tx = px * CAM.follow, ty = py - fwd * CAM.back;
     // look ahead down the court, turning towards the ball
     const bx = b.active ? b.pos.x : 0;
-    const lx = CT.clamp(p.x * 0.35 + bx * CAM.ballPull, -6, 6);
-    const ly = p.y + fwd * CAM.lookAhead;
-    const k = c.ready ? 1 - Math.exp(-dt * CAM.ease) : 1;
-    c.x += (tx - c.x) * k; c.y += (ty - c.y) * k; c.z = CAM.height;
-    c.lx += (lx - c.lx) * k; c.ly += (ly - c.ly) * k; c.lz = 0;
+    const lx = CT.clamp(px * 0.35 + bx * CAM.ballPull, -6, 6);
+    const ly = py + fwd * CAM.lookAhead;
+    const t = { x: tx, y: ty + fwd * CAM.serveIn * serve, z: CAM.height - CAM.serveDown * serve, lx, ly, lz: 0 };
+    const s = c.spring || (c.spring = {});
+    if (!c.ready) { for (const k in t) { c[k] = t[k]; s[k] = 0; } }
+    const w = serve ? CAM.serveSpring : CAM.spring, step = Math.min(dt, 0.05);
+    for (const k in t) {
+      s[k] = (s[k] || 0) + (w * w * (t[k] - c[k]) - 2 * w * (s[k] || 0)) * step;
+      c[k] += s[k] * step;
+    }
     c.ready = true;
     setBasis(c);
   }
+
+  // ---------------- camera effects ----------------
+  // A fast winner the other player can't reach cuts to a camera riding
+  // behind the ball. Not in VR (any move you didn't make yourself is a
+  // lurch), nor with the phone's reduce-motion setting.
+  // (back / up: metres behind and above the ball; ahead: how far down its
+  // path it looks, turned opp of the way towards the other player so they
+  // stay in the picture; drag: how quickly it comes to a stop after the
+  // bounce, rising to afterZ; `after` seconds past the bounce it eases back)
+  const BALLCAM = { back: 2.4, up: 0.65, minZ: 1.25, ahead: 9, inSecs: 0.32, outSecs: 0.6, after: 0.35, drag: 16, afterZ: 2.0, opp: 0.3, turn: 7 };
+
+  // After each hit: how fast the ball left the racket, for its trail.
+  function impact(r, d) {
+    const fx = r.fx || (r.fx = {});
+    fx.heat = { pow: CT.clamp(((d.kmh || 80) - 55) / 100, 0, 1) };
+  }
+  function ballCam(r, on) {
+    const fx = r.fx || (r.fx = {});
+    if (!on) { fx.hero = null; return; }
+    if (CALM || r.vr) return;
+    fx.hero = { w: 0, out: false, hitT: null, over: 0 };
+  }
+
+  function cameraFx(r, g, dt) {
+    const fx = r.fx;
+    if (!fx) return;
+    const c = r.cam;
+    if (fx.heat && !g.ball.active) fx.heat = null;
+    let moved = false;
+    const base = { x: c.x, y: c.y, z: c.z, lx: c.lx, ly: c.ly, lz: c.lz };
+    const h = fx.hero;
+    if (h) {
+      const b = g.ball;
+      if (h.hitT === null) h.hitT = g.lastHitT;
+      // a new point cuts straight back; the ball coming back after all, or
+      // the point being over a moment, eases back to the usual view
+      if (g.phase === 'preServe' || g.phase === 'toss' || !b.active) { fx.hero = null; }
+      else {
+        if (g.lastHitT !== h.hitT) h.out = true;
+        if (b.bounces > 0 || g.phase !== 'rally') { h.over += dt; if (h.over > BALLCAM.after) h.out = true; }
+        h.w = CT.clamp(h.w + (h.out ? -dt / BALLCAM.outSecs : dt / BALLCAM.inSecs), 0, 1);
+        if (h.out && h.w <= 0) fx.hero = null;
+        else {
+          const hv = Math.hypot(b.vel.x, b.vel.y);
+          if (!h.cam) {
+            const dx = hv > 1 ? b.vel.x / hv : 0, dy = hv > 1 ? b.vel.y / hv : 1;
+            h.dir = { x: dx, y: dy };
+            h.cam = { x: b.pos.x - dx * BALLCAM.back, y: b.pos.y - dy * BALLCAM.back, z: Math.max(BALLCAM.minZ, b.pos.z + BALLCAM.up) };
+            h.look = { x: b.pos.x + dx * BALLCAM.ahead, y: b.pos.y + dy * BALLCAM.ahead, z: 0.4 };
+            h.vel = { x: 0, y: 0 };
+          }
+          const step = Math.min(dt, 0.05);
+          if (b.bounces === 0 && g.phase === 'rally') {
+            // riding behind the ball, looking down its path
+            if (hv > 1) {
+              const k = 1 - Math.exp(-step * BALLCAM.turn);
+              h.dir.x += (b.vel.x / hv - h.dir.x) * k; h.dir.y += (b.vel.y / hv - h.dir.y) * k;
+              const n = Math.hypot(h.dir.x, h.dir.y) || 1; h.dir.x /= n; h.dir.y /= n;
+            }
+            const nx = b.pos.x - h.dir.x * BALLCAM.back, ny = b.pos.y - h.dir.y * BALLCAM.back;
+            h.vel = { x: (nx - h.cam.x) / Math.max(step, 1e-3), y: (ny - h.cam.y) / Math.max(step, 1e-3) };
+            h.cam.x = nx; h.cam.y = ny;
+            h.cam.z += (Math.max(BALLCAM.minZ, b.pos.z + BALLCAM.up) - h.cam.z) * (1 - Math.exp(-step * 10));
+            const o = g.players[1 - (r.human || 0)];
+            const ax = b.pos.x + h.dir.x * BALLCAM.ahead + (o.x - b.pos.x - h.dir.x * BALLCAM.ahead) * BALLCAM.opp;
+            const ay = b.pos.y + h.dir.y * BALLCAM.ahead + (o.y - b.pos.y - h.dir.y * BALLCAM.ahead) * BALLCAM.opp;
+            const k = 1 - Math.exp(-step * 12);
+            h.look.x += (ax - h.look.x) * k; h.look.y += (ay - h.look.y) * k; h.look.z += (0.4 - h.look.z) * k;
+          } else {
+            // past the bounce: the camera coasts to a stop and watches the
+            // ball race away past the other player
+            const dk = Math.exp(-step * BALLCAM.drag);
+            h.vel.x *= dk; h.vel.y *= dk;
+            h.cam.x += h.vel.x * step; h.cam.y += h.vel.y * step;
+            h.cam.z += (BALLCAM.afterZ - h.cam.z) * (1 - Math.exp(-step * 3));
+            const k = 1 - Math.exp(-step * 6);
+            const o = g.players[1 - (r.human || 0)];
+            const ax = b.pos.x + (o.x - b.pos.x) * BALLCAM.opp, ay = b.pos.y + (o.y - b.pos.y) * BALLCAM.opp;
+            h.look.x += (ax - h.look.x) * k; h.look.y += (ay - h.look.y) * k; h.look.z += (Math.max(0.2, b.pos.z) - h.look.z) * k;
+          }
+          const e = h.w * h.w * (3 - 2 * h.w);
+          c.x += (h.cam.x - c.x) * e; c.y += (h.cam.y - c.y) * e; c.z += (h.cam.z - c.z) * e;
+          c.lx += (h.look.x - c.lx) * e; c.ly += (h.look.y - c.ly) * e; c.lz += (h.look.z - c.lz) * e;
+          moved = true;
+        }
+      }
+    }
+    if (moved) { c.base = base; setBasis(c); }
+  }
+  // the ball cam is on (most of the way): draw the scene as the chase
+  // view would, with no aiming guides or first-person racket
+  function ballCamOn(r) { return !!(r.fx && r.fx.hero && r.fx.hero.w > 0.35); }
 
   // First person: the eyes ride with the player and the head follows the
   // ball. Yaw and pitch run on critically damped springs, so a change of
@@ -1762,6 +1879,22 @@
     return { rad, glow: rad * 4 };
   }
 
+  // How hot the ball's trail burns: 0 for an ordinary shot, up to 1 for the
+  // fastest (from about 110 km/h), fading to white-hot yellow at the ball.
+  function trailHeat(r) {
+    const h = r.fx && r.fx.heat;
+    return h ? CT.clamp((h.pow - 0.45) / 0.45, 0, 1) : 0;
+  }
+  // (riding right behind the ball its trail points back at you, a pole down
+  // the screen: it fades away as the ball cam comes in)
+  function trailWidth(r) { return r.fx && r.fx.hero ? 1 - CT.clamp(r.fx.hero.w, 0, 1) : 1; }
+  function hotTrail(heat, fr) {
+    // tail: magenta-orange, head: the ball's yellow
+    const t = fr;
+    const R = 255, G = Math.round(90 + 165 * t * t), B = Math.round(140 * (1 - t) + 74 * t);
+    return `rgba(${R},${G},${B},${fr * (0.45 + 0.4 * heat)})`;
+  }
+
   function drawBall(ctx, r, g) {
     const b = g.ball;
     if (!b.active) return;
@@ -1769,15 +1902,20 @@
     drawShadow(ctx, r, b.pos.x, b.pos.y, sh.rad, sh.alpha);
     const p = proj(r, b.pos.x, b.pos.y, b.pos.z);
     if (p.behind) return;
-    if (g.trail.length > 1) {
+    const trailK = trailWidth(r);
+    if (g.trail.length > 1 && trailK > 0.02) {
+      const heat = trailHeat(r);
       ctx.save();
       ctx.lineCap = 'round';
-      for (let i = 1; i < g.trail.length; i++) {
-        const s = segment(r, [g.trail[i - 1].x, g.trail[i - 1].y, g.trail[i - 1].z], [g.trail[i].x, g.trail[i].y, g.trail[i].z]);
+      // (a fast shot's trail runs the whole length kept, an ordinary one 10)
+      const T = g.trail, i0 = heat > 0 ? 1 : Math.max(1, T.length - 9), len = T.length - i0 + 1;
+      for (let i = i0; i < T.length; i++) {
+        const s = segment(r, [T[i - 1].x, T[i - 1].y, T[i - 1].z], [T[i].x, T[i].y, T[i].z]);
         if (!s) continue;
         // (the real ball leaves only a faint streak)
-        ctx.strokeStyle = r.realBall ? `rgba(225,232,170,${(i / g.trail.length) ** 2 * 0.18})` : `rgba(228,255,74,${(i / g.trail.length) * 0.45})`;
-        ctx.lineWidth = Math.max(r.vr ? 0.6 : 1.5, 0.08 * s[1].s) * (i / g.trail.length);
+        const fr = (i - i0 + 1) / len;
+        ctx.strokeStyle = r.realBall ? `rgba(225,232,170,${fr * fr * (0.18 + 0.3 * heat)})` : heat > 0 ? hotTrail(heat, fr) : `rgba(228,255,74,${fr * 0.45})`;
+        ctx.lineWidth = Math.max(r.vr ? 0.6 : 1.5, 0.08 * s[1].s) * fr * (1 + heat * 1.2) * trailK;
         ctx.beginPath(); ctx.moveTo(s[0].x, s[0].y); ctx.lineTo(s[1].x, s[1].y); ctx.stroke();
       }
       ctx.restore();
@@ -2078,6 +2216,12 @@
     r.lastT = now;
     r.human = human;
     updateCamera(r, g, human, dt);
+    // the ball cam is drawn as the chase view, without the aiming guides
+    const view = r.view;
+    if (ballCamOn(r)) { r.view = 'chase'; info = null; land = null; }
+    try { draw(r, g, human, info, land, now, dt); } finally { r.view = view; }
+  }
+  function draw(r, g, human, info, land, now, dt) {
 
     const ctx = r.ctx;
     ctx.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
@@ -2450,6 +2594,11 @@
   CT.stormEvent = stormEvent;
   CT.CALM = CALM;
   CT.renderGame = render;
+  CT.impact = impact;
+  CT.ballCam = ballCam;
+  CT.ballCamOn = ballCamOn;
+  CT.trailHeat = trailHeat;
+  CT.trailWidth = trailWidth;
   // for js/render3d.js
   CT.R2D = { COURT, PAL, LAMPS, CARS, BOARD, BOARD_TEX, LOT_EDGE, LOT_BACK, STALL_IN, STALL_OUT, STALL_W, SPRITE_SCALE, hash, proj, sizeAt, playerPose, boardSource };
   CT.showBillboard = showBillboard;

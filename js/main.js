@@ -359,6 +359,9 @@
   // ---------------- sound ----------------
   let audio = null, master = null, muted = false;
   try { muted = localStorage.getItem('ct.sfx') === '0'; } catch (e) { /* storage is optional */ }
+  // a short buzz as you hit the ball: off unless picked in Settings
+  let haptics = false;
+  try { haptics = localStorage.getItem('ct.haptics') === '1'; } catch (e) { /* storage is optional */ }
   const SFX_GAIN = 2.6;   // sound effects level
   function ensureAudio() {
     if (audio) return;
@@ -591,20 +594,31 @@
   }
   // the game's sounds, in every mode (Rahul, 2026-11-24: only the zen ones,
   // no neon blips): a real racket and ball, a net, quiet chimes for points
+  // how hard a shot was struck, 0 (60 km/h or less) to 1 (180 km/h)
+  function hitPace(d) { return Math.max(0, Math.min(1, ((d.kmh || 90) - 60) / 120)); }
+  // the slowest winner that gets the ball cam
+  const BALLCAM_KMH = 100;
   function realSfx(kind, d) {
     if (!audio || muted) return;
     try {
       const t = audio.currentTime;
       if (kind === 'hit') {
-        // the striker's end; faster swings crack brighter and louder
+        // the striker's end; faster swings crack brighter and louder, and a
+        // big hit has weight: a deep body thud under the crack, and the ball
+        // tearing away through the air
         const s = placeAt(t, soundAt(d));
         const dist = s ? s.dist : d.side === me ? 0 : 1;
-        const pace = Math.max(0, Math.min(1, ((d.kmh || 90) - 60) / 120));
+        const pace = hitPace(d);
         const v = (1 - dist * 0.55) * (0.6 + pace * 0.5);
         const bus = s ? s.dest : distBus(t, dist);
         noisy(t, 0.035 + pace * 0.02, 0.11 * v, 'bandpass', 1500 + pace * 900, 1.2, bus);   // string crack
         noisy(t, 0.012, 0.08 * v, 'highpass', 4000, 0.7, bus);                                // the first click
         thump(t, 320 + pace * 120, 150, 0.06, 0.09 * v, bus);                                 // ball and frame
+        if (pace > 0.3) {
+          const big = (pace - 0.3) / 0.7;
+          thump(t, 150, 55, 0.09 + 0.05 * big, 0.11 * v * big, bus);                         // body thud
+          noisy(t + 0.015, 0.1 + 0.12 * big, 0.035 * v * big, 'bandpass', 700 + 500 * big, 0.8, bus);   // whoosh
+        }
         if (d.perfect) thump(t, 1150, 1100, 0.09, 0.012 * v, bus);                           // sweet-spot ring
       } else if (kind === 'bounce') {
         const s = placeAt(t, soundAt(d, true));
@@ -914,6 +928,9 @@
       lastHit = d;
       if (!tut && (rallyShots === LONG_RALLY || (d.perfect && d.side === me && /power|overhead/i.test(d.kind)))) CT.showBillboard(renderer, 'WOW', '#ff3fb4', 1.8);
       realSfx('hit', d);
+      CT.impact(renderer, d);
+      // a fast winner the other player can't get to: ride behind the ball
+      if (d.side === me && d.unreachable && d.kmh >= BALLCAM_KMH && !tut && !demo) CT.ballCam(renderer, true);
       if (d.side === me) {
         const kind = { fh: 'Forehand', bh: 'Backhand' }[d.wing];
         const label = d.kind === 'serve' ? 'Serve' : d.kind === 'overhead' ? 'Overhead' : d.kind === 'volley' ? kind + ' volley' : d.kind === 'power' ? 'Power ' + kind.toLowerCase() : d.kind === 'powerVolley' ? 'Power ' + kind.toLowerCase() + ' volley' : kind;
@@ -921,7 +938,8 @@
           : d.note && Math.abs(d.errMs) < 15 ? d.note
           : (d.errMs > 0 ? 'Late ' : 'Early ') + Math.abs(d.errMs) + ' ms' + (d.note ? ' · ' + d.note : '');
         showShot([label, { text: timing, ms: d.perfect ? 0 : d.errMs, cls: d.perfect ? 'good' : '' }, d.overhit && { text: 'Overhit', cls: 'bad' }, d.kmh + ' km/h', d.spin, d.curve]);
-        try { navigator.vibrate && navigator.vibrate(18); } catch (e) { /* optional */ }
+        // (kept short: a light tick for a touch shot, a firmer one for a big hit)
+        if (haptics) buzz(Math.round(8 + 14 * hitPace(d)));
       }
       hintForState();
     } else if (type === 'bounce') {
@@ -1089,6 +1107,8 @@
     if (!game || paused || touch) return;
     // (nothing to aim at while the rooftop loads)
     if (CT.loading3d(renderer)) { e.preventDefault(); return; }
+    // (nor while the ball cam follows a winner: the point is already won)
+    if (CT.ballCamOn(renderer)) { e.preventDefault(); return; }
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* capture is optional: the swipe still works without it */ }
     touch = { id: e.pointerId, pts: [{ x: e.clientX, y: e.clientY, t: performance.now() }] };
     e.preventDefault();
@@ -2603,6 +2623,17 @@
     document.querySelectorAll('[data-music]').forEach((b) => b.setAttribute('aria-pressed', String(musicOn)));
     document.querySelectorAll('[data-sfx]').forEach((b) => b.addEventListener('click', () => { ensureAudio(); setSfx(muted); }));
     setSfx(!muted);
+    const setHaptics = (on) => {
+      haptics = on;
+      try { localStorage.setItem('ct.haptics', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
+      document.querySelectorAll('[data-haptics]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
+      if (on) buzz(14);   // a sample of what it feels like
+    };
+    document.querySelectorAll('[data-haptics]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(haptics));
+      b.hidden = !navigator.vibrate;   // (iPhones can't buzz from a web page)
+      b.addEventListener('click', () => setHaptics(!haptics));
+    });
     document.querySelectorAll('[data-zen]').forEach((b) => b.addEventListener('click', () => setZen(!zen)));
     $('camPause').addEventListener('click', () => setView(view === 'first' ? 'chase' : 'first'));
     // (in a match the button shows whether the page really is full screen, so it flips that)
