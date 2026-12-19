@@ -359,6 +359,9 @@
   // ---------------- sound ----------------
   let audio = null, master = null, muted = false;
   try { muted = localStorage.getItem('ct.sfx') === '0'; } catch (e) { /* storage is optional */ }
+  // the ball cam on a fast winner (Settings, on unless turned off)
+  let ballCamOn = true;
+  try { ballCamOn = localStorage.getItem('ct.ballcam') !== '0'; } catch (e) { /* storage is optional */ }
   // a short buzz as you hit the ball: off unless picked in Settings
   let haptics = false;
   try { haptics = localStorage.getItem('ct.haptics') === '1'; } catch (e) { /* storage is optional */ }
@@ -594,6 +597,41 @@
   }
   // the game's sounds, in every mode (Rahul, 2026-11-24: only the zen ones,
   // no neon blips): a real racket and ball, a net, quiet chimes for points
+  // Settings rows with a few choices (theme, graphics, view...): the picked
+  // one shows between ‹ and ›, which press the row's hidden choice buttons
+  // in turn, so each choice still goes through that button's own handler.
+  // A tap on the row itself steps forward.
+  function pickRows() {
+    document.querySelectorAll('#settings .srow.choice').forEach((row) => {
+      const seg = row.querySelector('.seg');
+      const name = row.querySelector('span').textContent;
+      const arrow = (text, label) => {
+        const b = document.createElement('button');
+        b.textContent = text; b.setAttribute('aria-label', label + ' ' + name.toLowerCase());
+        return b;
+      };
+      const box = document.createElement('div'), prev = arrow('‹', 'Previous'), val = document.createElement('b'), next = arrow('›', 'Next');
+      box.className = 'pickval';
+      val.setAttribute('aria-live', 'polite');
+      box.append(prev, val, next);
+      row.append(box);
+      const show = () => { const on = seg.querySelector('[aria-pressed="true"]'); val.textContent = on ? on.textContent : ''; };
+      const step = (d) => {
+        const opts = [...seg.querySelectorAll('button')].filter((b) => !b.disabled && !b.hidden);
+        if (!opts.length) return;
+        const i = opts.findIndex((b) => b.getAttribute('aria-pressed') === 'true');
+        opts[(Math.max(0, i) + d + opts.length) % opts.length].click();
+        show();
+      };
+      prev.addEventListener('click', (e) => { e.stopPropagation(); step(-1); });
+      next.addEventListener('click', (e) => { e.stopPropagation(); step(1); });
+      // (the hidden buttons' own clicks bubble up here too: not a row tap)
+      row.addEventListener('click', (e) => { if (!e.target.closest('.seg, .pickval button')) step(1); });
+      new MutationObserver(show).observe(seg, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
+      show();
+    });
+  }
+
   // how hard a shot was struck, 0 (60 km/h or less) to 1 (180 km/h)
   function hitPace(d) { return Math.max(0, Math.min(1, ((d.kmh || 90) - 60) / 120)); }
   // the slowest winner that gets the ball cam
@@ -603,9 +641,7 @@
     try {
       const t = audio.currentTime;
       if (kind === 'hit') {
-        // the striker's end; faster swings crack brighter and louder, and a
-        // big hit has weight: a deep body thud under the crack, and the ball
-        // tearing away through the air
+        // the striker's end; faster swings crack brighter and louder
         const s = placeAt(t, soundAt(d));
         const dist = s ? s.dist : d.side === me ? 0 : 1;
         const pace = hitPace(d);
@@ -614,11 +650,6 @@
         noisy(t, 0.035 + pace * 0.02, 0.11 * v, 'bandpass', 1500 + pace * 900, 1.2, bus);   // string crack
         noisy(t, 0.012, 0.08 * v, 'highpass', 4000, 0.7, bus);                                // the first click
         thump(t, 320 + pace * 120, 150, 0.06, 0.09 * v, bus);                                 // ball and frame
-        if (pace > 0.3) {
-          const big = (pace - 0.3) / 0.7;
-          thump(t, 150, 55, 0.09 + 0.05 * big, 0.11 * v * big, bus);                         // body thud
-          noisy(t + 0.015, 0.1 + 0.12 * big, 0.035 * v * big, 'bandpass', 700 + 500 * big, 0.8, bus);   // whoosh
-        }
         if (d.perfect) thump(t, 1150, 1100, 0.09, 0.012 * v, bus);                           // sweet-spot ring
       } else if (kind === 'bounce') {
         const s = placeAt(t, soundAt(d, true));
@@ -930,7 +961,7 @@
       realSfx('hit', d);
       CT.impact(renderer, d);
       // a fast winner the other player can't get to: ride behind the ball
-      if (d.side === me && d.unreachable && d.kmh >= BALLCAM_KMH && !tut && !demo) CT.ballCam(renderer, true);
+      if (ballCamOn && d.side === me && d.unreachable && d.kmh >= BALLCAM_KMH && !tut && !demo) CT.ballCam(renderer, true);
       if (d.side === me) {
         const kind = { fh: 'Forehand', bh: 'Backhand' }[d.wing];
         const label = d.kind === 'serve' ? 'Serve' : d.kind === 'overhead' ? 'Overhead' : d.kind === 'volley' ? kind + ' volley' : d.kind === 'power' ? 'Power ' + kind.toLowerCase() : d.kind === 'powerVolley' ? 'Power ' + kind.toLowerCase() + ' volley' : kind;
@@ -2629,6 +2660,15 @@
       document.querySelectorAll('[data-haptics]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
       if (on) buzz(14);   // a sample of what it feels like
     };
+    pickRows();
+    document.querySelectorAll('[data-ballcam]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(ballCamOn));
+      b.addEventListener('click', () => {
+        ballCamOn = !ballCamOn;
+        try { localStorage.setItem('ct.ballcam', ballCamOn ? '1' : '0'); } catch (e) { /* storage is optional */ }
+        b.setAttribute('aria-pressed', String(ballCamOn));
+      });
+    });
     document.querySelectorAll('[data-haptics]').forEach((b) => {
       b.setAttribute('aria-pressed', String(haptics));
       b.hidden = !navigator.vibrate;   // (iPhones can't buzz from a web page)
