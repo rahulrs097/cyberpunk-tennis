@@ -419,6 +419,64 @@
   .seg.toggles button:disabled { opacity: 0.35; }
   .seg.toggles button[data-storm]:disabled::after { content: 'Rain 3D'; }
   .seg.toggles button[data-models]:disabled::after { content: '3D themes'; }
+  /* the pause menu's switches: pills like the front page's level and match */
+  .seg.toggles.pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .seg.toggles.pills button {
+    flex: 0 0 auto; min-height: 40px; padding: 4px 16px; border-radius: 999px; border: 1px solid var(--line);
+    background: transparent; color: var(--muted); font: 500 14px var(--ui); letter-spacing: 0.03em; text-transform: none;
+  }
+  .seg.toggles.pills button[aria-pressed="true"] { border-color: var(--cyan); color: var(--ink); background: rgba(37,217,255,0.12); }
+  .seg.toggles.pills button[aria-pressed]::after { content: none; }
+  .seg.toggles.pills button small { display: inline; margin: 0; font: inherit; color: var(--cyan); }
+  .seg.toggles.pills #camPause { color: var(--ink); }
+  /* Settings: one list of rows in sections */
+  .slist { display: flex; flex-direction: column; gap: 0; }
+  .shead { margin: 18px 2px 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--cyan); }
+  .shead:first-child { margin-top: 4px; }
+  .slist > .seg.toggles.list + .srow, .slist > .srow + .seg.toggles.list { margin-top: 0; }
+  .srow {
+    display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px;
+    min-height: 50px; padding: 6px 6px 6px 14px; box-sizing: border-box;
+    background: var(--panel); border: 1px solid var(--line); border-top-width: 0;
+    font: 600 14px var(--ui); letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink);
+  }
+  .shead + .srow, .shead + .vr-rows > .srow:first-child { border-top-width: 1px; }
+  .shead + .seg.toggles.list { border-top-width: 1px; }
+  .srow small { display: block; margin-top: 2px; font: 400 12px var(--ui); letter-spacing: 0.02em; text-transform: none; color: var(--muted); }
+  .srow.choice { cursor: pointer; }
+  .srow.choice .seg { display: none; }
+  .pickval { display: flex; align-items: center; }
+  .pickval b { min-width: 104px; text-align: center; color: var(--gold); font-weight: 600; letter-spacing: 0.06em; }
+  .pickval button, .stepper button { width: 40px; height: 40px; border: 0; background: transparent; color: var(--cyan); font: 600 24px var(--ui); line-height: 1; padding: 0; }
+  .stepper { display: flex; align-items: center; }
+  .stepper #vrLensVal { width: auto; min-width: 70px; font-size: 14px; color: var(--gold); letter-spacing: 0.06em; opacity: 1; }
+  .acts { display: flex; gap: 6px; }
+  .acts button { min-height: 38px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: 600 12px var(--ui); letter-spacing: 0.04em; text-transform: uppercase; }
+  .vr-rows { display: flex; flex-direction: column; }
+  .vr-rows[hidden] { display: none; }
+  .vr-rows > .lede { padding: 10px 14px; font-size: 13px; background: rgba(10, 8, 30, 0.6); border: 1px solid var(--line); border-top-width: 0; }
+  .srow.profile-row { border-bottom-width: 0; }
+  .slist .profile { padding: 0 14px 12px; background: var(--panel); border: 1px solid var(--line); border-top-width: 0; }
+  /* in Settings: a list, one row each, with a switch on the right */
+  .seg.toggles.list { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--line); background: var(--panel); }
+  .srow + .seg.toggles.list, .vr-rows + .seg.toggles.list { border-top-width: 0; }
+  .seg.toggles.list button {
+    display: grid; grid-template-columns: 1fr auto; grid-auto-rows: min-content; align-content: center; align-items: center; column-gap: 12px;
+    min-height: 50px; padding: 8px 14px; text-align: left; font-size: 14px; letter-spacing: 0.05em;
+    border: 0; border-bottom: 1px solid rgba(122, 92, 255, 0.25); border-radius: 0; background: transparent; color: var(--ink);
+  }
+  .seg.toggles.list button:last-child { border-bottom: 0; }
+  .seg.toggles.list button small { grid-column: 1; margin-top: 2px; font-size: 12px; }
+  .seg.toggles.list button[aria-pressed]::after {
+    grid-column: 2; grid-row: 1 / span 2; margin: 0; content: ''; width: 42px; height: 24px; border-radius: 12px;
+    background: radial-gradient(circle at 12px 50%, #d8d2f5 0 8px, transparent 9px), rgba(157, 149, 201, 0.22);
+  }
+  .seg.toggles.list button[aria-pressed="true"]::after { content: ''; background: radial-gradient(circle at 30px 50%, #14001a 0 8px, transparent 9px), var(--gold); box-shadow: 0 0 10px rgba(255, 194, 61, 0.35); }
+  .seg.toggles.list button[aria-pressed="false"] { color: var(--ink); }
+  .seg.toggles.list button:disabled { opacity: 0.4; }
+  .seg.toggles.list button:disabled::after { width: auto; height: auto; background: none; box-shadow: none; font-size: 11px; color: var(--muted); }
+  .seg.toggles.list button[data-storm]:disabled::after { content: 'Rain 3D only'; }
+  .seg.toggles.list button[data-models]:disabled::after { content: '3D themes only'; }
   .seg.tabs button { min-height: 44px; font-size: 12px; letter-spacing: 0.02em; padding: 0 2px; min-width: 0; }
   /* five graphics levels: each button only as wide as its word */
   .seg.tabs.gfx { gap: 5px; }
@@ -560,75 +618,109 @@
 <div class="overlay" id="settings" hidden>
   <div class="sheet">
     <div class="title"><b>Settings</b></div>
-    <!-- on/off settings: each button is lit while its setting is on -->
-    <div class="seg toggles">
-      <button data-auto aria-pressed="true">Automove</button>
-      <button data-music aria-pressed="true">Music</button>
-      <button data-sfx aria-pressed="true">Sound</button>
-      <button data-zen aria-pressed="false">Zen</button>
-      <button data-full aria-pressed="true">Full screen</button>
-      <button data-ball aria-pressed="false">Real ball</button>
-      <button data-storm aria-pressed="true">Storm</button>
-      <button data-models aria-pressed="true">3D players</button>
-    </div>
-    <div class="opts">
-      <div class="label">Theme</div>
-      <div class="seg tabs">
-        <button data-theme="cyberpunk" aria-pressed="true">Cyberpunk</button>
-        <button data-theme="concrete" aria-pressed="false">Concrete 3D</button>
-        <button data-theme="rain" aria-pressed="false">Rain 3D</button>
+    <!-- Every setting is a row of one list, in sections, as in a console
+         game's options screen. An on/off row is a switch, lit while on. A
+         row with a few choices shows the picked one between ‹ and ›: tap
+         either side (or the row) to step through them. The choice buttons
+         are still there, hidden: the arrows press them (main.js pickRows). -->
+    <div class="slist">
+      <div class="shead">Gameplay</div>
+      <div class="seg toggles list">
+        <button data-auto aria-pressed="true">Automove<small>Run to the ball for you</small></button>
+        <button data-ballcam aria-pressed="true">Ball cam<small>Follow the ball on a fast winner</small></button>
+        <button data-haptics aria-pressed="false">Haptics<small>A short buzz as you hit</small></button>
+        <button data-zen aria-pressed="false">Zen<small>Only the court, the score on the sign</small></button>
       </div>
-      <div class="label">Graphics</div>
-      <div class="seg tabs gfx">
-        <button data-gfx="auto" aria-pressed="true">Auto</button>
-        <button data-gfx="smooth" aria-pressed="false">Smooth</button>
-        <button data-gfx="balanced" aria-pressed="false">Balanced</button>
-        <button data-gfx="sharp" aria-pressed="false">Sharp</button>
-        <button data-gfx="max" aria-pressed="false">Max</button>
+
+      <div class="shead">Camera</div>
+      <div class="srow choice"><span>View</span>
+        <div class="seg">
+          <button data-view="chase" aria-pressed="true">Chase</button>
+          <button data-view="first" aria-pressed="false">First person</button>
+          <button data-view="vr" aria-pressed="false">VR</button>
+        </div>
       </div>
-      <div class="label">Camera</div>
-      <div class="seg">
-        <button data-view="chase" aria-pressed="true">Chase</button>
-        <button data-view="first" aria-pressed="false">First person</button>
-        <button data-view="vr" aria-pressed="false">VR</button>
-      </div>
-      <div id="vrOpts" class="opts-sub" hidden>
+      <div id="vrOpts" class="vr-rows" hidden>
         <p class="lede">For a Cardboard headset: Play starts in the headset view while VR is picked. Watch the ball and press the headset's button as it arrives: the shot is picked for you. Press early, hold and let go on time for a power shot. Or link a second phone and swipe on it.</p>
-        <div class="label">VR view</div>
-        <div class="seg">
-          <button data-vr-fov="wide" aria-pressed="false">Wide</button>
-          <button data-vr-fov="normal" aria-pressed="true">Normal</button>
-          <button data-vr-fov="close" aria-pressed="false">Close</button>
+        <div class="srow choice"><span>VR view</span>
+          <div class="seg">
+            <button data-vr-fov="wide" aria-pressed="false">Wide</button>
+            <button data-vr-fov="normal" aria-pressed="true">Normal</button>
+            <button data-vr-fov="close" aria-pressed="false">Close</button>
+          </div>
         </div>
-        <div class="label">VR graphics</div>
-        <div class="seg tabs">
-          <button data-vr-gfx="auto" aria-pressed="true">Auto</button>
-          <button data-vr-gfx="smooth" aria-pressed="false">Smooth</button>
-          <button data-vr-gfx="balanced" aria-pressed="false">Balanced</button>
-          <button data-vr-gfx="sharp" aria-pressed="false">Sharp</button>
+        <div class="srow choice"><span>VR graphics</span>
+          <div class="seg">
+            <button data-vr-gfx="auto" aria-pressed="true">Auto</button>
+            <button data-vr-gfx="smooth" aria-pressed="false">Smooth</button>
+            <button data-vr-gfx="balanced" aria-pressed="false">Balanced</button>
+            <button data-vr-gfx="sharp" aria-pressed="false">Sharp</button>
+          </div>
         </div>
-        <div class="label">VR lenses</div>
-        <div class="seg">
-          <button data-vr-lens-step="-1" aria-label="Lenses closer">−</button>
-          <button id="vrLensVal" disabled>64 mm</button>
-          <button data-vr-lens-step="1" aria-label="Lenses further apart">+</button>
+        <div class="srow"><span>VR lenses<small>Seeing double? Go down a few mm</small></span>
+          <div class="stepper">
+            <button data-vr-lens-step="-1" aria-label="Lenses closer">‹</button>
+            <button id="vrLensVal" disabled>64 mm</button>
+            <button data-vr-lens-step="1" aria-label="Lenses further apart">›</button>
+          </div>
         </div>
-        <p class="lede">How far apart the headset's lenses are. Seeing double? Go down a few mm. The headset's pause menu has it too: look down, LENSES.</p>
-        <div class="label">Swipe pad</div>
-        <div class="seg">
-          <button id="padHost">Link a phone</button>
-          <button id="padJoin">Be the pad</button>
+        <div class="srow"><span>Swipe pad<small id="padState"></small></span>
+          <div class="acts">
+            <button id="padHost">Link a phone</button>
+            <button id="padJoin">Be the pad</button>
+          </div>
         </div>
-        <p class="lede" id="padState"></p>
       </div>
-    </div>
-    <div class="label">Online name and picture</div>
-    <p class="lede">The other player sees these on the billboard in an online match.</p>
-    <!-- what the other player sees on the billboard -->
-    <div class="profile">
-      <button id="picBtn" aria-label="Your picture">+</button>
-      <input id="nameInput" maxlength="16" autocomplete="nickname" spellcheck="false" placeholder="Your name" aria-label="Your name for online matches">
-      <input type="file" id="picFile" accept="image/*" hidden>
+
+      <div class="shead">Display</div>
+      <div class="srow choice"><span>Theme</span>
+        <div class="seg">
+          <button data-theme="cyberpunk" aria-pressed="true">Cyberpunk</button>
+          <button data-theme="concrete" aria-pressed="false">Concrete 3D</button>
+          <button data-theme="rain" aria-pressed="false">Rain 3D</button>
+        </div>
+      </div>
+      <div class="srow choice"><span>Graphics</span>
+        <div class="seg">
+          <button data-gfx="auto" aria-pressed="true">Auto</button>
+          <button data-gfx="smooth" aria-pressed="false">Smooth</button>
+          <button data-gfx="balanced" aria-pressed="false">Balanced</button>
+          <button data-gfx="sharp" aria-pressed="false">Sharp</button>
+          <button data-gfx="max" aria-pressed="false">Max</button>
+        </div>
+      </div>
+      <div class="srow choice"><span>Ball</span>
+        <div class="seg">
+          <button data-ball-look="real" aria-pressed="false">Real</button>
+          <button data-ball-look="neon" aria-pressed="true">Cyberpunk</button>
+        </div>
+      </div>
+      <div class="seg toggles list">
+        <button data-full aria-pressed="true">Full screen</button>
+        <button data-storm aria-pressed="true">Storm<small>Thunder and lightning in Rain 3D</small></button>
+        <button data-models aria-pressed="true">3D players<small>Character models in the 3D themes</small></button>
+      </div>
+
+      <div class="shead">Audio</div>
+      <div class="srow choice"><span>Sound<small>Real: recorded racket and ball</small></span>
+        <div class="seg">
+          <button data-sound="real" aria-pressed="true">Real</button>
+          <button data-sound="cyber" aria-pressed="false">Cyberpunk</button>
+          <button data-sound="off" aria-pressed="false">Off</button>
+        </div>
+      </div>
+      <div class="seg toggles list">
+        <button data-music aria-pressed="true">Music</button>
+      </div>
+
+      <div class="shead">Online</div>
+      <!-- what the other player sees on the billboard -->
+      <div class="srow profile-row"><span>Name and picture<small>Shown on the billboard in an online match</small></span></div>
+      <div class="profile">
+        <button id="picBtn" aria-label="Your picture">+</button>
+        <input id="nameInput" maxlength="16" autocomplete="nickname" spellcheck="false" placeholder="Your name" aria-label="Your name for online matches">
+        <input type="file" id="picFile" accept="image/*" hidden>
+      </div>
     </div>
     <button class="btn primary" id="settingsClose">Done</button>
   </div>
@@ -776,13 +868,14 @@
     <p class="lede" id="pauseScore"></p>
     <table class="vs-stats" id="pauseStats" hidden></table>
     <p class="lede" id="pauseNote" hidden>An online match can't pause: play carries on behind this menu.</p>
-    <div class="seg toggles">
+    <!-- quick switches: pills, as on the front page, lit while on -->
+    <div class="seg toggles pills">
       <button data-auto aria-pressed="true">Automove</button>
       <button data-music aria-pressed="true">Music</button>
       <button data-sfx aria-pressed="true">Sound</button>
       <button data-zen aria-pressed="false">Zen</button>
       <button data-full aria-pressed="true">Full screen</button>
-      <button id="camPause">Camera<small>Chase</small></button>
+      <button id="camPause">Camera: <small>Chase</small></button>
     </div>
     <div class="btns">
       <button class="btn primary" id="resume">Resume</button>

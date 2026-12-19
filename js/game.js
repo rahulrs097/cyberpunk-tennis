@@ -680,6 +680,9 @@
       cpuPlan(g, other);
     }
     if (autoMoves(g, p.side)) cpuRecover(g, p);
+    // (for the hero shot) a ball that lands in and that the other player
+    // can't get to in time, however fast they run
+    info.unreachable = !g.drill && beyondReach(g, other);
     emit(g, 'hit', info);
   }
 
@@ -987,6 +990,39 @@
     if (!best) for (const k of cands) if (!best || k.slack > best.slack) best = k;
     c.plan = best;
     c.tx = best.x; c.ty = best.y;
+  }
+
+  // True when the ball in flight lands in and bounces twice before `o` can
+  // get a racket to it from where they are, even running flat out from the
+  // moment they react (the same reach and running as a real attempt, with a
+  // little to spare, so a ball that might just be reached never counts).
+  function beyondReach(g, o) {
+    const b = CT.cloneBall(g.ball), fwd = o.fwd, speed = moveSpeed(o);
+    const react = autoMoves(g, o.side) ? Math.max(0, o.reactUntil - g.time) : REACT;
+    let t = 0, bounces = b.bounces, step = 0;
+    while (t < 4.5) {
+      const ev = CT.stepBall(b, PHYS.DT);
+      t += PHYS.DT; step++;
+      if (ev === 'net') return false;
+      if (ev === 'bounce') {
+        if (bounces === 0) {
+          const good = g.ball.isServe ? CT.inServiceBox(b.pos.x, b.pos.y, g.serveBox) : CT.inSingles(b.pos.x, b.pos.y);
+          if (!good || fwd * b.pos.y >= 0) return false;
+        }
+        if (++bounces >= 2) return true;
+      }
+      if (step % 2 || fwd * b.pos.y >= 0) continue;
+      const z = b.pos.z;
+      if (z > o.ch.maxZ || (bounces === 0 && (g.ball.isServe || z < 0.3)) || (bounces > 0 && z < 0.1)) continue;
+      const lat = Math.max(0, Math.abs(b.pos.x - o.x) - o.ch.reach);
+      const dep = Math.max(0, Math.abs(b.pos.y - o.y) - 2.8);
+      const dist = Math.hypot(lat, dep);
+      const sp = speed * backF((b.pos.y - o.y) / Math.max(Math.hypot(b.pos.x - o.x, b.pos.y - o.y), 1e-6), fwd);
+      // (someone already running needn't speed up first: count them at top speed)
+      const need = react + (o.v > 0.5 ? dist / sp : runTime(dist, sp));
+      if (t + 0.06 >= need) return false;
+    }
+    return bounces >= 1;
   }
 
   // How far (m) a bounce at x, y lands outside the singles court, or outside
@@ -1498,7 +1534,7 @@
     updateView(g, wallDt);
     if (g.ball.active) {
       g.trail.push({ ...g.view.pos });
-      if (g.trail.length > 10) g.trail.shift();
+      if (g.trail.length > 16) g.trail.shift();   // (drawn 10 long, all 16 behind a fast shot)
     }
     if (g.remote) return;
     if (g.serveClock && g.phase === 'preServe' && g.control[g.server] !== 'cpu' && g.serveWait > g.serveClock) {

@@ -11,7 +11,7 @@
 // it asks for `update` below, which downloads the whole new build here
 // before the page reloads into it. VERSION only needs a change if the
 // list of files below does, to start a clean cache.
-const VERSION = 'ct-3';
+const VERSION = 'ct-4';
 const SHELL = [
   './',
   'manifest.webmanifest',
@@ -35,6 +35,10 @@ const SHELL = [
   'fonts/chakra-petch-latin-600-normal.woff2',
   'sound/net-1.wav',
   'sound/net-2.wav',
+  'sound/hit-1.wav', 'sound/hit-2.wav', 'sound/hit-3.wav', 'sound/hit-4.wav',
+  'sound/serve-1.wav', 'sound/serve-2.wav', 'sound/serve-3.wav',
+  'sound/slice-1.wav', 'sound/slice-2.wav', 'sound/slice-3.wav',
+  'sound/bounce-1.wav', 'sound/bounce-2.wav', 'sound/bounce-3.wav',
   'icons/icon.svg',
   'icons/icon-192.png',
   'icons/icon-512.png',

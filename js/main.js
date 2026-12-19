@@ -359,6 +359,16 @@
   // ---------------- sound ----------------
   let audio = null, master = null, muted = false;
   try { muted = localStorage.getItem('ct.sfx') === '0'; } catch (e) { /* storage is optional */ }
+  // recorded racket hits and bounces instead of made-up ones (Settings, on
+  // unless turned off)
+  let realSounds = true;
+  try { realSounds = localStorage.getItem('ct.realsfx') !== '0'; } catch (e) { /* storage is optional */ }
+  // the ball cam on a fast winner (Settings, on unless turned off)
+  let ballCamOn = true;
+  try { ballCamOn = localStorage.getItem('ct.ballcam') !== '0'; } catch (e) { /* storage is optional */ }
+  // a short buzz as you hit the ball: off unless picked in Settings
+  let haptics = false;
+  try { haptics = localStorage.getItem('ct.haptics') === '1'; } catch (e) { /* storage is optional */ }
   const SFX_GAIN = 2.6;   // sound effects level
   function ensureAudio() {
     if (audio) return;
@@ -465,7 +475,20 @@
   }
   // Recorded sounds (in sound/), decoded once the audio starts. The net
   // is a real tennis ball into a real net: two takes, played in turn.
-  const SAMPLES = { net: ['sound/net-1.wav', 'sound/net-2.wav'] };
+  // The racket and bounce recordings (Real sounds in Settings): CC0 takes
+  // from Freesound, a few of each so repeats don't sound like a loop.
+  // Hits, serves and slices: jamesdrake89's tennis pack (sounds 662256,
+  // 662263, 662265, 662266, 662268, 662269); bounces: amsaenz03 (788264).
+  const takes = (name, n) => Array.from({ length: n }, (_, i) => `sound/${name}-${i + 1}.wav`);
+  const SAMPLES = { net: ['sound/net-1.wav', 'sound/net-2.wav'], hit: takes('hit', 4), serve: takes('serve', 3), slice: takes('slice', 3), bounce: takes('bounce', 3) };
+  const sampleTurn = {};
+  // the next take of a set, in turn (null until they've loaded)
+  function nextTake(k) {
+    const list = (samples[k] || []).filter(Boolean);
+    if (!list.length) return null;
+    sampleTurn[k] = ((sampleTurn[k] || 0) + 1) % list.length;
+    return list[sampleTurn[k]];
+  }
   const samples = {};
   let netTake = 0;
   function loadSamples() {
@@ -591,6 +614,45 @@
   }
   // the game's sounds, in every mode (Rahul, 2026-11-24: only the zen ones,
   // no neon blips): a real racket and ball, a net, quiet chimes for points
+  // Settings rows with a few choices (theme, graphics, view...): the picked
+  // one shows between ‹ and ›, which press the row's hidden choice buttons
+  // in turn, so each choice still goes through that button's own handler.
+  // A tap on the row itself steps forward.
+  function pickRows() {
+    document.querySelectorAll('#settings .srow.choice').forEach((row) => {
+      const seg = row.querySelector('.seg');
+      const name = row.querySelector('span').textContent;
+      const arrow = (text, label) => {
+        const b = document.createElement('button');
+        b.textContent = text; b.setAttribute('aria-label', label + ' ' + name.toLowerCase());
+        return b;
+      };
+      const box = document.createElement('div'), prev = arrow('‹', 'Previous'), val = document.createElement('b'), next = arrow('›', 'Next');
+      box.className = 'pickval';
+      val.setAttribute('aria-live', 'polite');
+      box.append(prev, val, next);
+      row.append(box);
+      const show = () => { const on = seg.querySelector('[aria-pressed="true"]'); val.textContent = on ? on.textContent : ''; };
+      const step = (d) => {
+        const opts = [...seg.querySelectorAll('button')].filter((b) => !b.disabled && !b.hidden);
+        if (!opts.length) return;
+        const i = opts.findIndex((b) => b.getAttribute('aria-pressed') === 'true');
+        opts[(Math.max(0, i) + d + opts.length) % opts.length].click();
+        show();
+      };
+      prev.addEventListener('click', (e) => { e.stopPropagation(); step(-1); });
+      next.addEventListener('click', (e) => { e.stopPropagation(); step(1); });
+      // (the hidden buttons' own clicks bubble up here too: not a row tap)
+      row.addEventListener('click', (e) => { if (!e.target.closest('.seg, .pickval button')) step(1); });
+      new MutationObserver(show).observe(seg, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
+      show();
+    });
+  }
+
+  // how hard a shot was struck, 0 (60 km/h or less) to 1 (180 km/h)
+  function hitPace(d) { return Math.max(0, Math.min(1, ((d.kmh || 90) - 60) / 120)); }
+  // the slowest winner that gets the ball cam
+  const BALLCAM_KMH = 100;
   function realSfx(kind, d) {
     if (!audio || muted) return;
     try {
@@ -599,9 +661,15 @@
         // the striker's end; faster swings crack brighter and louder
         const s = placeAt(t, soundAt(d));
         const dist = s ? s.dist : d.side === me ? 0 : 1;
-        const pace = Math.max(0, Math.min(1, ((d.kmh || 90) - 60) / 120));
+        const pace = hitPace(d);
         const v = (1 - dist * 0.55) * (0.6 + pace * 0.5);
         const bus = s ? s.dest : distBus(t, dist);
+        // recorded: a serve's take for a serve, smash or power shot, a slice's
+        // for a slice, a groundstroke's for the rest; a harder hit plays a
+        // touch faster, so a little brighter
+        const set = /serve|overhead|power/.test(d.kind) ? 'serve' : d.spin === 'Slice' ? 'slice' : 'hit';
+        const rec = realSounds && nextTake(set);
+        if (rec) { playSample(t, rec, 0.16 * v, 0.95 + pace * 0.1, bus); return; }
         noisy(t, 0.035 + pace * 0.02, 0.11 * v, 'bandpass', 1500 + pace * 900, 1.2, bus);   // string crack
         noisy(t, 0.012, 0.08 * v, 'highpass', 4000, 0.7, bus);                                // the first click
         thump(t, 320 + pace * 120, 150, 0.06, 0.09 * v, bus);                                 // ball and frame
@@ -611,6 +679,8 @@
         const dist = s ? s.dist : distFrom(d.y);
         const v = 1 - dist * 0.6;
         const bus = s ? s.dest : distBus(t, dist);
+        const rec = realSounds && nextTake('bounce');
+        if (rec) { playSample(t, rec, 0.12 * v, 1, bus); return; }
         noisy(t, 0.03, 0.06 * v, 'lowpass', 1400, 0.8, bus);
         thump(t, 170, 90, 0.05, 0.08 * v, bus);
       } else if (kind === 'net') {
@@ -841,17 +911,21 @@
   // for an ace, a smash or a power shot) and builds the clouds, an unforced
   // error only rumbles (render.js stormEvent)
   let lastHit = null;
+  function stormStrike(near) {
+    loadThunder();
+    thunder(CT.stormEvent(renderer, 'strike', near));
+    // (the first one brings the rain, after its thunder)
+    const st = renderer.storm;
+    if (st && st.rainFrom) setTimeout(updateRain, Math.max(0, st.rainFrom * 1000 - performance.now()) + 50);
+  }
   function stormPoint(d) {
     if (theme !== 'rain' || !stormOn) return;
     loadThunder();
     const h = lastHit || {};
     lastHit = null;
     if (d.text === 'Ace' || d.text === 'Winner') {
-      const near = d.text === 'Ace' ? 0.75 : /overhead|power/i.test(h.kind || '') ? 1 : CT.clamp(((h.kmh || 90) - 70) / 90, 0.15, 0.7);
-      thunder(CT.stormEvent(renderer, 'strike', near));
-      // (the first one brings the rain, after its thunder)
-      const st = renderer.storm;
-      if (st && st.rainFrom) setTimeout(updateRain, Math.max(0, st.rainFrom * 1000 - performance.now()) + 50);
+      // (a winner shown on the ball cam already had its lightning as it was hit)
+      if (!h.struck) stormStrike(d.text === 'Ace' ? 0.75 : /overhead|power/i.test(h.kind || '') ? 1 : CT.clamp(((h.kmh || 90) - 70) / 90, 0.15, 0.7));
       return;
     }
     CT.stormEvent(renderer, 'point');
@@ -914,6 +988,17 @@
       lastHit = d;
       if (!tut && (rallyShots === LONG_RALLY || (d.perfect && d.side === me && /power|overhead/i.test(d.kind)))) CT.showBillboard(renderer, 'WOW', '#ff3fb4', 1.8);
       realSfx('hit', d);
+      CT.impact(renderer, d);
+      // a fast winner the other player can't get to: ride behind the ball
+      if (ballCamOn && d.side === me && d.unreachable && d.kmh >= BALLCAM_KMH && !tut && !demo) {
+        CT.ballCam(renderer, true);
+        // in Rain 3D the storm strikes as the winner leaves the racket, not
+        // when the point is over (Rahul), close by: it's a big one
+        if (theme === 'rain' && stormOn && renderer.fx && renderer.fx.hero) {
+          d.struck = true;
+          stormStrike(d.kind === 'serve' ? 0.75 : /overhead|power/i.test(d.kind) ? 1 : CT.clamp((d.kmh - 70) / 90, 0.4, 0.8));
+        }
+      }
       if (d.side === me) {
         const kind = { fh: 'Forehand', bh: 'Backhand' }[d.wing];
         const label = d.kind === 'serve' ? 'Serve' : d.kind === 'overhead' ? 'Overhead' : d.kind === 'volley' ? kind + ' volley' : d.kind === 'power' ? 'Power ' + kind.toLowerCase() : d.kind === 'powerVolley' ? 'Power ' + kind.toLowerCase() + ' volley' : kind;
@@ -921,7 +1006,8 @@
           : d.note && Math.abs(d.errMs) < 15 ? d.note
           : (d.errMs > 0 ? 'Late ' : 'Early ') + Math.abs(d.errMs) + ' ms' + (d.note ? ' · ' + d.note : '');
         showShot([label, { text: timing, ms: d.perfect ? 0 : d.errMs, cls: d.perfect ? 'good' : '' }, d.overhit && { text: 'Overhit', cls: 'bad' }, d.kmh + ' km/h', d.spin, d.curve]);
-        try { navigator.vibrate && navigator.vibrate(18); } catch (e) { /* optional */ }
+        // (kept short: a light tick for a touch shot, a firmer one for a big hit)
+        if (haptics) buzz(Math.round(8 + 14 * hitPace(d)));
       }
       hintForState();
     } else if (type === 'bounce') {
@@ -1089,6 +1175,8 @@
     if (!game || paused || touch) return;
     // (nothing to aim at while the rooftop loads)
     if (CT.loading3d(renderer)) { e.preventDefault(); return; }
+    // (nor while the ball cam follows a winner: the point is already won)
+    if (CT.ballCamOn(renderer)) { e.preventDefault(); return; }
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* capture is optional: the swipe still works without it */ }
     touch = { id: e.pointerId, pts: [{ x: e.clientX, y: e.clientY, t: performance.now() }] };
     e.preventDefault();
@@ -2255,10 +2343,16 @@
     $('camPause').querySelector('small').textContent = v === 'first' ? 'First person' : 'Chase';
   }
 
+  // Settings' Sound row: which of Real, Cyberpunk and Off is picked
+  function showSound() {
+    const v = muted ? 'off' : realSounds ? 'real' : 'cyber';
+    document.querySelectorAll('[data-sound]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sound === v)));
+  }
   function setSfx(on) {
     muted = !on;
     try { localStorage.setItem('ct.sfx', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
     document.querySelectorAll('[data-sfx]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
+    showSound();
     updateRain();
   }
 
@@ -2365,6 +2459,7 @@
     ballLook = value;
     try { localStorage.setItem('ct.ball', value); } catch (e) { /* storage is optional */ }
     document.querySelectorAll('[data-ball]').forEach((b) => b.setAttribute('aria-pressed', String(value === 'real')));
+    document.querySelectorAll('[data-ball-look]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ballLook === value)));
     CT.setBall(renderer, value);
   }
 
@@ -2603,6 +2698,41 @@
     document.querySelectorAll('[data-music]').forEach((b) => b.setAttribute('aria-pressed', String(musicOn)));
     document.querySelectorAll('[data-sfx]').forEach((b) => b.addEventListener('click', () => { ensureAudio(); setSfx(muted); }));
     setSfx(!muted);
+    const setHaptics = (on) => {
+      haptics = on;
+      try { localStorage.setItem('ct.haptics', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
+      document.querySelectorAll('[data-haptics]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
+      if (on) buzz(14);   // a sample of what it feels like
+    };
+    pickRows();
+    // Sound: Real (recordings), Cyberpunk (the made-up sounds) or Off. Off
+    // is the same as the pause menu's Sound switch.
+    document.querySelectorAll('[data-sound]').forEach((b) => b.addEventListener('click', () => {
+      const v = b.dataset.sound;
+      if (v !== 'off') {
+        realSounds = v === 'real';
+        try { localStorage.setItem('ct.realsfx', realSounds ? '1' : '0'); } catch (e) { /* storage is optional */ }
+      }
+      ensureAudio();
+      setSfx(v !== 'off');
+      // a sample of what it sounds like now
+      if (v !== 'off') realSfx('hit', { side: me, kmh: 110, x: 0, y: 0, z: 1 });
+    }));
+    showSound();
+    document.querySelectorAll('[data-ball-look]').forEach((b) => b.addEventListener('click', () => setBall(b.dataset.ballLook)));
+    document.querySelectorAll('[data-ballcam]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(ballCamOn));
+      b.addEventListener('click', () => {
+        ballCamOn = !ballCamOn;
+        try { localStorage.setItem('ct.ballcam', ballCamOn ? '1' : '0'); } catch (e) { /* storage is optional */ }
+        b.setAttribute('aria-pressed', String(ballCamOn));
+      });
+    });
+    document.querySelectorAll('[data-haptics]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(haptics));
+      b.hidden = !navigator.vibrate;   // (iPhones can't buzz from a web page)
+      b.addEventListener('click', () => setHaptics(!haptics));
+    });
     document.querySelectorAll('[data-zen]').forEach((b) => b.addEventListener('click', () => setZen(!zen)));
     $('camPause').addEventListener('click', () => setView(view === 'first' ? 'chase' : 'first'));
     // (in a match the button shows whether the page really is full screen, so it flips that)
