@@ -765,7 +765,7 @@
       // games, only its points.
       const f = CT.matchFormat(m);
       const cells = f === 'tb' ? [] : CT.setScores(m, side).map((x, i, all) => {
-        if (!m.over && i === all.length - 1) return '<span>' + x[0] + '</span>';
+        if (!m.over && i === all.length - 1) return '<span class="now">' + x[0] + '</span>';
         const tb = x.length > 2 && x[0] < x[1] ? '<sup>' + x[2] + '</sup>' : '';
         return '<span class="done' + (x[0] > x[1] ? ' won' : '') + '">' + x[0] + tb + '</span>';
       });
