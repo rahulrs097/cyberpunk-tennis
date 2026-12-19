@@ -760,12 +760,17 @@
       // online, the other player's own name if they've set one
       const opp = side !== me && net && net.opp && net.opp.name;
       put(row, 'name', (opp || p.ch.name) + (side === me ? ' (you)' : '') + (p.stamina < 35 ? ' · tired' : ''), (v) => { q('.name').textContent = v; });
-      // (best of 3: the sets before this one, then this set's games; a
-      // tiebreak match has no games, just its points)
+      // One cell per set: the sets already played, then this set's games
+      // (once the match is over, just the sets). A tiebreak match has no
+      // games, only its points.
       const f = CT.matchFormat(m);
-      put(row, 'sets', f === 'bo3' ? CT.setScores(m, side).slice(0, (m.setLog || []).length).map((x) => x[0]).join(' ') : '', (v) => { q('.sets').textContent = v; });
-      put(row, 'games', f === 'tb' ? '' : String(m.games[side]), (v) => { q('.g').textContent = v; });
-      put(row, 'pts', CT.pointLabel(m, side), (v) => { q('.pts').textContent = v; });
+      const cells = f === 'tb' ? [] : CT.setScores(m, side).map((x, i, all) => {
+        if (!m.over && i === all.length - 1) return '<span>' + x[0] + '</span>';
+        const tb = x.length > 2 && x[0] < x[1] ? '<sup>' + x[2] + '</sup>' : '';
+        return '<span class="done' + (x[0] > x[1] ? ' won' : '') + '">' + x[0] + tb + '</span>';
+      });
+      put(row, 'games', cells.join(''), (v) => { q('.games').innerHTML = v; });
+      put(row, 'pts', m.over ? '' : CT.pointLabel(m, side), (v) => { q('.pts').textContent = v; });
       put(row, 'serve', srv === side && !m.over ? 'visible' : 'hidden', (v) => { q('.serve').style.visibility = v; });
       put(row, 'stam', p.stamina.toFixed(1) + '%', (v) => { q('.stam-fill').style.width = v; });
       put(row, 'tired', p.stamina < 35, (v) => row.classList.toggle('tired', v));
