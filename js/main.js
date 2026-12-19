@@ -911,17 +911,21 @@
   // for an ace, a smash or a power shot) and builds the clouds, an unforced
   // error only rumbles (render.js stormEvent)
   let lastHit = null;
+  function stormStrike(near) {
+    loadThunder();
+    thunder(CT.stormEvent(renderer, 'strike', near));
+    // (the first one brings the rain, after its thunder)
+    const st = renderer.storm;
+    if (st && st.rainFrom) setTimeout(updateRain, Math.max(0, st.rainFrom * 1000 - performance.now()) + 50);
+  }
   function stormPoint(d) {
     if (theme !== 'rain' || !stormOn) return;
     loadThunder();
     const h = lastHit || {};
     lastHit = null;
     if (d.text === 'Ace' || d.text === 'Winner') {
-      const near = d.text === 'Ace' ? 0.75 : /overhead|power/i.test(h.kind || '') ? 1 : CT.clamp(((h.kmh || 90) - 70) / 90, 0.15, 0.7);
-      thunder(CT.stormEvent(renderer, 'strike', near));
-      // (the first one brings the rain, after its thunder)
-      const st = renderer.storm;
-      if (st && st.rainFrom) setTimeout(updateRain, Math.max(0, st.rainFrom * 1000 - performance.now()) + 50);
+      // (a winner shown on the ball cam already had its lightning as it was hit)
+      if (!h.struck) stormStrike(d.text === 'Ace' ? 0.75 : /overhead|power/i.test(h.kind || '') ? 1 : CT.clamp(((h.kmh || 90) - 70) / 90, 0.15, 0.7));
       return;
     }
     CT.stormEvent(renderer, 'point');
@@ -986,7 +990,15 @@
       realSfx('hit', d);
       CT.impact(renderer, d);
       // a fast winner the other player can't get to: ride behind the ball
-      if (ballCamOn && d.side === me && d.unreachable && d.kmh >= BALLCAM_KMH && !tut && !demo) CT.ballCam(renderer, true);
+      if (ballCamOn && d.side === me && d.unreachable && d.kmh >= BALLCAM_KMH && !tut && !demo) {
+        CT.ballCam(renderer, true);
+        // in Rain 3D the storm strikes as the winner leaves the racket, not
+        // when the point is over (Rahul), close by: it's a big one
+        if (theme === 'rain' && stormOn && renderer.fx && renderer.fx.hero) {
+          d.struck = true;
+          stormStrike(d.kind === 'serve' ? 0.75 : /overhead|power/i.test(d.kind) ? 1 : CT.clamp((d.kmh - 70) / 90, 0.4, 0.8));
+        }
+      }
       if (d.side === me) {
         const kind = { fh: 'Forehand', bh: 'Backhand' }[d.wing];
         const label = d.kind === 'serve' ? 'Serve' : d.kind === 'overhead' ? 'Overhead' : d.kind === 'volley' ? kind + ' volley' : d.kind === 'power' ? 'Power ' + kind.toLowerCase() : d.kind === 'powerVolley' ? 'Power ' + kind.toLowerCase() + ' volley' : kind;
