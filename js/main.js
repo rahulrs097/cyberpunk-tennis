@@ -359,6 +359,10 @@
   // ---------------- sound ----------------
   let audio = null, master = null, muted = false;
   try { muted = localStorage.getItem('ct.sfx') === '0'; } catch (e) { /* storage is optional */ }
+  // recorded racket hits and bounces instead of made-up ones (Settings, on
+  // unless turned off)
+  let realSounds = true;
+  try { realSounds = localStorage.getItem('ct.realsfx') !== '0'; } catch (e) { /* storage is optional */ }
   // the ball cam on a fast winner (Settings, on unless turned off)
   let ballCamOn = true;
   try { ballCamOn = localStorage.getItem('ct.ballcam') !== '0'; } catch (e) { /* storage is optional */ }
@@ -471,7 +475,20 @@
   }
   // Recorded sounds (in sound/), decoded once the audio starts. The net
   // is a real tennis ball into a real net: two takes, played in turn.
-  const SAMPLES = { net: ['sound/net-1.wav', 'sound/net-2.wav'] };
+  // The racket and bounce recordings (Real sounds in Settings): CC0 takes
+  // from Freesound, a few of each so repeats don't sound like a loop.
+  // Hits, serves and slices: jamesdrake89's tennis pack (sounds 662256,
+  // 662263, 662265, 662266, 662268, 662269); bounces: amsaenz03 (788264).
+  const takes = (name, n) => Array.from({ length: n }, (_, i) => `sound/${name}-${i + 1}.wav`);
+  const SAMPLES = { net: ['sound/net-1.wav', 'sound/net-2.wav'], hit: takes('hit', 4), serve: takes('serve', 3), slice: takes('slice', 3), bounce: takes('bounce', 3) };
+  const sampleTurn = {};
+  // the next take of a set, in turn (null until they've loaded)
+  function nextTake(k) {
+    const list = (samples[k] || []).filter(Boolean);
+    if (!list.length) return null;
+    sampleTurn[k] = ((sampleTurn[k] || 0) + 1) % list.length;
+    return list[sampleTurn[k]];
+  }
   const samples = {};
   let netTake = 0;
   function loadSamples() {
@@ -647,6 +664,12 @@
         const pace = hitPace(d);
         const v = (1 - dist * 0.55) * (0.6 + pace * 0.5);
         const bus = s ? s.dest : distBus(t, dist);
+        // recorded: a serve's take for a serve, smash or power shot, a slice's
+        // for a slice, a groundstroke's for the rest; a harder hit plays a
+        // touch faster, so a little brighter
+        const set = /serve|overhead|power/.test(d.kind) ? 'serve' : d.spin === 'Slice' ? 'slice' : 'hit';
+        const rec = realSounds && nextTake(set);
+        if (rec) { playSample(t, rec, 0.16 * v, 0.95 + pace * 0.1, bus); return; }
         noisy(t, 0.035 + pace * 0.02, 0.11 * v, 'bandpass', 1500 + pace * 900, 1.2, bus);   // string crack
         noisy(t, 0.012, 0.08 * v, 'highpass', 4000, 0.7, bus);                                // the first click
         thump(t, 320 + pace * 120, 150, 0.06, 0.09 * v, bus);                                 // ball and frame
@@ -656,6 +679,8 @@
         const dist = s ? s.dist : distFrom(d.y);
         const v = 1 - dist * 0.6;
         const bus = s ? s.dest : distBus(t, dist);
+        const rec = realSounds && nextTake('bounce');
+        if (rec) { playSample(t, rec, 0.12 * v, 1, bus); return; }
         noisy(t, 0.03, 0.06 * v, 'lowpass', 1400, 0.8, bus);
         thump(t, 170, 90, 0.05, 0.08 * v, bus);
       } else if (kind === 'net') {
@@ -2661,6 +2686,17 @@
       if (on) buzz(14);   // a sample of what it feels like
     };
     pickRows();
+    document.querySelectorAll('[data-realsfx]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(realSounds));
+      b.addEventListener('click', () => {
+        realSounds = !realSounds;
+        try { localStorage.setItem('ct.realsfx', realSounds ? '1' : '0'); } catch (e) { /* storage is optional */ }
+        b.setAttribute('aria-pressed', String(realSounds));
+        // a sample of what it sounds like now
+        ensureAudio();
+        realSfx('hit', { side: me, kmh: 110, x: 0, y: 0, z: 1 });
+      });
+    });
     document.querySelectorAll('[data-ballcam]').forEach((b) => {
       b.setAttribute('aria-pressed', String(ballCamOn));
       b.addEventListener('click', () => {
