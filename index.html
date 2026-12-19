@@ -419,6 +419,16 @@
   .seg.toggles button:disabled { opacity: 0.35; }
   .seg.toggles button[data-storm]:disabled::after { content: 'Rain 3D'; }
   .seg.toggles button[data-models]:disabled::after { content: '3D themes'; }
+  /* the pause menu's switches: pills like the front page's level and match */
+  .seg.toggles.pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .seg.toggles.pills button {
+    flex: 0 0 auto; min-height: 40px; padding: 4px 16px; border-radius: 999px; border: 1px solid var(--line);
+    background: transparent; color: var(--muted); font: 500 14px var(--ui); letter-spacing: 0.03em; text-transform: none;
+  }
+  .seg.toggles.pills button[aria-pressed="true"] { border-color: var(--cyan); color: var(--ink); background: rgba(37,217,255,0.12); }
+  .seg.toggles.pills button[aria-pressed]::after { content: none; }
+  .seg.toggles.pills button small { display: inline; margin: 0; font: inherit; color: var(--cyan); }
+  .seg.toggles.pills #camPause { color: var(--ink); }
   /* Settings: one list of rows in sections */
   .slist { display: flex; flex-direction: column; gap: 0; }
   .shead { margin: 18px 2px 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--cyan); }
@@ -858,13 +868,14 @@
     <p class="lede" id="pauseScore"></p>
     <table class="vs-stats" id="pauseStats" hidden></table>
     <p class="lede" id="pauseNote" hidden>An online match can't pause: play carries on behind this menu.</p>
-    <div class="seg toggles">
+    <!-- quick switches: pills, as on the front page, lit while on -->
+    <div class="seg toggles pills">
       <button data-auto aria-pressed="true">Automove</button>
       <button data-music aria-pressed="true">Music</button>
       <button data-sfx aria-pressed="true">Sound</button>
       <button data-zen aria-pressed="false">Zen</button>
       <button data-full aria-pressed="true">Full screen</button>
-      <button id="camPause">Camera<small>Chase</small></button>
+      <button id="camPause">Camera: <small>Chase</small></button>
     </div>
     <div class="btns">
       <button class="btn primary" id="resume">Resume</button>
