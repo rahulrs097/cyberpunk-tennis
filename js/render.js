@@ -939,13 +939,20 @@
   // view sends them to the chip as textures anyway)
   const KEEP = { willReadFrequently: true };
 
+  // In VR the sign is only about 120 pixels wide in each eye, so its letters
+  // shrink to a dozen pixels and Tektur's heaviest weight fills in (the 0's
+  // hole closes up), worse still under the neon glow. There it uses the
+  // bold weight, larger, with no glow, so its letters stay open.
+  const boardWeight = (r) => (r.vr ? 700 : 900);
+
   function boardTexture(r, text, color) {
     const t = r.boardTex || (r.boardTex = document.createElement('canvas'));
     // rebuilt once the display font has loaded
     // the 3D themes show a real LED sign: a black panel in a steel frame
     // (render3d draws the frame) and plain lit letters, no neon tube or halo
     const led = !!r.want3d;
-    const key = text + color + fontReady() + led;
+    const vr = !!r.vr;
+    const key = text + color + fontReady() + led + vr;
     if (t.key === key) return t;
     t.key = key;
     const W = BOARD_TEX.w, H = BOARD_TEX.h;
@@ -958,12 +965,13 @@
       ctx.shadowColor = '#ff3fb4'; ctx.shadowBlur = 14;
       ctx.strokeRect(8, 8, W - 16, H - 16);
     }
-    let size = 104;
-    ctx.font = `900 ${size}px Tektur, sans-serif`;
-    const fit = (W - 70) / ctx.measureText(text).width;
-    if (fit < 1) { size = Math.floor(size * fit); ctx.font = `900 ${size}px Tektur, sans-serif`; }
+    const wt = boardWeight(r);
+    let size = vr ? 116 : 104;
+    ctx.font = `${wt} ${size}px Tektur, sans-serif`;
+    const fit = (W - (vr ? 50 : 70)) / ctx.measureText(text).width;
+    if (fit < 1) { size = Math.floor(size * fit); ctx.font = `${wt} ${size}px Tektur, sans-serif`; }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.shadowColor = color; ctx.shadowBlur = led ? 0 : 22;
+    ctx.shadowColor = color; ctx.shadowBlur = led || vr ? 0 : 22;
     ctx.fillStyle = color;
     ctx.fillText(text, W / 2, H / 2 + 4);
     ctx.shadowBlur = 0;
@@ -1003,13 +1011,14 @@
       ctx.imageSmoothingEnabled = true;
       ctx.beginPath(); ctx.moveTo(m + side + 3, 8); ctx.lineTo(m + side + 3, H - 8); ctx.stroke();
     }
-    const cx = (m + side + W) / 2, tw = W - side - 60, pl = cur.ping;
-    const y = pl ? H * 0.55 : cur.label ? H * 0.64 : H / 2 + 4;
+    const vr = !!r.vr, wt = boardWeight(r);
+    const cx = (m + side + W) / 2, tw = W - side - (vr ? 40 : 60), pl = cur.ping;
+    const y = pl ? H * 0.55 : cur.label ? H * (vr ? 0.66 : 0.64) : H / 2 + 4;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     if (cur.label) {
-      ctx.font = '700 32px Tektur, sans-serif';
+      ctx.font = `700 ${vr ? 38 : 32}px Tektur, sans-serif`;
       ctx.fillStyle = '#e8f6ff';
-      ctx.fillText(cur.label, cx, pl ? H * 0.24 : H * 0.28, tw);
+      ctx.fillText(cur.label, cx, pl ? H * 0.24 : H * (vr ? 0.24 : 0.28), tw);
     }
     // the score's ping line, in the ping's colour
     if (pl) {
@@ -1017,7 +1026,7 @@
       ctx.fillStyle = pl.red ? PAL.warn : pl.slow ? '#e4ff4a' : '#25d9ff';
       ctx.fillText((pl.direct ? 'DIRECT PING ' : 'RELAY PING ') + pl.ms + ' MS', cx, H * 0.84, tw);
     }
-    ctx.font = `900 ${pl ? 60 : cur.score ? 76 : cur.label ? 64 : 80}px Tektur, sans-serif`;
+    ctx.font = `${wt} ${pl ? 60 : cur.score ? (vr ? 96 : 76) : cur.label ? (vr ? 76 : 64) : vr ? 92 : 80}px Tektur, sans-serif`;
     // a ball by the score of whoever serves (yours on the left)
     if (cur.server === 0 || cur.server === 1) {
       const half = Math.min(tw, ctx.measureText(cur.text).width) / 2;
@@ -1026,7 +1035,7 @@
       ctx.fillStyle = PAL.ball; ctx.fill();
     }
     ctx.fillStyle = cur.color;
-    if (r.quality && !led) { ctx.shadowColor = cur.color; ctx.shadowBlur = 18; }
+    if (r.quality && !led && !vr) { ctx.shadowColor = cur.color; ctx.shadowBlur = 18; }
     ctx.fillText(cur.text, cx, y, tw);
     ctx.shadowBlur = 0;
     ctx.fillStyle = led ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.7)';
@@ -1504,7 +1513,7 @@
       // of the sign (about ten times a second). The line-call close-up zooms,
       // so it is drawn every frame.
       const pl = cur.ping, slide = cur.score ? -1 : photoStep(now, cur.photo);
-      const key = cur.score || cur.photo ? [slide, cur.photo ? cur.photo.src.length + cur.photo.src.slice(-24) : '', cur.text, cur.label, cur.server, cur.color, pl ? [pl.ms, pl.red, pl.slow, pl.direct].join() : '', r.quality, fontReady(), !!r.want3d].join('|') : null;
+      const key = cur.score || cur.photo ? [slide, cur.photo ? cur.photo.src.length + cur.photo.src.slice(-24) : '', cur.text, cur.label, cur.server, cur.color, pl ? [pl.ms, pl.red, pl.slow, pl.direct].join() : '', r.quality, fontReady(), !!r.want3d, !!r.vr].join('|') : null;
       if (key === null || src.key !== key) {
         src.key = key;
         if (cur.photo || cur.score) drawBoardPhoto(src.getContext('2d', KEEP), r, now, cur);

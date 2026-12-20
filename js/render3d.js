@@ -982,11 +982,20 @@ function buildBoard(scene, R) {
   const grp = new THREE.Group();
   const tex = new THREE.CanvasTexture(document.createElement('canvas'));
   tex.colorSpace = THREE.SRGBColorSpace;
+  // The sign stands turned away and far off, so it's squeezed more across
+  // than up: without anisotropic filtering the whole picture takes the
+  // blurrier mip that the squeeze across asks for.
+  tex.anisotropy = 4;
   const mat = new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(BOARD_DIM, BOARD_DIM, BOARD_DIM), transparent: true, fog: false, side: THREE.DoubleSide });
+  // In VR the sign is only about 120 pixels wide, so its picture is sampled
+  // half a mip sharper there (the letters are a dozen pixels tall and the
+  // standard pick blurs them shut; the sign is still, so nothing shimmers)
+  const bias = { value: 0 };
   // a real LED panel: a fine grid of diodes, a little less saturated, and a
   // faint sheen on its glass from the sky
   mat.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+    sh.uniforms.mapBias = bias;
+    sh.fragmentShader = 'uniform float mapBias;\n' + sh.fragmentShader.replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D( map, vMapUv, mapBias )') + `
       vec2 g = vMapUv * vec2(${(B.w / 0.06).toFixed(0)}.0, ${(B.h / 0.06).toFixed(0)}.0);
       // (the grid fades out once its cells shrink towards a pixel, so it never shimmers)
       float fade = 1.0 - smoothstep(0.25, 0.5, max(fwidth(g).x, fwidth(g).y));
@@ -1068,6 +1077,7 @@ function buildBoard(scene, R) {
       // the sign's left end is at (u = 0) and it turns by B.turn, far end to the right
       grp.rotation.y = B.turn + (f < 0 ? Math.PI : 0);
       const { src, on } = R.boardSource(r);
+      bias.value = r.vr ? -0.5 : 0;
       if (src !== lastSrc || src.key == null || src.key !== lastKey) {
         tex.image = src; tex.needsUpdate = true;
         lastSrc = src; lastKey = src.key;
