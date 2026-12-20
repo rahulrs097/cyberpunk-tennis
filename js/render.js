@@ -1881,8 +1881,9 @@
 
   // How hot the ball's trail burns: 0 for an ordinary shot, up to 1 for the
   // fastest (from about 110 km/h), fading to white-hot yellow at the ball.
+  // (not the real ball, Rahul: it keeps its faint streak whatever the pace)
   function trailHeat(r) {
-    const h = r.fx && r.fx.heat;
+    const h = !r.realBall && r.fx && r.fx.heat;
     return h ? CT.clamp((h.pow - 0.45) / 0.45, 0, 1) : 0;
   }
   // (riding right behind the ball its trail points back at you, a pole down
