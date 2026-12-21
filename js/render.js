@@ -1916,7 +1916,7 @@
         // (the real ball leaves only a faint streak)
         const fr = (i - i0 + 1) / len;
         ctx.strokeStyle = r.realBall ? `rgba(225,232,170,${fr * fr * (0.18 + 0.3 * heat)})` : heat > 0 ? hotTrail(heat, fr) : `rgba(228,255,74,${fr * 0.45})`;
-        ctx.lineWidth = Math.max(r.vr ? 0.6 : 1.5, 0.08 * s[1].s) * fr * (1 + heat * 1.2) * trailK;
+        ctx.lineWidth = Math.max(r.vr ? 0.6 : 1.5, 0.08 * s[1].s) * fr * trailK;   // normal width on power shots too (Rahul)
         ctx.beginPath(); ctx.moveTo(s[0].x, s[0].y); ctx.lineTo(s[1].x, s[1].y); ctx.stroke();
       }
       ctx.restore();
