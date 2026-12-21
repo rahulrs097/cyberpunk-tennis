@@ -1286,7 +1286,7 @@ function buildBall(scene) {
         side.crossVectors(d, view).normalize();
         const fr = n > 1 ? k / (n - 1) : 0;
         const dd = Math.max(0.4, view.length());
-        const w = Math.max((r.vr ? 0.6 : 1.5) * dd / f, 0.08) * fr * 0.5 * (1 + heat * 1.2) * (CT.trailWidth ? CT.trailWidth(r) : 1);
+        const w = Math.max((r.vr ? 0.6 : 1.5) * dd / f, 0.08) * fr * 0.5 * (CT.trailWidth ? CT.trailWidth(r) : 1);
         tpos[i * 6] = a.x + side.x * w; tpos[i * 6 + 1] = a.y + side.y * w; tpos[i * 6 + 2] = a.z + side.z * w;
         tpos[i * 6 + 3] = a.x - side.x * w; tpos[i * 6 + 4] = a.y - side.y * w; tpos[i * 6 + 5] = a.z - side.z * w;
         // (the real ball leaves a faint motion streak, the neon one a bright tail)
