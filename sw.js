@@ -11,7 +11,12 @@
 // it asks for `update` below, which downloads the whole new build here
 // before the page reloads into it. VERSION only needs a change if the
 // list of files below does, to start a clean cache.
-const VERSION = 'ct-5';
+//
+// Each build is kept whole in a cache of its own, named VERSION and the time
+// its download began. BUILD_KEY goes in last, once every file is there, and
+// the newest cache that has it is the one the game opens from. So a download
+// cut off part way is never opened: the build before it carries on.
+const VERSION = 'ct-6';
 const SHELL = [
   './',
   'privacy.html',
@@ -53,21 +58,13 @@ const SHELL_URLS = new Set(SHELL.map((p) => new URL(p, self.registration.scope).
 const LAZY = /\/(js\/(render3d|chars3d)\.js|vendor\/three\/.+\.js|models\/.+|sound\/(thunder-.+|rain-loop)\.mp3)$/;
 
 self.addEventListener('install', (e) => {
-  e.waitUntil((async () => {
-    const cache = await caches.open(VERSION);
-    // (which build these files are: asked first, so a release landing
-    // half-way through is caught by the next check rather than missed)
-    const v = await liveBuild();
-    // the shell, and the 3D files already kept, so they all match
-    await refresh(cache, await keptUrls());
-    if (v) await cache.put(BUILD_KEY, buildResponse(v));
-    await self.skipWaiting();
-  })());
+  e.waitUntil(download().then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
-    for (const key of await caches.keys()) if (key !== VERSION) await caches.delete(key);
+    const name = await liveName();
+    for (const key of await caches.keys()) if (key !== name) await caches.delete(key);
     await self.clients.claim();
   })());
 });
@@ -85,15 +82,15 @@ self.addEventListener('fetch', (e) => {
 });
 
 async function savedFirst(req) {
-  const cache = await caches.open(VERSION);
+  const cache = await liveCache();
   // The game is one page whatever its query (?ping, ?lag=200). Every other
   // address is itself: opening the privacy policy used to open the game.
   const url = stripSearch(req.url);
   const key = url === HOME || url === HOME + 'index.html' ? HOME : req;
-  const hit = await cache.match(key, { ignoreSearch: true });
+  const hit = cache && await cache.match(key, { ignoreSearch: true });
   if (hit) return hit;
   const res = await fetch(req, { cache: 'no-cache' });
-  if (res.ok && (key === HOME || SHELL_URLS.has(url) || LAZY.test(new URL(url).pathname) || isAd(url))) await cache.put(key, res.clone());
+  if (cache && res.ok && (key === HOME || SHELL_URLS.has(url) || LAZY.test(new URL(url).pathname) || isAd(url))) await cache.put(key, res.clone());
   return res;
 }
 
@@ -101,9 +98,25 @@ async function savedFirst(req) {
 const BUILD_KEY = new URL('sw-build', self.registration.scope).href;
 const buildResponse = (v) => new Response(JSON.stringify({ v }), { headers: { 'content-type': 'application/json' } });
 async function keptBuild() {
-  const hit = await (await caches.open(VERSION)).match(BUILD_KEY);
-  return hit || buildResponse(null);
+  const cache = await liveCache();
+  // ('none' matches no live build, so the page asks for the download)
+  return cache ? cache.match(BUILD_KEY) : buildResponse('none');
 }
+
+// The cache the game opens from: the newest whole build, or none.
+let live = null;   // its name, once looked up
+const bornAt = (name) => (name.startsWith(VERSION + ' ') ? +name.slice(VERSION.length + 1) : 0);
+async function liveName() {
+  if (live) return live;
+  const mine = (await caches.keys()).filter(bornAt).sort((a, b) => bornAt(b) - bornAt(a));
+  for (const name of mine) if (await (await caches.open(name)).match(BUILD_KEY)) return (live = name);
+  return null;
+}
+async function liveCache() {
+  const name = await liveName();
+  return name && caches.open(name);
+}
+
 async function liveBuild() {
   try {
     const res = await fetch(new URL('version', self.registration.scope), { cache: 'no-store' });
@@ -112,30 +125,52 @@ async function liveBuild() {
 }
 
 // A new build is live (the page asks: main.js checkBuild). Fetch every file
-// afresh into the cache, the page's own and the 3D files this phone has
-// used (so 3D still matches the rest offline), telling the page how far it
-// has got. The page reloads only once all of it is in, so the new build
-// opens at once and works offline. Any file failing (the connection gone)
-// stops it, and the old build carries on as it was.
+// afresh, the page's own and the 3D files this phone has used (so 3D still
+// matches the rest offline), telling the page how far it has got. The page
+// reloads only once all of it is in, so the new build opens at once and
+// works offline. Any file failing (the connection gone) stops it, and the
+// old build carries on as it was.
 self.addEventListener('message', (e) => {
-  if (e.data && e.data.t === 'update') e.waitUntil(update(e.source, e.data.v));
+  if (e.data && e.data.t === 'update') e.waitUntil(update(e.source));
 });
 
-async function update(client, v) {
-  const say = (m) => { if (client) client.postMessage(Object.assign({ t: 'update' }, m)); };
-  try {
-    const cache = await caches.open(VERSION);
-    await refresh(cache, await keptUrls(), (p) => say({ p }));
-    // (only now are the kept files the new build)
-    if (v) await cache.put(BUILD_KEY, buildResponse(v));
-    say({ p: 1, done: true });
-  } catch (err) {
-    say({ failed: true });
+const asking = new Set();   // the pages waiting on it (two tabs share one download)
+let updating = null;
+function update(client) {
+  if (client) asking.add(client);
+  const say = (m) => { for (const c of asking) c.postMessage(Object.assign({ t: 'update' }, m)); };
+  if (!updating) {
+    updating = download((p) => say({ p }))
+      .then(() => say({ p: 1, done: true }), () => say({ failed: true }))
+      .then(() => { updating = null; asking.clear(); });
   }
+  return updating;
+}
+
+// Download the live build into a new cache and, once it is whole, switch to
+// it. Throws if any file fails, with the build before it untouched.
+const STALE = 3600e3;   // ms: a download this old and not finished never will be
+async function download(progress) {
+  const was = await liveName();
+  for (const key of await caches.keys()) if (key !== was && bornAt(key) && Date.now() - bornAt(key) > STALE) await caches.delete(key);
+  const name = VERSION + ' ' + Math.max(Date.now(), was ? bornAt(was) + 1 : 0);
+  const cache = await caches.open(name);
+  try {
+    // (which build these files are: asked first, so a release landing
+    // half-way through is caught by the next check rather than missed)
+    const v = await liveBuild();
+    await refresh(cache, was && await caches.open(was), await keptUrls(), progress);
+    await cache.put(BUILD_KEY, buildResponse(v));
+  } catch (err) {
+    await caches.delete(name);
+    throw err;
+  }
+  live = name;
+  if (was) await caches.delete(was);
 }
 
 // the page's own files, and the 3D files and ads this phone has used (looked
-// for under every VERSION, as a new one starts out empty)
+// for in every cache, as a new VERSION has no build yet)
 async function keptUrls() {
   const urls = new Set(SHELL_URLS);
   for (const name of await caches.keys()) {
@@ -145,12 +180,14 @@ async function keptUrls() {
 }
 
 // Fetch these files afresh into the cache, four at a time, telling
-// progress(0-1) how far it has got. Throws if any fails.
-async function refresh(cache, urls, progress) {
+// progress(0-1) how far it has got. Throws if any fails, or if nothing at
+// all comes for STALL. `old`: the cache of the build before, if there is one.
+const STALL = 25e3;   // ms (under the 30 s main.js watchStall waits)
+async function refresh(cache, old, urls, progress) {
   // each file weighed by its old copy's size (a guess where there is none)
   // so the bar moves with the bytes: the 3D textures dwarf the scripts
   const weight = await Promise.all(urls.map(async (u) => {
-    const hit = await cache.match(u);
+    const hit = old && await old.match(u);
     return Math.max(4e3, (hit && +hit.headers.get('content-length')) || 3e4);
   }));
   const total = weight.reduce((a, b) => a + b, 0), got = weight.map(() => 0);
@@ -163,10 +200,14 @@ async function refresh(cache, urls, progress) {
   };
   tell(true);
   let next = 0;
+  const stop = new AbortController();
+  let timer;
+  const heard = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), STALL); };
   const one = async (i) => {
-    const res = await fetch(urls[i], { cache: 'no-cache' });
+    const res = await fetch(urls[i], { cache: 'no-cache', signal: stop.signal });
+    heard();
     // (an ad or a 3D file that the new build no longer has: let it go)
-    if (res.status === 404 && !SHELL_URLS.has(urls[i])) { await cache.delete(urls[i]); got[i] = weight[i]; return; }
+    if (res.status === 404 && !SHELL_URLS.has(urls[i])) { got[i] = weight[i]; return; }
     if (!res.ok) throw new Error(urls[i] + ' ' + res.status);
     const len = +res.headers.get('content-length') || 0, parts = [];
     let n = 0;
@@ -175,6 +216,7 @@ async function refresh(cache, urls, progress) {
       for (;;) {
         const { done, value } = await rd.read();
         if (done) break;
+        heard();
         parts.push(value); n += value.length;
         got[i] = Math.min(weight[i], weight[i] * n / (len || Math.max(n * 2, weight[i])));
         tell();
@@ -188,7 +230,15 @@ async function refresh(cache, urls, progress) {
     tell();
   };
   // four at a time
-  await Promise.all([0, 1, 2, 3].map(async () => { while (next < urls.length) await one(next++); }));
+  heard();
+  try {
+    await Promise.all([0, 1, 2, 3].map(async () => { while (next < urls.length) await one(next++); }));
+  } finally {
+    // (one file failing stops the rest too)
+    next = urls.length;
+    stop.abort();
+    clearTimeout(timer);
+  }
 }
 
 // the billboard's ads (ads/list.json and its pictures), kept once seen so
