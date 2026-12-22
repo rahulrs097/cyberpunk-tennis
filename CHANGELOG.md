@@ -16,6 +16,9 @@ release from its notes.
 
 ## Unreleased
 
+- Online, when both players pick the same character, messages say "You" and
+  "Your opponent" instead of the character's name twice.
+
 ## 1.0.0 - 2026-12-22
 
 The first numbered version: the game as it stands on 22 December 2026.
