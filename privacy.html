@@ -4,51 +4,76 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Privacy policy · Cyberpunk Tennis</title>
+<!-- (the one script is let through by its hash: see index.html) -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-HHdmgdhpW7Iswb65ZEvJO0omdnrAzct5jMxfxkrt+gE='; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="theme-color" content="#05040c">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <style>
-  /* The game's privacy policy, for the Play Store listing. Plain system fonts so it loads nothing from anyone else. */
+  /* The game's privacy policy, linked from its Settings and its Play Store listing. Plain system fonts so it loads nothing from anyone else. */
   :root { --void: #05040c; --ink: #eae6ff; --muted: #9d95c9; --cyan: #25d9ff; --pink: #ff3fb4; color-scheme: dark; }
   body { margin: 0; background: var(--void); color: var(--ink); font: 16px/1.6 system-ui, sans-serif; }
-  main { max-width: 680px; margin: 0 auto; padding: 32px 16px 64px; }
-  h1 { font-size: 1.8rem; line-height: 1.2; margin: 0 0 4px; color: var(--cyan); }
+  main { max-width: 680px; margin: 0 auto; padding: 16px 16px 64px; }
+  h1 { font-size: 1.8rem; line-height: 1.2; margin: 12px 0 4px; color: var(--cyan); }
   h2 { font-size: 1.1rem; margin: 2em 0 0.4em; color: var(--pink); }
   p, li { color: var(--ink); }
   .muted { color: var(--muted); }
   a { color: var(--cyan); }
+  .back { display: inline-block; padding: 12px 12px 12px 0; text-decoration: none; }
   ul { padding-left: 1.2em; }
+  li { margin: 0.3em 0; }
 </style>
 </head>
 <body>
 <main>
+  <a class="back" href="./">‹ Back to the game</a>
   <h1>Privacy policy</h1>
-  <p class="muted">Cyberpunk Tennis · last updated 14 December 2026</p>
+  <p class="muted">Cyberpunk Tennis, made by almirahgames · last updated 22 December 2026</p>
 
-  <p>Cyberpunk Tennis has no accounts, no ad networks and no analytics. The developer does not collect, store, sell or share any personal information about you.</p>
+  <p>Cyberpunk Tennis has no accounts, no ad networks and no analytics. No server keeps anything about you, and nothing is sold or used to track you. A few things do leave your phone when you play online, and this page lists all of them.</p>
 
   <h2>What stays on your phone</h2>
-  <p>The game saves a few things in your phone's own storage so they are there next time: your settings (camera, music, zen mode and the like), your achievements, stats and match history, a match against the CPU you can resume, and a random id the online relay uses to let a phone that dropped out back into its own place. None of it is sent to the developer. Clearing the app's storage, or uninstalling it, deletes it.</p>
+  <p>The game saves these in your phone's own storage so they are there next time: your settings, your achievements, stats and match history, a match against the CPU you can resume, the online name and picture if you set them, and a random id made up by the game (its use is below). Stats and history are never sent anywhere.</p>
+
+  <h2>What is sent when you play online</h2>
+  <ul>
+    <li><strong>The match itself:</strong> taps, swipes, the character you play, the score and where the ball and players are. Your opponent's phone gets it so that both phones show the same match.</li>
+    <li><strong>Your name and picture</strong>, only if you set them, and only to a friend you play with a room code. In a quick match, where the other player is a stranger, neither is sent: they see only the name of the character you play.</li>
+    <li><strong>The random id.</strong> The server uses it to pair two waiting phones, and to let a phone that dropped out back into its own place. It isn't linked to your name, your Google account or your device, and your opponent never gets it.</li>
+    <li><strong>Your network (IP) address</strong>, as with anything on the internet. The server that connects the two phones sees it. The phones then try to connect straight to each other, because that makes the match smoother. While they do, each phone can see the other's IP address, which can show roughly where someone is (often the city). That goes for quick matches too. If you would rather not share it, play the CPU.</li>
+  </ul>
+  <p>All of this is encrypted on its way. The server passes messages on and holds them only for the moment that takes: it stores none of them, and forgets the id when you disconnect. Playing against the CPU, the tutorial, practice and VR send nothing. The one exception is linking a second phone as a swipe pad for VR: your taps and swipes then go from that phone to the other in the same way.</p>
+
+  <h2>Who handles it</h2>
+  <ul>
+    <li><strong>Cloudflare</strong> runs the website the game loads from and the server that connects two phones. Like any web host it sees your IP address when your phone loads the game, checks for an update or plays online.</li>
+    <li><strong>Google and Cloudflare</strong> each run a public server that tells a phone its own IP address, so that two phones can find each other for a direct connection. They see that address and nothing about the match.</li>
+  </ul>
+  <p>They handle it under their own policies: <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare</a> and <a href="https://policies.google.com/privacy">Google</a>. Nobody else gets anything.</p>
+
+  <h2>Deleting it</h2>
+  <p>You can change or remove your name and picture in Settings at any time. Clearing the app's storage, or uninstalling it, deletes everything the game has saved. There is nothing on a server to delete.</p>
+
+  <h2 id="rules">Rules for names and pictures</h2>
+  <p>By adding a name or a picture you agree not to use one that is hateful or bullying, sexual, violent or threatening, or illegal, that shows someone who hasn't said yes to it, that gives away someone's private details, or that pretends to be someone else.</p>
+  <p>If a friend's name or picture bothers you, open the menu during the match and switch off "Friend's name and picture", or leave the match. Nobody can reach you again unless you share a new room code.</p>
 
   <h2>Ads</h2>
   <p>The billboard over the court can show ads. They are plain pictures that come with the game from its own website. They don't track you, nobody is told when you see one, and nothing happens if you tap one.</p>
 
-  <h2>Online matches</h2>
-  <p>When you play online (a quick match or a friend's room), the two phones exchange game moves (taps, swipes and the state of the match), plus the online name and small picture you can set in Settings so your opponent sees who they're playing. This goes either through a relay server run on Cloudflare or directly between the phones. The relay passes each message on and keeps nothing once the room closes; quick match only pairs two waiting phones by their random id. To find a direct route between the phones, they ask public STUN servers run by Cloudflare and Google for their own network address. Playing against the CPU, the tutorial and VR need none of this and work offline.</p>
-
-  <h2>Services the game uses</h2>
-  <ul>
-    <li><strong>Cloudflare</strong> hosts the game and the online relay. Like any web host it sees your IP address when your phone loads the game or checks for an update.</li>
-    <li>Cloudflare and Google (for the STUN servers above) handle that under their own privacy policies: <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare</a> and <a href="https://policies.google.com/privacy">Google</a>.</li>
-  </ul>
-
-  <h2>Phone sensors</h2>
-  <p>In VR the game reads the phone's motion sensors to turn the view with your head. The readings are used on the phone, moment to moment, and never leave it.</p>
+  <h2>Phone sensors and photos</h2>
+  <p>In VR the game reads the phone's motion sensors to turn the view with your head. The readings are used on the phone, moment to moment, and never leave it. If you pick a picture, the game sees only the one you pick and keeps a small square cut from it.</p>
 
   <h2>Children</h2>
-  <p>The game is not aimed at children under 13 and collects nothing from anyone.</p>
+  <p>The game is not aimed at children under 13.</p>
 
   <h2>Changes and contact</h2>
-  <p>If this policy changes, the new version will be posted on this page with a new date. For any question about it, write to the developer at the email address on the game's Google Play listing.</p>
+  <p>If this policy changes, the new version will be posted on this page with a new date. For any question about it, write to almirahgames at the email address on the game's <a href="https://play.google.com/store/apps/details?id=com.almirahgames.cyberpunktennis">Google Play listing</a>.</p>
 </main>
+<script>
+// opened from the game: go back to it, so the phone's back button there still leaves the game
+document.querySelector('.back').addEventListener('click', function (e) {
+  if (document.referrer.indexOf(location.origin + '/') === 0) { e.preventDefault(); history.back(); }
+});
+</script>
 </body>
 </html>

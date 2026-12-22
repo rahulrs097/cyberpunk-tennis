@@ -174,25 +174,33 @@
     };
   }
 
+  // Is this a match's score, as match.js keeps it? It comes from storage or
+  // from the other phone, so it could be anything.
+  // (matches from before match formats have no format, sets or setLog: one set)
+  function validMatch(m) {
+    const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+    const pair = (a, hi) => Array.isArray(a) && a.length === 2 && a.every((v) => int(v, 0, hi));
+    if (!m || typeof m !== 'object' || typeof m.over !== 'boolean') return false;
+    if (!pair(m.games, 7) || !pair(m.points, 999)) return false;
+    if (!int(m.server, 0, 1) || !int(m.tbFirstServer, 0, 1) || typeof m.tiebreak !== 'boolean' || !Array.isArray(m.log)) return false;
+    if (m.format !== undefined && !CT.MATCH_FORMATS.includes(m.format)) return false;
+    // (nobody has all the sets they need until it's over)
+    if (m.sets !== undefined && !pair(m.sets, (m.format === 'bo3' ? 2 : 1) - (m.over ? 0 : 1))) return false;
+    return m.setLog === undefined || (validSets(m.setLog) && m.setLog.length === (m.sets ? m.sets[0] + m.sets[1] : 0));
+  }
+  // finished sets: [games, games] each, or with the tiebreak's points too
+  const validSets = (a) => Array.isArray(a) && a.length <= 3 &&
+    a.every((x) => Array.isArray(x) && (x.length === 2 || x.length === 4) && x.every((v) => Number.isInteger(v) && v >= 0 && v <= 999));
+
   // Is this (from storage, so it could be anything: an older build's, cut
   // short, or edited) a saved CPU match that can be picked up? `s` is
   // { p0, p1, level, game: saveState(), tracker }.
   function validSave(s) {
-    const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
     const pair = (a, ok) => Array.isArray(a) && a.length === 2 && a.every(ok);
     const wing = (w) => !!w && Number.isFinite(w.n) && Number.isFinite(w.err);
     if (!s || typeof s !== 'object' || !s.game || typeof s.game !== 'object') return false;
     if (!own(CT.CHARACTERS, s.p0) || !own(CT.CHARACTERS, s.p1) || !own(CT.CPU_LEVELS, s.level)) return false;
-    const m = s.game.match;
-    if (!m || typeof m !== 'object' || m.over !== false) return false;
-    if (!pair(m.games, (v) => int(v, 0, 7)) || !pair(m.points, (v) => int(v, 0, 999))) return false;
-    if (!int(m.server, 0, 1) || !int(m.tbFirstServer, 0, 1) || typeof m.tiebreak !== 'boolean' || !Array.isArray(m.log)) return false;
-    // (saves from before match formats have none of these: one set)
-    if (m.format !== undefined && !CT.MATCH_FORMATS.includes(m.format)) return false;
-    const toWin = m.format === 'bo3' ? 2 : 1;
-    if (m.sets !== undefined && !pair(m.sets, (v) => int(v, 0, toWin - 1))) return false;
-    if (m.setLog !== undefined && !(Array.isArray(m.setLog) && m.setLog.length === (m.sets ? m.sets[0] + m.sets[1] : 0) &&
-      m.setLog.every((x) => Array.isArray(x) && (x.length === 2 || x.length === 4) && x.every((v) => int(v, 0, 999))))) return false;
+    if (!validMatch(s.game.match) || s.game.match.over) return false;
     // [stamina, cap, metres run, metres given back by set breaks] (older
     // saves: no run, or no set breaks)
     const legs = (p) => Array.isArray(p) && p.length >= 2 && p.length <= 4 && pair(p.slice(0, 2), (v) => Number.isFinite(v) && v >= 0 && v <= 100) &&
@@ -1654,19 +1662,113 @@
   }
 
   // ---------------- online ----------------
-  const SNAP_PLAYER = ['x', 'y', 'tx', 'ty', 'stamina', 'cap', 'run', 'streak', 'swing', 'swingWing', 'moving', 'v', 'dirX', 'dirY', 'reactUntil'];
+  const FAR = 100;    // m (or m/s): more than a ball or a player ever does
+  const LONG = 1e7;   // s: longer than any match
+  // The numbers a snapshot carries for each player, and the range each keeps
+  // to on the guest's phone (their swingWing and moving go too).
+  const SNAP_PLAYER = {
+    x: [-FAR, FAR], y: [-FAR, FAR], tx: [-FAR, FAR], ty: [-FAR, FAR], stamina: [0, 100], cap: [0, 100], run: [0, LONG], streak: [0, 999],
+    swing: [-1, 2], v: [0, FAR], dirX: [-1, 1], dirY: [-1, 1], reactUntil: [0, LONG],
+  };
 
   // Everything the guest needs to draw the match, sent ~20 times a second.
   function snapshot(g) {
     return {
       time: g.time, phase: g.phase, server: g.server, serveBox: g.serveBox, serveWait: g.serveWait,
       peakT: g.peakT, lastHitT: g.lastHitT, match: g.match, ballWait: g.ballWait || 0,
-      ball: CT.cloneBall(g.ball), predLand: g.predLand || null, lastShot: g.lastShot,
-      players: g.players.map((p) => { const o = {}; for (const k of SNAP_PLAYER) o[k] = p[k]; return o; }),
+      ball: CT.cloneBall(g.ball), predLand: g.predLand || null,
+      players: g.players.map((p) => { const o = { swingWing: p.swingWing, moving: p.moving }; for (const k in SNAP_PLAYER) o[k] = p[k]; return o; }),
     };
   }
 
-  function applySnapshot(g, s) {
+  // ---- what the guest takes from the host ----
+  // The host's phone is someone else's, and in a quick match a stranger's,
+  // so nothing it sends is used as it came. Each message is made again here
+  // out of only the fields and words the engine itself can send, with every
+  // number kept in range: a doctored one can't put code, or any words of the
+  // sender's own, on the guest's phone. So a new field or word in a snapshot
+  // or an event has to be added here too, or it never reaches the guest
+  // (tests/online.test.js plays matches through these to check).
+  const num = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : null);
+  const oneOf = (v, list, other) => (list.includes(v) ? v : other);
+  const isSide = (v) => v === 0 || v === 1;
+  const flat = (p) => {
+    const x = num(p && p.x, -FAR, FAR), y = num(p && p.y, -FAR, FAR);
+    return x === null || y === null ? null : { x, y };
+  };
+  const solid = (p) => {
+    const at = flat(p), z = num(p && p.z, -FAR, FAR);
+    return !at || z === null ? null : { x: at.x, y: at.y, z };
+  };
+  const cleanBox = (b) => (b && isSide(b.side) && (b.sign === 1 || b.sign === -1) ? { side: b.side, sign: b.sign } : null);
+  // one for each player
+  const two = (a, f) => [0, 1].map((i) => f(Array.isArray(a) ? a[i] : undefined));
+
+  const PHASES = ['preServe', 'toss', 'rally', 'fault', 'pointOver', 'matchOver'];
+  // a snapshot, or null if it isn't one
+  function cleanSnapshot(s) {
+    if (!s || typeof s !== 'object' || !Array.isArray(s.players) || !s.ball || !validMatch(s.match)) return null;
+    const m = s.match, b = s.ball, pos = solid(b.pos), vel = solid(b.vel), time = num(s.time, 0, LONG), lastHitT = num(s.lastHitT, -1, LONG);
+    if (!pos || !vel || time === null || lastHitT === null || !isSide(s.server) || !PHASES.includes(s.phase)) return null;
+    return {
+      time, phase: s.phase, server: s.server, serveBox: cleanBox(s.serveBox), serveWait: num(s.serveWait, 0, LONG) || 0,
+      peakT: num(s.peakT, 0, LONG), lastHitT, ballWait: num(s.ballWait, 0, 1) || 0, predLand: flat(s.predLand),
+      // (validMatch has been through all of it but these last three)
+      match: { format: CT.matchFormat(m), sets: m.sets || [0, 0], setLog: m.setLog || [], games: m.games, points: m.points, tiebreak: m.tiebreak,
+        tbFirstServer: m.tbFirstServer, server: m.server, over: m.over, firstServe: m.firstServe === true, winner: isSide(m.winner) ? m.winner : -1, log: [] },
+      ball: { pos, vel, spin: num(b.spin, -FAR, FAR) || 0, side: num(b.side, -FAR, FAR) || 0, active: b.active === true, inFlight: b.inFlight === true,
+        bounces: num(b.bounces, 0, 99) || 0, lastHitter: isSide(b.lastHitter) ? b.lastHitter : -1, isServe: b.isServe === true, netted: b.netted === true },
+      players: two(s.players, (q) => {
+        const o = { swingWing: oneOf(q && q.swingWing, ['fh', 'bh', 'oh', 'serve'], 'fh'), moving: !!q && q.moving === true };
+        // (a number that isn't one is left out: the guest keeps what it had)
+        for (const k in SNAP_PLAYER) { const v = num(q && q[k], ...SNAP_PLAYER[k]); if (v !== null) o[k] = v; }
+        return o;
+      }),
+    };
+  }
+
+  // The host's events, by type: each gives the event's data, or null if it
+  // makes no sense. The words are all the ones the engine uses.
+  const EVENTS = {
+    serveReady: (d) => (isSide(d.server) ? { server: d.server, first: d.first === true } : null),
+    toss: (d) => (isSide(d.side) ? { side: d.side } : null),
+    parked: (d) => (isSide(d.side) ? { side: d.side } : null),
+    matchOver: (d) => (isSide(d.winner) ? { winner: d.winner } : null),
+    bounce: flat,
+    net: (d) => Object.assign({ kmh: num(d.kmh, 0, 400) || 0 }, solid(d)),
+    fault: (d) => ({ text: oneOf(d.text, ['Net', 'Serve clock'], 'Fault') }),
+    whiff: (d) => (isSide(d.side) ? { side: d.side,
+      reason: oneOf(d.reason, ['Too early, wait for the top of the toss', 'Too early', 'Too late', 'Out of reach', 'Nothing to hit', 'Re-toss'], 'Missed') } : null),
+    lineCall: (d) => {
+      const at = flat(d), v = flat({ x: d.vx, y: d.vy }), m = num(d.m, -FAR, FAR);
+      return at && v && m !== null ? { m, x: at.x, y: at.y, vx: v.x, vy: v.y, box: cleanBox(d.box) } : null;
+    },
+    hit: (d) => (isSide(d.side) ? Object.assign({
+      side: d.side, kind: oneOf(d.kind, ['serve', 'overhead', 'powerVolley', 'volley', 'power'], 'ground'), wing: oneOf(d.wing, ['bh'], 'fh'),
+      kmh: num(d.kmh, 0, 400) || 0, spin: oneOf(d.spin, ['Lob', 'Topspin', 'Slice'], 'Flat'), curve: oneOf(d.curve, ['curls right', 'curls left'], ''),
+      errMs: num(d.errMs, -1000, 1000) || 0, note: oneOf(d.note, ['Jammed', 'Stretched', 'On the run'], ''),
+      perfect: d.perfect === true, overhit: d.overhit === true, stretched: d.stretched === true, wide: d.wide === true, vsNet: d.vsNet === true, unreachable: d.unreachable === true,
+    }, solid(d)) : null),
+    point: (d) => (isSide(d.winner) ? {
+      winner: d.winner, text: oneOf(d.text, ['Ace', 'Winner', 'Out', 'Net', 'Double fault'], 'Point'), detail: oneOf(d.detail, ['Net', 'Fault', 'Serve clock']),
+      result: oneOf(d.result, ['game', 'set', 'match'], 'point'), server: d.server === 1 ? 1 : 0, shots: num(d.shots, 0, 9999) || 0, tiebreak: d.tiebreak === true,
+      games: two(d.games, (v) => num(v, 0, 7) || 0), points: two(d.points, (v) => num(v, 0, 999) || 0),
+      format: oneOf(d.format, CT.MATCH_FORMATS), setLog: validSets(d.setLog) ? d.setLog : undefined,
+      matchPoint: two(d.matchPoint, (v) => v === true), lineM: num(d.lineM, -FAR, FAR), parked: two(d.parked, (v) => v === true), run: two(d.run, (v) => num(v, 0, LONG) || 0),
+    } : null),
+  };
+  const cleanEvent = (type, d) => (own(EVENTS, type) && d && typeof d === 'object' ? EVENTS[type](d) : null);
+
+  // The host's start message: who plays whom and how fast.
+  const cleanStart = (m) => ({
+    p0: cleanChar(m.p0), p1: cleanChar(m.p1), timeScale: num(m.timeScale, 0.5, 1.5) || 1, serveClock: num(m.serveClock, 5, 120), firstServer: m.firstServer === 1 ? 1 : 0,
+  });
+  // the character the other phone says it plays
+  const cleanChar = (id) => (own(CT.CHARACTERS, id) ? id : 'philosopher');
+
+  function applySnapshot(g, sent) {
+    const s = cleanSnapshot(sent);
+    if (!s) return;
     // While the guest's own shot is on its way to the host, snapshots still
     // show the ball before it: keep the predicted ball (and the swing) until
     // one includes the shot or the point moves on.
@@ -1685,7 +1787,7 @@
     const fresh = s.lastHitT !== g.lastHitT || s.phase !== g.phase;
     g.time = s.time; g.phase = s.phase; g.server = s.server; g.serveBox = s.serveBox; g.serveWait = s.serveWait;
     g.peakT = s.peakT; g.lastHitT = s.lastHitT; g.match = s.match;
-    g.ball = s.ball; g.predLand = s.predLand; g.lastShot = s.lastShot;
+    g.ball = s.ball; g.predLand = s.predLand;
     s.players.forEach((q, i) => Object.assign(g.players[i], q));
     if (fresh) for (const p of g.players) { p.cross = null; p.prevRel = null; p.pending = null; }
   }
@@ -1730,6 +1832,9 @@
 
   CT.snapshot = snapshot;
   CT.applySnapshot = applySnapshot;
+  CT.cleanEvent = cleanEvent;
+  CT.cleanStart = cleanStart;
+  CT.cleanChar = cleanChar;
   CT.swipeTiming = swipeTiming;
   CT.predictSwipe = predictSwipe;
   CT.viewBall = viewBall;

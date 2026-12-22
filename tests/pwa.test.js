@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 const root = path.join(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
@@ -67,4 +68,89 @@ test('assetlinks.json ties the Play app to this site', () => {
   assert.strictEqual(t.package_name, 'com.almirahgames.cyberpunktennis');
   for (const f of t.sha256_cert_fingerprints) assert.match(f, /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
   assert.ok(!/\.well-known/.test(read('.assetsignore')), '.well-known must be served');
+});
+
+// ---------------- the service worker, running ----------------
+// sw.js on its own, with a made-up cache and network: `site` is what the
+// server has ({ path: text }; null: no connection), `stores` the caches this
+// phone already holds ({ name: Map of url to Response }).
+function worker(site, stores = new Map()) {
+  const scope = 'https://game.test/', on = {}, net = { site };
+  const urlOf = (r) => new URL(typeof r === 'string' ? r : r.url, scope).href;
+  const cache = (name) => {
+    if (!stores.has(name)) stores.set(name, new Map());
+    const m = stores.get(name);
+    return {
+      match: async (r, o) => {
+        const bare = (u) => (o && o.ignoreSearch ? u.split('?')[0] : u);
+        const k = [...m.keys()].find((u) => bare(u) === bare(urlOf(r)));
+        return k && m.get(k).clone();
+      },
+      put: async (r, res) => { m.set(urlOf(r), res); },
+      delete: async (r) => m.delete(urlOf(r)),
+      keys: async () => [...m.keys()].map((url) => ({ url })),
+    };
+  };
+  const self = {
+    registration: { scope }, location: new URL(scope), clients: { claim: async () => {} }, skipWaiting: async () => {},
+    addEventListener: (type, f) => { on[type] = f; },
+  };
+  vm.runInNewContext(read('sw.js'), {
+    self, URL, Response, Headers, Blob,
+    caches: { open: async (n) => cache(n), keys: async () => [...stores.keys()], delete: async (n) => stores.delete(n) },
+    fetch: async (r) => {
+      if (!net.site) throw new TypeError('no connection');
+      const text = net.site[new URL(urlOf(r)).pathname];
+      return text === undefined ? new Response('not found', { status: 404 }) : new Response(text);
+    },
+  });
+  // the event's answer (or its work done), as the browser would wait for it
+  const fire = async (type, e) => { let done; on[type]({ ...e, waitUntil: (p) => { done = p; }, respondWith: (p) => { done = p; } }); return done; };
+  return {
+    net, stores,
+    start: async () => { await fire('install'); await fire('activate'); },
+    open: async (p) => (await fire('fetch', { request: { url: new URL(p, scope).href, method: 'GET', mode: 'navigate' } })).text(),
+    update: async (v) => { const said = []; await fire('message', { data: { t: 'update', v }, source: { postMessage: (m) => said.push(m) } }); return said.pop(); },
+  };
+}
+// a server with every file the game keeps, each saying its own name and build
+const siteOf = (v, extra = {}) => ({ ...Object.fromEntries(shell().map((p) => ['/' + p.replace('./', ''), `${p} ${v}`])), '/version': JSON.stringify({ v }), ...extra });
+
+test('the privacy policy opens as itself, and every address of the game as the game, offline too', async () => {
+  const sw = worker(siteOf('b1'));
+  await sw.start();
+  for (const site of [siteOf('b1'), null]) {
+    sw.net.site = site;
+    assert.equal(await sw.open('/privacy.html'), 'privacy.html b1');
+    assert.equal(await sw.open('/privacy.html#rules'), 'privacy.html b1');
+    for (const p of ['/', '/?ping', '/?local&lag=200', '/index.html']) assert.equal(await sw.open(p), './ b1', p);
+  }
+  // any other page is fetched, and not kept in the game's place
+  sw.net.site = siteOf('b1', { '/privacy': 'the policy' });
+  assert.equal(await sw.open('/privacy'), 'the policy');
+  assert.equal(await sw.open('/'), './ b1');
+});
+
+test('a new service worker brings along the 3D files and ads the phone had, but not ones that are gone', async () => {
+  const three = '/vendor/three/three.module.min.js', old = new Map();
+  for (const p of ['/', '/js/main.js', three, '/models/old/gone.glb', '/ads/01-gone.png', '/ads/02-cafe.png']) old.set('https://game.test' + p, new Response('old ' + p));
+  const sw = worker(siteOf('b2', { [three]: 'three b2', '/ads/02-cafe.png': 'cafe b2' }), new Map([['ct-0', old]]));
+  await sw.start();
+  assert.equal(sw.stores.size, 1, 'the old copy is thrown away');
+  const kept = [...sw.stores.values()][0], text = async (p) => (kept.has('https://game.test' + p) ? kept.get('https://game.test' + p).clone().text() : null);
+  assert.deepEqual([await text('/'), await text(three), await text('/ads/02-cafe.png')], ['./ b2', 'three b2', 'cafe b2']);
+  assert.deepEqual([await text('/models/old/gone.glb'), await text('/ads/01-gone.png')], [null, null]);
+});
+
+test('an ad taken down does not stop phones that have seen it from updating', async () => {
+  const sw = worker(siteOf('b1', { '/ads/01-garage.png': 'garage' }));
+  await sw.start();
+  assert.equal(await sw.open('/ads/01-garage.png'), 'garage');
+  sw.net.site = siteOf('b2');
+  assert.deepEqual({ ...(await sw.update('b2')) }, { t: 'update', p: 1, done: true });
+  assert.equal(await sw.open('/'), './ b2');
+  // (but a file the game needs still has to be there)
+  sw.net.site = siteOf('b3');
+  delete sw.net.site['/js/main.js'];
+  assert.deepEqual({ ...(await sw.update('b3')) }, { t: 'update', failed: true });
 });

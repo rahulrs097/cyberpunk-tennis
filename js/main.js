@@ -834,12 +834,22 @@
       // (once the match is over, just the sets). A tiebreak match has no
       // games, only its points.
       const f = CT.matchFormat(m);
+      // [class, games, the tiebreak's points if it was lost in one]
       const cells = f === 'tb' ? [] : CT.setScores(m, side).map((x, i, all) => {
-        if (!m.over && i === all.length - 1) return '<span class="now">' + x[0] + '</span>';
-        const tb = x.length > 2 && x[0] < x[1] ? '<sup>' + x[2] + '</sup>' : '';
-        return '<span class="done' + (x[0] > x[1] ? ' won' : '') + '">' + x[0] + tb + '</span>';
+        if (!m.over && i === all.length - 1) return ['now', x[0]];
+        return [x[0] > x[1] ? 'done won' : 'done', x[0], ...(x.length > 2 && x[0] < x[1] ? [x[2]] : [])];
       });
-      put(row, 'games', cells.join(''), (v) => { q('.games').innerHTML = v; });
+      put(row, 'games', cells.join(' '), () => {
+        const el = q('.games');
+        el.textContent = '';
+        for (const [cls, games, tb] of cells) {
+          const cell = document.createElement('span');
+          cell.className = cls;
+          cell.textContent = games;
+          if (tb !== undefined) { const sup = document.createElement('sup'); sup.textContent = tb; cell.append(sup); }
+          el.append(cell);
+        }
+      });
       put(row, 'pts', m.over ? '' : CT.pointLabel(m, side), (v) => { q('.pts').textContent = v; });
       put(row, 'serve', srv === side && !m.over ? 'visible' : 'hidden', (v) => { q('.serve').style.visibility = v; });
       put(row, 'stam', p.stamina.toFixed(1) + '%', (v) => { q('.stam-fill').style.width = v; });
@@ -1683,6 +1693,7 @@
     CT.showPing(renderer, null);
     showLinkNotes(null);
     CT.showOpponent(renderer, null);
+    $('friendPill').hidden = true;
   }
 
   // (a message that makes no sense is dropped, not allowed to stop the match)
@@ -1694,13 +1705,13 @@
     if (!net) return;
     net.lastHeard = performance.now();
     if (m.t === 'bye') { retireMatch('opp'); leaveOnline(false); showMenu('Your opponent left the match.'); return; }
-    if (m.t === 'ping') { send({ t: 'pong', at: m.at }); return; }
+    if (m.t === 'ping') { if (Number.isFinite(m.at)) send({ t: 'pong', at: m.at }); return; }
     if (m.t === 'pong') { if (net.lag && Number.isFinite(m.at)) net.lag.answered(m.at, performance.now()); return; }
     if (net.role === 'host') {
       if (m.t === 'hello' && !net.started) {
-        net.guestChar = CT.CHARACTERS[m.char] ? m.char : 'philosopher';
+        net.guestChar = CT.cleanChar(m.char);
         net.guestAuto = !!m.autoMove;
-        meetOpponent(m.profile);
+        meetOpponent(m.profile, net.guestChar);
         hostStart();
       } else if (m.t === 'in' && game && net.started) {
         // the guest's phone is someone else's: nothing it sends is trusted
@@ -1715,16 +1726,19 @@
         CT.setAutoMove(game, 1, net.guestAuto);
       } else if (m.t === 'rematch' && game && game.phase === 'matchOver') wantRematch(1);
     } else {
+      // (nor is the host's: CT.cleanStart, CT.cleanEvent and applySnapshot
+      // take only what the engine itself could have sent)
       if (m.t === 'rematch' && game && game.phase === 'matchOver') wantRematch(0);
       else if (m.t === 'start') {
+        const start = CT.cleanStart(m);
         net.started = true;
         net.lastSnap = performance.now();
         startPings();
         me = 1;
-        meetOpponent(m.profile);
+        meetOpponent(m.profile, start.p0);
         $('lobby').hidden = true;
         net.again = [false, false];
-        beginMatch({ p0: m.p0, p1: m.p1, timeScale: m.timeScale, control: ['remote', 'human'], remote: true, serveClock: m.serveClock, firstServer: m.firstServer, format: 'tb' });
+        beginMatch({ ...start, control: ['remote', 'human'], remote: true, format: 'tb' });
       } else if (m.t === 'st' && game && game.remote) {
         net.lastSnap = performance.now();
         net.hostHeld = !!m.held;
@@ -1734,19 +1748,38 @@
         // is worked out again once that state is here
         if (game.phase + game.server !== was) hintForState();
       } else if (m.t === 'ev' && game && game.remote) {
+        const d = CT.cleanEvent(m.type, m.d);
+        if (!d) return;
         // this phone already played its own shot when the swipe was made
-        if (m.type === 'hit' && m.d.side === me && game.predicted) return;
-        if (m.type === 'whiff' && m.d.side === me) CT.cancelPrediction(game);
-        onEvent(m.type, m.d);
+        if (m.type === 'hit' && d.side === me && game.predicted) return;
+        if (m.type === 'whiff' && d.side === me) CT.cancelPrediction(game);
+        onEvent(m.type, d);
       }
     }
   }
 
-  // The other player's name and picture go on the billboard in place of the
-  // tag and photo, and the name on the scoreboard.
-  function meetOpponent(p) {
-    net.opp = CT.Net.cleanProfile(p);
-    CT.showOpponent(renderer, net.opp);
+  // Names and pictures are only for friends, who swapped a room code. In a
+  // quick match the other player is a stranger: neither phone sends its own,
+  // or shows any that come (Rahul, 2026-12-22, for Google Play's rules on
+  // what players can show each other).
+  const myProfile = () => (net.quick ? undefined : CT.Net.cleanProfile(profile));
+
+  // The other player goes on the billboard in place of the tag and photo: a
+  // friend's name (on the scoreboard too) and picture, or else the name of
+  // the character they play.
+  function meetOpponent(p, char) {
+    net.friend = CT.Net.cleanProfile(net.quick ? null : p);
+    net.oppChar = CT.CHARACTERS[char].name;
+    showFriend(!net.hideFriend);
+  }
+  // (a friend's can be hidden from the pause menu, for the rest of the match
+  // and its rematches)
+  function showFriend(on) {
+    net.hideFriend = !on;
+    net.opp = on ? net.friend : CT.Net.cleanProfile(null);
+    CT.showOpponent(renderer, { name: net.opp.name || net.oppChar, pic: net.opp.pic });
+    $('friendPill').hidden = !(net.friend.name || net.friend.pic);
+    $('friendPill').setAttribute('aria-pressed', String(on));
   }
 
   // Your profile in the menu: a name box and a picture you pick, cut to a
@@ -1758,6 +1791,7 @@
     $('nameInput').value = profile.name;
     $('picBtn').style.backgroundImage = profile.pic ? `url("${profile.pic}")` : '';
     $('picBtn').classList.toggle('set', !!profile.pic);
+    $('picClear').hidden = !profile.pic;
   }
   function pickPicture(file) {
     if (!file || !/^image\//.test(file.type)) return;
@@ -1880,7 +1914,7 @@
     // keep knocking until the host answers
     const t0 = performance.now();
     const hello = () => {
-      send({ t: 'hello', char: humanChar, autoMove, profile: CT.Net.cleanProfile(profile) });
+      send({ t: 'hello', char: humanChar, autoMove, profile: myProfile() });
       if (performance.now() - t0 < (quick ? QUICK_WAIT : 8000)) return;
       if (quick) quickMatch();
       else { clearInterval(net.timer); lobby('No answer from room ' + code + '. Check the code, and that your friend is still on the room screen.', '', true, { err: true }); $('codeInput').value = code; }
@@ -1926,7 +1960,7 @@
     // (and are a single tiebreak)
     const cfg = { p0: humanChar, p1: net.guestChar, timeScale: 1, control: ['human', 'remote'], autoMove: [autoMove, net.guestAuto], serveClock: SERVE_CLOCK,
       firstServer: (net.matches - 1) % 2, format: 'tb' };
-    send({ t: 'start', p0: cfg.p0, p1: cfg.p1, timeScale: cfg.timeScale, serveClock: cfg.serveClock, firstServer: cfg.firstServer, profile: CT.Net.cleanProfile(profile) });
+    send({ t: 'start', p0: cfg.p0, p1: cfg.p1, timeScale: cfg.timeScale, serveClock: cfg.serveClock, firstServer: cfg.firstServer, profile: myProfile() });
     $('lobby').hidden = true;
     beginMatch(cfg);
   }
@@ -2228,7 +2262,8 @@
   // steps back once: it closes the screen, cancels the lobby, or pauses a
   // match (and resumes it from the pause menu). The entry is checked every
   // frame and taken away again once you're back on the menu.
-  let backEntry = false, dropping = false;
+  // (back from the privacy policy, the page may start again on that entry)
+  let backEntry = !!(history.state && history.state.ct === 'back'), dropping = false;
   function backCloses() {
     return $('menu').hidden || ['settings', 'trophies', 'help', 'practice'].some((id) => !$(id).hidden);
   }
@@ -2735,6 +2770,11 @@
     });
     document.querySelectorAll('[data-zen]').forEach((b) => b.addEventListener('click', () => setZen(!zen)));
     $('camPause').addEventListener('click', () => setView(view === 'first' ? 'chase' : 'first'));
+    $('friendPill').addEventListener('click', () => {
+      if (!net) return;
+      showFriend(!!net.hideFriend);
+      setPaused(true);   // (the menu says who you're playing too)
+    });
     // (in a match the button shows whether the page really is full screen, so it flips that)
     document.querySelectorAll('[data-full]').forEach((b) => b.addEventListener('click', () => setFull(b.getAttribute('aria-pressed') !== 'true')));
     const onFullChange = () => showFull(inMatch() ? isFullscreen() : fullOn);
@@ -2837,7 +2877,9 @@
     SHOT_TYPES.forEach((T) => {
       const b = document.createElement('button');
       b.dataset.shot = T.id;
-      b.innerHTML = `${T.title}<small>${T.sub}</small>`;
+      const small = document.createElement('small');
+      small.textContent = T.sub;
+      b.append(T.title, small);
       b.addEventListener('click', () => { ensureAudio(); startPractice(T.id); });
       $('practiceShots').appendChild(b);
     });
@@ -2866,6 +2908,7 @@
     // tidied up (spaces, odd characters) once you're done typing
     $('nameInput').addEventListener('change', () => { profile = CT.Net.cleanProfile(profile); saveProfile(); showProfile(); });
     $('picBtn').addEventListener('click', () => $('picFile').click());
+    $('picClear').addEventListener('click', () => { profile = { name: profile.name, pic: '' }; saveProfile(); showProfile(); });
     $('picFile').addEventListener('change', () => { pickPicture($('picFile').files[0]); $('picFile').value = ''; });
     $('hostBtn').addEventListener('click', () => hostRoom());
     $('joinBtn').addEventListener('click', () => { leaveOnline(true); lobbyMode = null; lobby('Enter the 4-letter code your friend sees.', '', true); $('codeInput').value = ''; $('codeInput').focus(); });
