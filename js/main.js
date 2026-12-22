@@ -1948,11 +1948,16 @@
     const finish = () => {
       bench = null; renderer.skip = null;
       const head = `Speed test · ${theme} · Graphics ${gfx}${renderer.auto ? ' (level ' + renderer.quality + ')' : ''} · ${view} · x${renderer.dpr} · ${innerWidth}x${innerHeight} · ${(navigator.userAgent.match(/(Chrome|Firefox|Version)\/[\d.]+/) || [''])[0]}`;
-      box.innerHTML = '';
+      box.textContent = '';
       const h = document.createElement('div'); h.textContent = head; box.appendChild(h);
       const t = document.createElement('table');
-      t.innerHTML = '<tr><th></th><th>fps</th><th>slow 5%</th><th>calls</th></tr>' + rows.map((r) =>
-        `<tr><td>${r.name}</td><td>${r.fps.toFixed(0)}</td><td>${r.slow.toFixed(1)} ms</td><td>${r.draw.toFixed(1)} ms</td></tr>`).join('');
+      const row = (cells, tag) => {
+        const tr = document.createElement('tr');
+        for (const c of cells) { const td = document.createElement(tag); td.textContent = c; tr.appendChild(td); }
+        t.appendChild(tr);
+      };
+      row(['', 'fps', 'slow 5%', 'calls'], 'th');
+      for (const r of rows) row([r.name, r.fps.toFixed(0), r.slow.toFixed(1) + ' ms', r.draw.toFixed(1) + ' ms'], 'td');
       box.appendChild(t);
       const b = document.createElement('button'); b.className = 'pill'; b.textContent = 'Run again';
       b.addEventListener('click', () => location.reload());
