@@ -23,7 +23,7 @@
   const GUESS_STEP = 1.6;       // and how far it leans that way (m)
   const FLOAT_SLACK = 0.1, FLOAT_CLEAR = 1.7;   // a defensive float: time to spare below which it's played (s), and height over the net (m)
   const FINISH_ERR = 0.6;       // share of its usual mistiming on a volley or smash it means to finish with (a punch, not a full swing)
-  const RUSHED = 22;            // a ball coming at a volleyer faster than this is hard to do much with (m/s)
+  const RUSHED = 18, BLOCK = 0.2;   // a volleyer can't do much with a ball coming faster than this (m/s), least of all a low one: how often it still tries to finish
   const PATIENCE = 7;           // shots of its own before a thinking CPU starts forcing a long rally
   const TURN_ROOM = 0.1;        // and how much more than that an attacking guess must leave itself (s)
   const WRONG_FOOT = 0.15;      // time lost turning round after a wrong guess (s)
@@ -51,7 +51,6 @@
   const OVERHIT = 0.3;          // input.over from which the shot callout says Overhit
   const EASY = 0.6;             // share of the CPU's mistiming that an easy ball takes away
   // A smart CPU only follows a ball in when it had this much more time (s) to set up for it.
-  const SNEAK_SET = 0.25;       // how set a passer is against someone who sneaked in, as a share of the usual
   const BASELINER_ZONE = 8;     // how close in (m) a CPU that never approaches must be to stay at the net: drawn in by a drop shot, he stays to finish
   const APPROACH_SLACK = 0.3;
   const NET_COVER = 3.2;        // how far off the net (m) a player at the net stands
@@ -431,7 +430,8 @@
     const f = clamp(p.fwd * y, -15.6, -0.7);
     p.ty = p.fwd * f;
     // Asking for a spot near the net means coming in: automove keeps heading
-    // there after the next shot instead of drifting back to the baseline.
+    // there after the next shot instead of drifting back to the baseline,
+    // until they volley from there (see applyShot).
     p.netSpot = -f < NET_ZONE ? { x: p.tx, y: p.ty } : null;
     if (p.netSpot) p.atNet = true;
   }
@@ -681,6 +681,9 @@
     b.lastHitter = p.side;
     b.isServe = shot.kind === 'serve';
     g.held = null;
+    // once in at the net and volleying, automove covers the passing angle
+    // rather than going back to the spot they tapped on the way in
+    if (-p.fwd * p.y < NET_ZONE) p.netSpot = null;
     p.stamina = Math.max(0, p.stamina - STAMINA_SWING);
     if (shot.kind !== 'serve') {
       g.scout[p.side][shot.wing].n++;
@@ -731,12 +734,14 @@
     // (returners split-step as the server swings, so they react faster)
     // (Philosopher reads the ball a little quicker than Octopus: ch.react)
     if (autoMoves(g, other.side)) {
-      other.reactUntil = g.time + (b.isServe ? 0.08 : (g.control[other.side] === 'cpu' ? g.cpuReact : REACT) + (other.ch.react || 0)) + (shot.hide || 0);
+      // up at the net a CPU reads a shot no faster than a person's player does
+      const read = g.control[other.side] !== 'cpu' ? REACT : -other.fwd * other.y < NET_ZONE ? Math.max(REACT, g.cpuReact) : g.cpuReact;
+      other.reactUntil = g.time + (b.isServe ? 0.08 : read + (other.ch.react || 0));
       cpuPlan(g, other);
       // guessed right and already running: no time lost reading the shot.
       // Guessed wrong: caught on the wrong foot, with the weight to turn round
       const way = other.guess ? other.guess * (other.tx - other.x) : 0;
-      if (way > 0.3 && !shot.hide) other.reactUntil = g.time;
+      if (way > 0.3) other.reactUntil = g.time;
       else if (way < -0.3) other.reactUntil += WRONG_FOOT;
       other.guess = 0;
     }
@@ -1312,9 +1317,9 @@
     // At the net with a ball out of the air: finish the point (T.finish)
     // instead of keeping it in play. Firm and right out wide: that beats
     // anyone off the middle, and drags someone in the middle wide enough for
-    // the next one. Now and then a low one is dropped dead over the net. A hard ball at the body is only blocked.
+    // the next one. Now and then a low one is dropped dead over the net. A hard, low one is mostly just blocked back.
     const finish = T.finish > 0 && b.bounces === 0 && fromNet < NET_COMMIT && !oppAtNet && !lob &&
-      Math.random() < T.finish * (0.4 + 0.6 * smart) * (Math.hypot(b.vel.x, b.vel.y) > RUSHED && slack < 0 ? 0.5 : 1);
+      Math.random() < T.finish * (0.4 + 0.6 * smart) * lerp(1, BLOCK, clamp((Math.hypot(b.vel.x, b.vel.y) - RUSHED) / 5, 0, 1) * (b.pos.z < POWER_Z ? 1 : 0.4));
     if (finish) {
       const smash = b.pos.z >= c.ch.overheadZ;
       // behind someone on the run, else away from them; someone standing in
@@ -1329,15 +1334,13 @@
     }
     const curve = touch || finish ? 0 : rand(-0.25, 0.25);
     const wing = (b.pos.x - c.x) * fwd >= -0.05 ? 'fh' : 'bh';
-    // 0..1: how set a passer is. Rushed by a good approach, he can't hide
-    // the shot or time it so well.
-    // Someone who sneaked in is seen late, so that pass is hurried too.
-    const set = clamp((slack - 0.1) / 0.3, 0, 1) * (opp.sneaked ? SNEAK_SET : 1);
-    c.sneaked = sneak;
+    // 0..1: how set a passer is. Rushed by a good approach, he can't time
+    // the pass so well.
+    const set = clamp((slack - 0.1) / 0.3, 0, 1);
     let input = null;
     for (let i = 0; i < 6; i++) {
       // the CPU plays with a safe margin over the net
-      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: pass || finish ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep, steady: pass ? lerp(1, T.passErr, set) : float ? T.wall : finish ? FINISH_ERR : 1, pass, hide: pass ? T.passHide * set * smart : 0, memo: {} };
+      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: pass || finish ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep, steady: pass ? lerp(T.passRush, T.passErr, set) : float ? T.wall : finish ? FINISH_ERR : 1, pass, memo: {} };
       const lands = (err) => {
         const shot = computeShot(g, c, input, err);
         const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side), land = fl.land;
@@ -1466,9 +1469,6 @@
     if (r < 0.15) {
       shot = computeShot(g, c, { ...input, memo: undefined, depth: 0.45, pace: input.pace * 0.6, landX: input.landX * 0.3 }, err * 0.3);
     }
-    // a good passer holds the shot, so the net player reads it later
-    // (only with time to set up: input.hide)
-    if (input.pass) shot.hide = input.hide;
     applyShot(g, c, shot);
   }
 

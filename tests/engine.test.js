@@ -290,7 +290,7 @@ function cpuAnswers(CT, id, y, oppX, oppY, n = 120) {
     g.phase = 'rally';
     CT._cpuHit(g, c);
     const fl = CT.flight(g.ball.pos, g.ball.vel, g.ball.spin, g.ball.side);
-    shots.push({ x: fl.land.x, y: fl.land.y, kmh: Math.hypot(g.ball.vel.x, g.ball.vel.y) * 3.6, readAt: o.reactUntil });
+    shots.push({ x: fl.land.x, y: fl.land.y, kmh: Math.hypot(g.ball.vel.x, g.ball.vel.y) * 3.6 });
   }
   return shots;
 }
@@ -309,25 +309,18 @@ test('the CPU Octopus passes a net player hard and wide', () => {
   assert.ok(oc > 60, `${oc} of 120 were hard and wide`);
 });
 
-test('a surprise approach gets a weaker pass out of Octopus than one he saw coming', () => {
+test('no shot hides: a player on automove reads a pass as fast as any other shot', () => {
   const CT = loadEngine(4);
-  const hidden = (slack) => {
-    const n = [];
-    for (let i = 0; i < 60; i++) {
-      const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', ...levelOpts(CT, 'pro'), control: ['human', 'cpu'] });
-      const [o, c] = g.players;
-      Object.assign(o, { x: 0, y: -3.2, moving: false });
-      Object.assign(c, { x: 0, y: 14, plan: { slack } });
-      Object.assign(g.ball, { pos: { x: -0.7, y: 13.65, z: 1 }, vel: { x: 0, y: 12, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 0 });
-      g.phase = 'rally';
-      o.reactUntil = 0;
-      g.autoMove[0] = true;
-      CT._cpuHit(g, c);
-      n.push(o.reactUntil - g.time);
-    }
-    return Math.max(...n);
-  };
-  assert.ok(hidden(0.6) > hidden(0.1) + 0.1, 'with time he hides it, rushed he cannot');
+  for (const slack of [0.1, 0.6]) for (let i = 0; i < 20; i++) {
+    const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', ...levelOpts(CT, 'pro'), control: ['human', 'cpu'], autoMove: [true, false] });
+    const [o, c] = g.players;
+    Object.assign(o, { x: 0, y: -3.2, moving: false });
+    Object.assign(c, { x: 0, y: 14, plan: { slack } });
+    Object.assign(g.ball, { pos: { x: -0.7, y: 13.65, z: 1 }, vel: { x: 0, y: 12, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 0 });
+    g.phase = 'rally';
+    CT._cpuHit(g, c);
+    assert.ok(o.reactUntil - g.time < 0.25, `${o.reactUntil - g.time}`);
+  }
 });
 
 test("Philosopher's full-pace forehand keeps enough topspin to kick up", () => {

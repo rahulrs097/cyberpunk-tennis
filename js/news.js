@@ -16,6 +16,8 @@
         "Philosopher's forehand kicks up higher, even at full pace.",
         "Philosopher is more creative as the CPU: he sneaks in to the net behind a heavy forehand, and mixes in drop shots and short angles.",
         "The CPU finishes points at the net with wide volleys and smashes, instead of patting the ball back.",
+        "At the net, your player reacts to every passing shot without delay and covers the angle between volleys.",
+        "Hard passing shots are difficult to put away, for you and the CPU.",
         "Chill, Club and Pro have been rebalanced.",
         "Both phones stay better in step in online matches."
       ]
