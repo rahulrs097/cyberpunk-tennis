@@ -1,8 +1,7 @@
 // Renderer with two views: a raised chase camera behind the bottom player that
 // follows them across the baseline and turns towards the ball, or a
 // first-person view from the player's eyes. Plus the rooftop parking lot,
-// court, net, players, ball and touch guides. In Cardboard VR (`r.vr`) the
-// first-person view is drawn twice, once per eye, and turns with your head.
+// court, net, players, ball and touch guides.
 (function () {
   const CT = (window.CT = window.CT || {});
   let CALM = false;
@@ -45,7 +44,6 @@
     const r = {
       canvas, ctx: canvas.getContext('2d', { alpha: false }),   // opaque: the sky covers every pixel, and the browser can skip blending the canvas
       view: 'chase',   // 'chase' or 'first'
-      vr: null,        // Cardboard VR: { yaw, pitch, roll (the head), fov (degrees across one eye), lens (mm between the lenses), gfx, charge, prompt, sub }
       cam: { x: 0, y: -20, z: 6.4, lx: 0, ly: 0, lz: 0, f: 500, cx: 0, cy: 0, yaw: 0, pitch: 0, ready: false },
       W: 0, H: 0, dpr: 1, top: 92, bottom: 24, hudBottom: 0,
       sky: document.createElement('canvas'),
@@ -227,7 +225,6 @@
     // the effects below move the camera for this frame only: put back where
     // the view itself left it, so its own smoothing never sees them
     if (c.base) { Object.assign(c, c.base); c.base = null; }
-    if (r.vr) { r.fx = null; updateHead(r, g, human, dt); return; }
     if (r.view === 'first') updateEye(r, g, human, dt);
     else updateChase(r, g, human, dt);
     cameraFx(r, g, dt);
@@ -266,8 +263,7 @@
 
   // ---------------- camera effects ----------------
   // A fast winner the other player can't reach cuts to a camera riding
-  // behind the ball. Not in VR (any move you didn't make yourself is a
-  // lurch), nor with the phone's reduce-motion setting.
+  // behind the ball. Not with the phone's reduce-motion setting.
   // (back / up: metres behind and above the ball; ahead: how far down its
   // path it looks, turned opp of the way towards the other player so they
   // stay in the picture; drag: how quickly it comes to a stop after the
@@ -282,7 +278,7 @@
   function ballCam(r, on) {
     const fx = r.fx || (r.fx = {});
     if (!on) { fx.hero = null; return; }
-    if (CALM || r.vr) return;
+    if (CALM) return;
     fx.hero = { w: 0, out: false, hitT: null, over: 0 };
   }
 
@@ -412,22 +408,6 @@
     setBasis(c);
   }
 
-  // VR: the eyes ride with the player as in first person, but only your
-  // head turns them, never the game. No step back on the serve either: in a
-  // headset any move you didn't make yourself is a lurch.
-  function updateHead(r, g, human, dt) {
-    const c = r.cam, p = g.players[human], v = r.vr;
-    const tx = p.x, ty = p.y - p.fwd * EYE.back;
-    const kp = c.ready ? 1 - Math.exp(-dt * EYE.follow) : 1;
-    c.x += (tx - c.x) * kp; c.y += (ty - c.y) * kp; c.z = EYE.height;
-    const yaw = (p.fwd > 0 ? 0 : Math.PI) + v.yaw, pitch = CT.clamp(v.pitch, -1.5, 1.5);
-    c.lx = c.x + Math.sin(yaw) * Math.cos(pitch) * 10;
-    c.ly = c.y + Math.cos(yaw) * Math.cos(pitch) * 10;
-    c.lz = c.z + Math.sin(pitch) * 10;
-    c.ready = true;
-    setBasis(c);
-  }
-
   // a - b wrapped to (-PI, PI]: the short way round
   function angleDiff(a, b) {
     const d = a - b;
@@ -439,29 +419,12 @@
     r.cam.ready = false;   // cut straight to the new view
   }
 
-  // Turn VR on (settings { fov, lens, gfx }) or off (null). gfx is the
-  // quality level (0 smooth, 1 balanced, 2 sharp) or 'auto': start sharp
-  // and step down while drawing both eyes is too slow (drawStereo). Call
-  // resizeRenderer after.
-  function setVR(r, opts) {
-    if (opts) {
-      if (!r.vr) {
-        r.qualityWas = r.quality;
-        r.vr = { yaw: 0, pitch: 0, roll: 0, charge: 0, prompt: '', sub: '' };
-      }
-      Object.assign(r.vr, opts);
-      r.quality = r.vr.gfx === 'auto' ? 2 : r.vr.gfx;
-      r.vrHalf = false; r.vrWork = []; r.vr3dWatch = null; r.vr3dSlow = false;
-    } else if (r.vr) { r.vr = null; r.quality = r.qualityWas; }
-    r.cam.ready = false;
-  }
-
   function resize(r, W, H, top, bottom, hudBottom) {
     r.hudBottom = hudBottom || 0;
     r.args = [W, H, top, bottom, hudBottom];
     // Max draws every screen pixel (up to 3 per CSS pixel); the others draw
     // fewer and let the browser stretch the picture, which softens the edges
-    r.dpr = Math.min(r.max && r.quality === 2 && !r.vr ? 3 : DPR_CAP[r.quality], window.devicePixelRatio || 1);
+    r.dpr = Math.min(r.max && r.quality === 2 ? 3 : DPR_CAP[r.quality], window.devicePixelRatio || 1);
     r.glow = {};
     r.W = W; r.H = H; r.top = top; r.bottom = bottom;
     r.canvas.width = Math.round(W * r.dpr); r.canvas.height = Math.round(H * r.dpr);
@@ -471,15 +434,6 @@
     c.f = Math.min((W / 2) / Math.tan((21 * Math.PI) / 180), (H / 2) / Math.tan((30 * Math.PI) / 180));
     c.cx = W / 2;
     c.cy = top + (H - top - bottom) * 0.5;
-    if (r.vr) {
-      // each eye gets half the screen (r.W is one eye from here on), as wide
-      // as the headset's lenses show, centred under its lens
-      r.W = W / 2;
-      c.f = (r.W / 2) / Math.tan((r.vr.fov * Math.PI) / 360);
-      r.lensX = CT.clamp((r.vr.lens / 2) / MM_PER_PX, r.W * 0.3, r.W * 0.7);
-      c.cx = r.W / 2;
-      c.cy = H / 2;
-    }
     c.ready = false;
     buildSky(r);
     if (r.three && r.three.ready) {
@@ -492,25 +446,18 @@
   // phones with few cores or little memory start one level down
   const AUTO_START = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 3 ? 1 : 2;
 
-  // Phone screens show about this many millimetres per CSS pixel; it places
-  // each eye's view under its lens.
-  const MM_PER_PX = 0.17;
-  // metres between the two eyes
-  const IPD = 0.064;
-
   // Pick the graphics level (0 smooth, 1 balanced, 2 sharp, 'max') or 'auto'.
   // Max is Sharp drawn at the screen's full resolution (crisp, anti-aliased
   // edges, about 3x the pixels on a 2.6x phone); Auto never picks it.
   // Auto works its level out before play (autoBegin, watchFrameRate).
-  // In VR the VR graphics setting applies instead, and this one comes back
-  // after it. Call resizeRenderer after.
+  // Call resizeRenderer after.
   function setQuality(r, level) {
     r.auto = level === 'auto';
     r.max = level === 'max';
     r.calib = null; r.want = null;
     if (r.auto) { autoBegin(r); return; }
     const q = r.max ? 2 : level;
-    if (r.vr) r.qualityWas = q; else r.quality = q;
+    r.quality = q;
     r.frames.length = 0; r.tried = []; r.trial = null;
   }
 
@@ -551,7 +498,7 @@
   function autoBegin(r) {
     const saved = autoSaved(r);
     const q = saved == null ? AUTO_START : saved;
-    if (r.vr) r.qualityWas = q; else r.quality = q;
+    r.quality = q;
     r.frames.length = 0; r.tried = []; r.trial = null; r.want = null;
     r.autoSlot = autoSlot(r);
     r.calib = saved == null ? { skip: CAL_SKIP, from: null, gap: 0, t0: 0, from0: 0, w0: 0, n: 0 } : null;
@@ -567,7 +514,7 @@
     if (r.auto && r.autoSlot !== autoSlot(r)) {
       const was = r.quality;
       autoBegin(r);
-      if (r.quality !== was && r.args && !r.vr) resize(r, ...r.args);
+      if (r.quality !== was && r.args) resize(r, ...r.args);
     }
     if (r.want3d) load3d(r);
   }
@@ -667,7 +614,7 @@
   }
 
   function watchFrameRate(r, dt, work, g) {
-    if (!r.auto || !dt || r.vr) return;
+    if (!r.auto || !dt) return;
     const c = r.calib;
     if (c) {
       // the 3D view times only once it has all loaded (until then the plain
@@ -842,7 +789,6 @@
     const oy = horizon - r.skyHz;
     if (oy > 0) { ctx.fillStyle = '#02030a'; ctx.fillRect(0, 0, r.W, oy + 1); }
     if (oy + r.skyH < r.H) { ctx.fillStyle = '#15161e'; ctx.fillRect(0, oy + r.skyH - 1, r.W, r.H); }
-    // (the sky is far away, so in VR both eyes see it at the same place around their centre)
     const sw = r.skyW, pan = -c.yaw * c.f + c.cx - r.W / 2;
     let ox = ((pan - r.W) % sw + sw) % sw - sw;
     for (; ox < r.W; ox += sw) ctx.drawImage(r.sky, ox, oy, sw, r.skyH);
@@ -1468,7 +1414,7 @@
     ctx.beginPath(); ctx.moveTo(b0.x, b0.y); ctx.lineTo(b1.x, b1.y); ctx.stroke();
     const { src, on } = boardSource(r);
     const W = BOARD_TEX.w, H = BOARD_TEX.h, N = 10, sw = W / N;
-    const base = ctx.getTransform();   // (in VR: one eye's half of the screen, turned with your head)
+    const base = ctx.getTransform();
     ctx.save();
     ctx.globalAlpha = on;
     ctx.imageSmoothingQuality = 'high';
@@ -1866,19 +1812,11 @@
   // Chase view: twice life size, never under 2.8 px, so it reads from up
   // high. First person: you stand on the court, so twice life size looked
   // too big there (Rahul, 2026-12-14); it is 1.5x life size, floored at 2 px
-  // so the far ball still reads. VR: true size all the
-  // way to the far baseline (floor 0.9 px). A flat-screen floor stops it
-  // shrinking past ~7 m, and with both eyes saying "far" the brain reads a
-  // ball that stops shrinking as one that grows. Capped when it flies past
-  // your face.
+  // so the far ball still reads. Capped when it flies past your face.
   const BALL_R = 0.0335;
   function ballSize(r, dist) {
     const f = r.cam.f, d = Math.max(0.05, dist);
     const t = (0.075 * f) / d;   // twice life size
-    if (r.vr) {
-      const rad = Math.min(r.H * 0.04, Math.max(0.9, t));
-      return { rad, glow: Math.max(rad * 1.6, t * 4) };
-    }
     const rad = r.view === 'first'
       ? Math.min(r.H * 0.04, Math.max(2, (BALL_R * 1.5 * f) / d))
       : Math.min(r.H * 0.04, Math.max(2.8, t));
@@ -1922,14 +1860,14 @@
         // (the real ball leaves only a faint streak)
         const fr = (i - i0 + 1) / len;
         ctx.strokeStyle = r.realBall ? `rgba(225,232,170,${fr * fr * (0.18 + 0.3 * heat)})` : heat > 0 ? hotTrail(heat, fr) : `rgba(228,255,74,${fr * 0.45})`;
-        ctx.lineWidth = Math.max(r.vr ? 0.6 : 1.5, 0.08 * s[1].s) * fr * trailK;   // normal width on power shots too (Rahul)
+        ctx.lineWidth = Math.max(1.5, 0.08 * s[1].s) * fr * trailK;   // normal width on power shots too (Rahul)
         ctx.beginPath(); ctx.moveTo(s[0].x, s[0].y); ctx.lineTo(s[1].x, s[1].y); ctx.stroke();
       }
       ctx.restore();
     }
-    // (by straight-line distance in first person and VR, so it doesn't swell
+    // (by straight-line distance in first person, so it doesn't swell
     // at the edge of the view; by view depth in the chase view, as before)
-    const s = r.view === 'first' || r.vr ? sizeAt(r, b.pos.x, b.pos.y, b.pos.z) : p.s;
+    const s = r.view === 'first' ? sizeAt(r, b.pos.x, b.pos.y, b.pos.z) : p.s;
     const sz = ballSize(r, r.cam.f / Math.max(1e-6, s));
     const rad = sz.rad, gr = sz.glow;
     if (r.realBall) { drawRealBall(ctx, p.x, p.y, rad, g); return; }
@@ -1974,14 +1912,12 @@
     const first = r.view === 'first';
     const c = first ? ringOnBall(r, g.ball) : proj(r, info.x, info.y, info.z);
     if (c.behind) return;
-    // (half size in VR, where it sits in front of the ball you're watching)
-    const k = r.vr ? 0.5 : 1;
-    const base = (first ? 16 : Math.max(9, 0.16 * c.s)) * k;
-    const rad = base + info.t * 70 * k;
+    const base = first ? 16 : Math.max(9, 0.16 * c.s);
+    const rad = base + info.t * 70;
     ctx.save();
     ctx.strokeStyle = info.reach ? PAL.guide : PAL.warn;
     ctx.globalAlpha = 0.35 + 0.65 * (1 - info.t / 0.9);
-    ctx.lineWidth = r.vr ? 1.5 : 2;
+    ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(c.x, c.y, rad, 0, Math.PI * 2); ctx.stroke();
     ctx.globalAlpha = 0.9;
     ctx.beginPath(); ctx.arc(c.x, c.y, base, 0, Math.PI * 2); ctx.stroke();
@@ -2024,151 +1960,6 @@
   // First person: your racket in the corner of the screen. It sits ready on
   // the forehand side, drops back as the ball comes in, and sweeps across
   // the bottom of the view on a groundstroke or down from above on a serve.
-  // Your racket in the headset, in the world rather than stuck to the
-  // screen, so each eye sees it from its own side and it meets the ball
-  // where the ball really is. It waits in front of you, eases into a
-  // backswing as the ball comes, and on the shot sweeps through the spot
-  // the ball was struck at and follows through across your body (a serve
-  // or smash: up and over). Pure decoration: it's
-  // worked out from the swing the game already plays, never fed back to it.
-  const SWING = { into: 0.07, through: 0.42, back: 0.5 };   // seconds: into the ball, follow-through, back to ready
-
-  // (both eyes draw the same frame, so it moves on once per game step)
-  function racketHead(r, g, p) {
-    const k = r.racket || (r.racket = { was: -1, contact: null, wing: 'fh', tossT: -1, at: null, head: null, t0: -1, from: null, sd: 1 });
-    if (k.at === g.time && k.head) return k.head;
-    const dt = k.at === null ? 0 : Math.max(0, Math.min(0.1, (g.time - k.at) / (g.timeScale || 1)));
-    k.at = g.time;
-    if (g.phase === 'toss' && g.server === p.side) { if (k.tossT < 0) k.tossT = g.time; } else k.tossT = -1;
-    const swinging = k.t0 >= 0 || (p.swing >= 0 && k.was < 0);
-    const target = racketPose(r, g, p, k);
-    // a stroke follows its path exactly; the rest of the time the racket
-    // glides towards where it wants to be, so it never jumps
-    if (swinging || !k.head) k.head = target;
-    else {
-      const e = 1 - Math.exp(-dt * 9);
-      k.head = { x: k.head.x + (target.x - k.head.x) * e, y: k.head.y + (target.y - k.head.y) * e, z: k.head.z + (target.z - k.head.z) * e };
-    }
-    return k.head;
-  }
-
-  function racketPose(r, g, p, k) {
-    const b = g.ball, fwd = p.fwd;
-    const f = { x: 0, y: fwd }, rt = { x: fwd, y: 0 };   // forward, and to your right
-    const at = (sd, ang, z) => {
-      // round the shoulder on side `sd`: 0 = straight out to that side, + = forward
-      const S = { x: p.x + rt.x * sd * 0.2, y: p.y + rt.y * sd * 0.2 };
-      const cx = Math.cos(ang), sy = Math.sin(ang);
-      return { x: S.x + 0.85 * (rt.x * sd * cx + f.x * sy), y: S.y + 0.85 * (rt.y * sd * cx + f.y * sy), z };
-    };
-    const ease = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
-    const lerp = (a, c, t) => ({ x: a.x + (c.x - a.x) * t, y: a.y + (c.y - a.y) * t, z: a.z + (c.z - a.z) * t });
-    const ready = at(1, 1.0, 1.05);
-    // the moment of contact: remember where the ball was, and where the racket was
-    if (p.swing >= 0 && k.was < 0) {
-      k.wing = p.swingWing;
-      const back = Math.min(0.1, p.swing * 0.28);
-      k.contact = b.active ? { x: b.pos.x - b.vel.x * back, y: b.pos.y - b.vel.y * back, z: b.pos.z - b.vel.z * back } : null;
-      k.t0 = g.time;
-      k.from = k.head || ready;
-    }
-    k.was = p.swing;
-    if (k.t0 >= 0) {
-      const t = (g.time - k.t0) / (g.timeScale || 1);
-      const up = k.wing === 'serve' || k.wing === 'oh';
-      const sd = k.wing === 'bh' ? -1 : 1;
-      const hit = k.contact || (up ? at(1, 0.6, 2.5) : at(sd, 0.35, 1.0));
-      const finish = up ? at(-1, 1.2, 0.85) : at(-sd, 1.05, 1.55);
-      if (t < SWING.into) return lerp(k.from, hit, ease(t / SWING.into));
-      if (t < SWING.into + SWING.through) {
-        // through the ball and round to the other side, bowing out a little
-        const u = ease((t - SWING.into) / SWING.through);
-        const mid = up ? at(0.2, 1.1, 1.9) : at(0, 1.25, (hit.z + finish.z) / 2 + 0.1);
-        const a1 = lerp(hit, mid, u), a2 = lerp(mid, finish, u);
-        return lerp(a1, a2, u);
-      }
-      if (t < SWING.into + SWING.through + SWING.back) return lerp(finish, ready, ease((t - SWING.into - SWING.through) / SWING.back));
-      k.t0 = -1;
-    }
-    // on your serve, behind your head under the toss
-    if (k.tossT >= 0) return lerp(ready, at(1, -0.9, 1.9), ease((g.time - k.tossT) / (g.timeScale || 1) * 2.5));
-    // a backswing as the ball comes, on the side it's coming to (decided
-    // once, when the backswing starts, so it doesn't flip mid-way)
-    let prep = 0;
-    if (g.phase === 'rally' && b.active && b.inFlight && b.lastHitter !== p.side) {
-      const closing = -fwd * b.vel.y, dist = fwd * (b.pos.y - p.y);
-      if (closing > 1 && dist > -0.5) prep = Math.max(0, Math.min(1, 1 - (dist / closing - 0.15) / 0.6));
-    }
-    if (prep === 0) k.sd = (b.pos.x - p.x) * fwd >= -0.05 ? 1 : -1;
-    else if (k.prepWas === 0) k.sd = (b.pos.x - p.x) * fwd >= -0.05 ? 1 : -1;
-    k.prepWas = prep;
-    return lerp(ready, at(k.sd, -1.15, 1.2), ease(prep));
-  }
-
-  function drawRacketWorld(ctx, r, g, p, head) {
-    const col = p.ch.colors.glow;
-    const P = (q) => proj(r, q.x, q.y, q.z);
-    const add = (a, v, m) => ({ x: a.x + v.x * m, y: a.y + v.y * m, z: a.z + v.z * m });
-    // the frame's axes: u along the shaft, w across the face (upright when it can be)
-    const S = { x: p.x, y: p.y, z: 1.35 };
-    const d = { x: head.x - S.x, y: head.y - S.y, z: head.z - S.z }, L = Math.hypot(d.x, d.y, d.z) || 1;
-    const u = { x: d.x / L, y: d.y / L, z: d.z / L };
-    let w = { x: -u.z * u.x, y: -u.z * u.y, z: 1 - u.z * u.z };
-    let wl = Math.hypot(w.x, w.y, w.z);
-    if (wl < 0.3) { w = { x: -u.y, y: u.x, z: 0 }; wl = Math.hypot(w.x, w.y) || 1; }
-    w = { x: w.x / wl, y: w.y / wl, z: w.z / wl };
-    const RU = 0.17, RW = 0.135;   // the head's half-length and half-width (m)
-    const onHead = (t, m) => add(add(head, u, RU * (m || 1) * Math.cos(t)), w, RW * (m || 1) * Math.sin(t));
-    const px = sizeAt(r, head.x, head.y, head.z);
-    if (P(head).behind) return;
-    ctx.save();
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    // handle: butt, grip, and the throat's two arms opening into the head
-    const throat = add(head, u, -RU - 0.11), butt = add(head, u, -RU - 0.47), gripTop = add(head, u, -RU - 0.25);
-    const arms = [onHead(Math.PI - 0.55), onHead(Math.PI + 0.55)];
-    const T = P(throat), B = P(butt), G = P(gripTop), A0 = P(arms[0]), A1 = P(arms[1]);
-    if ([T, B, G, A0, A1].some((q) => q.behind)) { ctx.restore(); return; }
-    ctx.strokeStyle = '#0d0c18'; ctx.lineWidth = Math.max(3, px * 0.034);
-    ctx.beginPath(); ctx.moveTo(B.x, B.y); ctx.lineTo(G.x, G.y); ctx.stroke();   // grip
-    ctx.strokeStyle = '#2b2846'; ctx.lineWidth = Math.max(1, px * 0.01);
-    for (let i = 1; i < 6; i++) {   // grip wrap
-      const q = P(add(butt, u, 0.04 * i)), n = P(add(add(butt, u, 0.04 * i + 0.02), w, 0.012));
-      if (!q.behind && !n.behind) { ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(n.x, n.y); ctx.stroke(); }
-    }
-    ctx.fillStyle = col;
-    ctx.beginPath(); ctx.arc(B.x, B.y, Math.max(1.5, px * 0.02), 0, Math.PI * 2); ctx.fill();   // butt cap
-    const beam = (a, c) => {
-      ctx.strokeStyle = '#16142a'; ctx.lineWidth = Math.max(2.5, px * 0.024);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(c.x, c.y); ctx.stroke();
-      ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, px * 0.008);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(c.x, c.y); ctx.stroke();
-    };
-    beam(G, T); beam(T, A0); beam(T, A1);
-    // the string bed: crossing strings over a faint fill
-    const ring = [];
-    for (let i = 0; i <= 28; i++) { const q = P(onHead((i / 28) * Math.PI * 2)); if (q.behind) { ctx.restore(); return; } ring.push(q); }
-    const outline = () => { ctx.beginPath(); ring.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))); ctx.closePath(); };
-    outline();
-    ctx.fillStyle = 'rgba(234,230,255,0.06)'; ctx.fill();
-    ctx.save(); ctx.clip();
-    ctx.strokeStyle = 'rgba(234,230,255,0.3)'; ctx.lineWidth = Math.max(0.6, px * 0.0035);
-    ctx.beginPath();
-    for (let i = -7; i <= 7; i++) {
-      const m1 = P(add(add(head, w, RW * i / 8), u, -RU)), m2 = P(add(add(head, w, RW * i / 8), u, RU));
-      const c1 = P(add(add(head, u, RU * i / 8), w, -RW)), c2 = P(add(add(head, u, RU * i / 8), w, RW));
-      if (!m1.behind && !m2.behind) { ctx.moveTo(m1.x, m1.y); ctx.lineTo(m2.x, m2.y); }
-      if (!c1.behind && !c2.behind) { ctx.moveTo(c1.x, c1.y); ctx.lineTo(c2.x, c2.y); }
-    }
-    ctx.stroke();
-    ctx.restore();
-    // the frame: a dark rim with a neon edge
-    outline();
-    ctx.strokeStyle = '#16142a'; ctx.lineWidth = Math.max(3, px * 0.03); ctx.stroke();
-    ctx.shadowColor = col; ctx.shadowBlur = r.quality ? Math.min(18, px * 0.04) : 0;
-    ctx.strokeStyle = col; ctx.lineWidth = Math.max(1.2, px * 0.011); ctx.stroke();
-    ctx.restore();
-  }
-
   function drawRacketView(ctx, r, g, p) {
     const a = playerAnim(r, g, p, { x: r.W / 2, s: 1 });
     const u = Math.min(r.W, r.H - r.top);
@@ -2235,11 +2026,10 @@
     if (r.lateGo && !g.control.some((k) => k !== 'cpu')) { r.lateGo(); r.lateGo = null; }
     const ctx = r.ctx;
     ctx.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
-    const d3 = !r.vr && r.want3d && r.three && r.three.ready && r.three.loaded() ? r.three : null;
+    const d3 = r.want3d && r.three && r.three.ready && r.three.loaded() ? r.three : null;
     show3d(r, !!d3);
     let out = ctx;
-    if (r.vr) drawStereo(ctx, r, g, human, info, land);
-    else if (d3 && r.calib) {
+    if (d3 && r.calib) {
       // Auto graphics is testing the finished 3D view (watchFrameRate): it
       // is drawn as in play, with the loading sky over it on the guides'
       // canvas, so its cost is timed but it isn't seen until the level is set
@@ -2266,14 +2056,14 @@
       out.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
       drawOverlay(out, r, g, human, info, land);
     } else drawScene(ctx, r, g, human, info, land);
-    if (SHOW_FPS) drawFps(out, r, dt, d3 || (r.vr && r.want3d && r.three && r.three.ready ? r.three : null));
+    if (SHOW_FPS) drawFps(out, r, dt, d3);
     watchFrameRate(r, dt, (performance.now() - now) / 1000, g);
   }
 
   // true while the loading sky covers the court (main.js holds the match
   // and ignores touches meanwhile, as nothing of it can be seen)
   function loading3d(r) {
-    return !r.vr && !!r.want3d && !r.threeFailed && !r.late && !(r.three && r.three.ready && r.three.loaded() && !r.calib);
+    return !!r.want3d && !r.threeFailed && !r.late && !(r.three && r.three.ready && r.three.loaded() && !r.calib);
   }
 
   // what shows while the 3D theme loads: the night sky's colours and a thin
@@ -2306,7 +2096,7 @@
     ctx.font = '700 13px sans-serif'; ctx.fillStyle = 'rgba(0,0,0,0.6)';
     ctx.fillRect(4, r.H - 24, 140, 20);
     ctx.fillStyle = '#e4ff4a';
-    ctx.fillText(`${f.v.toFixed(0)} fps${d3 ? ' 3D' : ''}${r.vr && r.vrHalf ? ' ½' : ''} x${d3 ? d3.stats().dpr : r.dpr}`, 10, r.H - 9);
+    ctx.fillText(`${f.v.toFixed(0)} fps${d3 ? ' 3D' : ''} x${d3 ? d3.stats().dpr : r.dpr}`, 10, r.H - 9);
     if (d3 && SHOW_PROF) {
       const s = d3.stats();
       const lines = [`${s.calls} draws  ${(s.tris / 1000).toFixed(0)}k tris`, `${s.tex} textures  ${s.geo} meshes`, `${s.glow}  bake ${s.bake}`];
@@ -2318,205 +2108,7 @@
     ctx.restore();
   }
 
-  // VR: the left half of the screen for the left eye, the right half for
-  // the right, each from its own eye 64 mm apart.
-  //
-  // Each eye's scene is drawn into its own picture, a little bigger than
-  // the eye (WARP spare all round), and every frame that picture is shown
-  // moved and turned by however far your head has gone since it was drawn.
-  // So the view keeps up with your head every frame even on a phone that
-  // can only draw the scene every other frame: when drawing both eyes takes
-  // longer than VR_SLOW, Auto graphics first steps the quality down; at the
-  // lowest (or a fixed) level the scene is then redrawn every second frame
-  // and only the head-turn shift runs every frame (what VR headsets call
-  // timewarp).
-  const WARP = 0.1;
-  const VR_SLOW = 0.009, VR_FAST = 0.005;   // seconds to draw both eyes: go to half rate above, back to full below
-
-  function eyeBuffer(r, i, w, h) {
-    const bufs = r.eyeBufs || (r.eyeBufs = [0, 1].map(() => { const cv = document.createElement('canvas'); return { cv, ctx: cv.getContext('2d', { alpha: false }) }; }));
-    const b = bufs[i], pw = Math.round(w * r.dpr), ph = Math.round(h * r.dpr);
-    if (b.cv.width !== pw || b.cv.height !== ph) { b.cv.width = pw; b.cv.height = ph; }
-    return b;
-  }
-
-  function drawStereo(ctx, r, g, human, info, land) {
-    const c = r.cam, v = r.vr, eyeW = r.W, eyeH = r.H;
-    const mx = Math.round(eyeW * WARP), my = Math.round(eyeH * WARP), bw = eyeW + 2 * mx, bh = eyeH + 2 * my;
-    const cxOf = (i) => (i ? r.lensX : eyeW - r.lensX);   // under the lens: lensX either side of the screen's middle
-    const d3 = r.want3d && r.three && r.three.ready ? r.three : null;
-    if (d3) watchVR3d(r);
-    r.vrOdd = !r.vrOdd;
-    if (!r.eyePose || !r.vrHalf || r.vrOdd) {
-      const t0 = performance.now();
-      const x0 = c.x, y0 = c.y, cy0 = c.cy;
-      r.W = bw; r.H = bh; c.cy = my + eyeH / 2;
-      for (let i = 0; i < 2; i++) {
-        const s = i ? 1 : -1;   // left eye, then right
-        const b = eyeBuffer(r, i, bw, bh);
-        b.ctx.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
-        c.cx = mx + cxOf(i);
-        c.x = x0 + c.R.x * s * IPD / 2; c.y = y0 + c.R.y * s * IPD / 2;
-        if (d3) {
-          // Concrete 3D: three.js draws this eye (no glow, see render3d.js),
-          // copied into the eye's buffer, with the guides and racket on top
-          d3.draw(r, g, human, t0);
-          b.ctx.setTransform(1, 0, 0, 1, 0, 0);
-          b.ctx.drawImage(d3.canvas, 0, 0, b.cv.width, b.cv.height);
-          b.ctx.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
-          drawEyeOverlay(b.ctx, r, g, human, info, land);
-        } else drawScene(b.ctx, r, g, human, info, land);
-      }
-      r.W = eyeW; r.H = eyeH; c.cy = cy0; c.x = x0; c.y = y0;
-      r.eyePose = { yaw: v.yaw, pitch: v.pitch };
-      r.vrWork.push((performance.now() - t0) / 1000);
-      if (r.vrWork.length >= 30) {
-        const work = r.vrWork.reduce((a, w) => a + w, 0) / r.vrWork.length;
-        r.vrWork.length = 0;
-        if (work > VR_SLOW && v.gfx === 'auto' && r.quality > 0 && !r.vrHalf) { r.quality--; resize(r, ...r.args); }
-        else if (work > VR_SLOW) r.vrHalf = true;
-        else if (work < VR_FAST && !(d3 && r.vr3dSlow)) r.vrHalf = false;
-      }
-    }
-    // turning right moves the picture left; looking up moves it down
-    const dYaw = angleDiff(v.yaw, r.eyePose.yaw), dPitch = v.pitch - r.eyePose.pitch;
-    const sx = -c.f * Math.tan(dYaw), sy = c.f * Math.tan(dPitch);
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, eyeW * 2, eyeH);
-    for (let i = 0; i < 2; i++) {
-      ctx.save();
-      ctx.translate(i * eyeW, 0);
-      ctx.beginPath(); ctx.rect(0, 0, eyeW, eyeH); ctx.clip();
-      c.cx = cxOf(i);
-      ctx.save();
-      // tilting your head turns the picture the other way
-      if (v.roll) { ctx.translate(c.cx, c.cy); ctx.rotate(v.roll); ctx.translate(-c.cx, -c.cy); }
-      ctx.drawImage(r.eyeBufs[i].cv, sx - mx, sy - my, bw, bh);
-      ctx.restore();
-      drawHeadUp(ctx, r, g, human, info);
-      ctx.restore();
-    }
-    // a white line down the middle, to line up with the headset's divider
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.fillRect(eyeW - 1, 0, 2, eyeH);
-    c.cx = eyeW / 2;
-  }
-
-  // Concrete 3D in VR: the GPU's work doesn't show in the drawing time, so
-  // the frame rate itself is watched. Under VR3D_HALF fps the scene redraws
-  // every other frame (the picture still follows your head every frame). It
-  // stays 3D however slow it gets, on purpose: ?fps shows the rate.
-  const VR3D_HALF = 50;
-  function watchVR3d(r) {
-    const now = performance.now(), w = r.vr3dWatch || (r.vr3dWatch = { t: 0, n: 0, skip: 30 });
-    if (w.last && now - w.last < 250) {
-      // the first half second after going into VR (or changing pace) is skipped
-      if (w.skip > 0) w.skip--;
-      else { w.t += now - w.last; w.n++; }
-    }
-    w.last = now;
-    if (w.n < 60) return;
-    const fps = 1000 * w.n / w.t;
-    w.t = 0; w.n = 0;
-    r.vr3dSlow = fps < VR3D_HALF + 5;
-    if (fps >= VR3D_HALF) return;
-    if (!r.vrHalf) { r.vrHalf = true; w.skip = 30; }
-  }
-
-  // what drawScene adds over the world, for an eye drawn in 3D
-  function drawEyeOverlay(ctx, r, g, human, info, land) {
-    for (const m of g.marks) {
-      ctx.strokeStyle = `rgba(228,255,74,${(1 - m.age / 1.2) * 0.8})`;
-      ctx.lineWidth = 1.5;
-      if (groundEllipse(ctx, r, m.x, m.y, 0.12 + m.age * 0.5)) ctx.stroke();
-    }
-    drawGuides(ctx, r, g, human, info, land);
-    // the racket is the nearest thing there is, so it goes over the world
-    drawRacketWorld(ctx, r, g, g.players[human], racketHead(r, g, g.players[human]));
-    if (r.view === 'first' && !r.zen) drawTimingRing(ctx, r, g, info);
-  }
-
-  // VR's marks that stay with your head, drawn fresh every frame: an arrow
-  // to a ball on its way that you can't see, a ring in the middle of each
-  // eye filling up while you hold the button (full: a power shot), and any
-  // message.
-  function drawHeadUp(ctx, r, g, human, info) {
-    const v = r.vr, c = r.cam;
-    // an arrow at the edge points to a ball on its way that you can't see
-    const hit = CT.VR.timeToHit(g, human, info);
-    if (hit && hit.t < 0.9 && hit.t > -0.15) {
-      ctx.save();
-      const b = g.ball, bv = toCam(c, b.pos.x, b.pos.y, b.pos.z);
-      const p = bv.z > NEAR ? fromCamToScreen(c, bv) : null;
-      const m = 24;
-      if (b.active && (!p || p.x < m || p.x > r.W - m || p.y < m || p.y > r.H - m)) {
-        const a = Math.atan2(-bv.y, bv.x || 1e-6), d = Math.min(r.W, r.H) * 0.36;
-        const x = c.cx + Math.cos(a) * d, y = c.cy + Math.sin(a) * d;
-        ctx.fillStyle = PAL.ball;
-        ctx.translate(x, y); ctx.rotate(a);
-        ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(-6, -8); ctx.lineTo(-2, 0); ctx.lineTo(-6, 8); ctx.closePath(); ctx.fill();
-      }
-      ctx.restore();
-    }
-    ctx.save();
-    if (v.charge > 0) {
-      ctx.strokeStyle = v.charge >= 1 ? PAL.net : PAL.ball; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(c.cx, c.cy, 9, -Math.PI / 2, -Math.PI / 2 + v.charge * Math.PI * 2); ctx.stroke();
-    }
-    // the pause menu: choices fixed around you, the one you face lit up
-    if (v.menu) {
-      const u = Math.min(r.W, r.H);
-      ctx.save();
-      ctx.beginPath(); ctx.rect(0, 0, r.W, r.H); ctx.clip();
-      ctx.textAlign = 'center';
-      for (const it of v.menu.items) {
-        // row 1 (settings) sits under the main row, a little smaller
-        const r1 = it.row === 1;
-        const x0 = c.cx + c.f * Math.tan(CT.clamp(it.yaw - v.yaw, -1.2, 1.2)), y = c.cy + u * (r1 ? 0.17 : 0.03);
-        const on = it.id === v.menu.sel;
-        ctx.font = `900 ${Math.round(u * (on ? 0.06 : 0.048) * (r1 ? 0.8 : 1))}px Tektur, sans-serif`;
-        const w = ctx.measureText(it.label).width + u * 0.06, h = u * (r1 ? 0.09 : 0.11);
-        // the one you face is kept inside the eye; the rest run off its
-        // edge (clipped), so labels never pile up there
-        const x = on ? CT.clamp(x0, w / 2 + 4, r.W - w / 2 - 4) : x0;
-        ctx.fillStyle = on ? 'rgba(255,63,180,0.25)' : 'rgba(10,8,30,0.7)';
-        ctx.strokeStyle = on ? PAL.net : 'rgba(157,149,201,0.6)'; ctx.lineWidth = on ? 2 : 1;
-        ctx.beginPath(); ctx.rect(x - w / 2, y - h * 0.68, w, h); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = on ? '#ffffff' : '#9d95c9';
-        ctx.fillText(it.label, x, y);
-      }
-      ctx.restore();
-    }
-    if (v.prompt) {
-      const u = Math.min(r.W, r.H);
-      ctx.textAlign = 'center';
-      ctx.shadowColor = PAL.guide; ctx.shadowBlur = 12;
-      ctx.fillStyle = '#eae6ff';
-      // shrunk to fit the eye, and kept inside it (a phone held upright has narrow eyes)
-      const line = (text, weight, size, y) => {
-        ctx.font = `${weight} ${Math.round(size)}px ${weight > 500 ? 'Tektur' : '"Chakra Petch"'}, sans-serif`;
-        const w = ctx.measureText(text).width, k = Math.min(1, (r.W * 0.9) / w);
-        if (k < 1) ctx.font = `${weight} ${Math.floor(size * k)}px ${weight > 500 ? 'Tektur' : '"Chakra Petch"'}, sans-serif`;
-        const half = (w * k) / 2 + 4;
-        ctx.fillText(text, CT.clamp(c.cx, half, r.W - half), y);
-      };
-      line(v.prompt, 900, u * 0.075, c.cy - u * 0.12);
-      // the pause menu's score, between the title and the choices
-      if (v.score) { ctx.shadowBlur = 0; ctx.fillStyle = PAL.ball; line(v.score, 600, u * 0.04, c.cy - u * 0.065); ctx.shadowBlur = 12; ctx.fillStyle = '#eae6ff'; }
-      if (v.sub) {
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = '#9d95c9';
-        // below the settings row when there is one
-        const y = c.cy + u * (v.menu && v.menu.items.some((it) => it.row === 1) ? 0.28 : 0.16);
-        line(v.sub, 500, u * 0.045, y);
-        // and the match stats under it
-        if (v.stats) { ctx.fillStyle = PAL.ball; line(v.stats, 600, u * 0.04, y + u * 0.07); }
-      }
-    }
-    ctx.restore();
-  }
-
-  const CAR = 0, LAMP = 1, PLAYER = 2, RACKET = 3, NET = 4, BALL = 5;
+  const CAR = 0, LAMP = 1, PLAYER = 2, NET = 3, BALL = 4;
   const scene = [];
   let sceneN = 0;
   function sceneItem(d, kind, o) {
@@ -2559,10 +2151,6 @@
     sceneN = 0;
     for (const car of CARS) sceneItem(depth(car.x, car.y), CAR, car);
     for (const lamp of LAMPS) sceneItem(depth(lamp[0], lamp[1]), LAMP, lamp);
-    if (r.vr) {
-      const head = racketHead(r, g, g.players[human]);
-      sceneItem(depth(head.x, head.y), RACKET, head);
-    }
     for (const p of g.players) {
       if (r.view === 'first' && p.side === human) continue;   // you are the camera
       sceneItem(depth(p.x, p.y), PLAYER, p);
@@ -2581,13 +2169,12 @@
       if (it.kind === CAR) drawCar(ctx, r, o);
       else if (it.kind === LAMP) drawLamp(ctx, r, o);
       else if (it.kind === PLAYER) drawPlayer(ctx, r, g, o);
-      else if (it.kind === RACKET) drawRacketWorld(ctx, r, g, g.players[human], o);
       else if (it.kind === NET) drawNet(ctx, r);
       else drawBall(ctx, r, g);
       it.o = null;
     }
     if (r.view === 'first') {
-      if (!r.vr) drawRacketView(ctx, r, g, g.players[human]);
+      drawRacketView(ctx, r, g, g.players[human]);
       if (!r.zen) drawTimingRing(ctx, r, g, info);
     }
   }
@@ -2597,7 +2184,6 @@
   CT.refreshRenderer = refresh;
   CT.loading3d = loading3d;
   CT.setView = setView;
-  CT.setVR = setVR;
   CT.setQuality = setQuality;
   CT.setTheme = setTheme;
   CT.setBall = setBall;

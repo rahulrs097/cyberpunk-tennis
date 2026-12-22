@@ -39,7 +39,7 @@
   // (iPhones don't). On iPads Safari can stop a match with a "typing while
   // in full screen" warning; players can switch it off there.
   // Installed to the home screen, the game already opens full screen, so the
-  // setting goes and only the screen's turn (landscape for VR) is managed.
+  // setting goes and only the screen's turn is managed.
   // The Play Store app (a Trusted Web Activity) opens the page with an
   // android-app:// referrer; it's kept for the session, since a reload drops it.
   const twa = (() => {
@@ -55,21 +55,11 @@
   // Zen mode: no HUD but the pause button, no guides; the score is on the billboard
   let zen = false;
   try { zen = localStorage.getItem('ct.zen') === '1'; } catch (e) { /* storage is optional */ }
-  let view = 'chase';  // camera: 'chase' (behind and above), 'first' (your eyes) or 'vr' (Cardboard)
-  try { const v = localStorage.getItem('ct.view'); if (v === 'first' || v === 'vr') view = v; } catch (e) { /* storage is optional */ }
-  // Cardboard VR. vrFit fits the picture to the headset: how wide each eye
-  // sees (degrees) and how far apart its lenses are (mm, LENS_MIN to
-  // LENS_MAX in 1 mm steps; a viewer with lenses 62 mm apart wants 62).
-  // vrFit.gfx is the graphics level: Auto starts sharp and steps down if the phone can't keep up.
-  const VR_FOV = { wide: 95, normal: 80, close: 65 };
-  const LENS_MIN = 52, LENS_MAX = 72;
-  const OLD_LENS = { narrow: 60, normal: 64, wide: 68 };   // the old three choices
-  const lensMM = (v) => (typeof v === 'number' && v >= LENS_MIN && v <= LENS_MAX ? Math.round(v) : OLD_LENS[v] || 64);
-  const VR_GFX = { auto: 'auto', smooth: 0, balanced: 1, sharp: 2 };
-  let vrFit = { fov: 'normal', lens: 64, gfx: 'auto' };
-  // the graphics level outside VR: Auto, or one picked in Settings
-  // (Max, full screen resolution, is offered outside VR only)
-  const GFX = { ...VR_GFX, max: 'max' };
+  let view = 'chase';  // camera: 'chase' (behind and above) or 'first' (your eyes)
+  // (a saved 'vr', from when Cardboard VR was a camera choice, is chase now)
+  try { const v = localStorage.getItem('ct.view'); if (v === 'first') view = v; } catch (e) { /* storage is optional */ }
+  // the graphics level: Auto, or one picked in Settings (Max: full screen resolution)
+  const GFX = { auto: 'auto', smooth: 0, balanced: 1, sharp: 2, max: 'max' };
   let gfx = 'auto';
   try { const v = localStorage.getItem('ct.gfx'); if (v in GFX) gfx = v; } catch (e) { /* storage is optional */ }
   // Theme: the neon Cyberpunk court, the 3D Concrete rooftop, or that rooftop in the rain
@@ -96,12 +86,6 @@
     if (THEMES.includes(v)) theme = v;
     else if (localStorage.getItem('ct.gfx') === '3d') theme = 'concrete';   // the 3D trial was a graphics level
   } catch (e) { /* storage is optional */ }
-  try {
-    const v = JSON.parse(localStorage.getItem('ct.vrFit'));
-    if (v && VR_FOV[v.fov]) vrFit = { ...vrFit, fov: v.fov, lens: lensMM(v.lens), gfx: v.gfx in VR_GFX ? v.gfx : 'auto' };
-  } catch (e) { /* storage is optional */ }
-  // during a VR match: { head, wait (until a press starts play), press (when the button went down), ignoreUp, aim }
-  let vr = null;
   // achievements and stats saved on this phone, and the tracker for the
   // match in progress (none in the tutorial)
   const ach = CT.loadAchievements();
@@ -462,10 +446,10 @@
     } catch (e) { /* audio is optional */ }
   }
 
-  // 3D sound: in first person and VR the ball's hits, bounces and net cords
+  // 3D sound: in first person the ball's hits, bounces and net cords
   // come from where they happen, heard from your head (HRTF, best on
   // headphones). The chase view keeps the plain mix.
-  function spatialOn() { return !!game && (renderer.view === 'first' || !!renderer.vr); }
+  function spatialOn() { return !!game && renderer.view === 'first'; }
   // game (x across, y down the court, z up) to Web Audio (y up, -z ahead)
   function setXYZ(node, x, y, z) {
     if (node.positionX) { node.positionX.value = x; node.positionY.value = z; node.positionZ.value = -y; }
@@ -499,7 +483,7 @@
   }
   const PAN_POOL = 4, panners = [];
   let panIdx = 0;
-  // the listener rides on the camera: your head in VR, the eyes in first person
+  // the listener rides on the camera: the eyes in first person
   function placeListener() {
     if (!audio || !spatialOn() || !renderer.cam.F) return;
     const c = renderer.cam, L = audio.listener, F = c.F, U = c.U;
@@ -898,7 +882,7 @@
   function updateHud() {
     const m = game.match;
     const srv = game.phase === 'preServe' || game.phase === 'toss' ? game.server : CT.currentServer(m);
-    // zen mode and VR hide the scoreboard, so its rows aren't kept up to
+    // zen mode hides the scoreboard, so its rows aren't kept up to
     // date (put() writes whatever changed once it shows again)
     const rows = !boardScore();
     for (const side of rows ? [0, 1] : []) {
@@ -959,9 +943,7 @@
   // Zen applies to matches, not the tutorial (its lessons live in the hints)
   // or the rally behind the menu.
   function zenOn() { return zen && !!game && !tut && $('menu').hidden; }
-  // VR has no HUD either (it isn't drawn for both eyes), so it also keeps
-  // the score on the billboard, but it keeps the guides
-  function boardScore() { return zenOn() || !!vr; }
+  function boardScore() { return zenOn(); }
   function applyZen() {
     const on = zenOn();
     document.body.classList.toggle('zen', boardScore());
@@ -1262,10 +1244,7 @@
     $('rematch').textContent = 'Rematch';
     $('end').hidden = false;
     document.body.classList.add('ended');
-    // in a headset the result goes up in each eye instead, with a choice of
-    // what next (the end screen waits behind it for Exit VR)
-    if (vr) vr.end = { title: $('endTitle').textContent.toUpperCase(), score, note: $('endNote').textContent };
-    else leaveFullscreen();
+    leaveFullscreen();
     CT.Music.setPlaying(false);
   }
 
@@ -1274,7 +1253,6 @@
   function onDown(e) {
     ensureAudio();
     if (audio && audio.state === 'suspended') audio.resume();
-    if (vr) { e.preventDefault(); vrPress(); return; }
     if (!game || paused || touch) return;
     // (nothing to aim at while the rooftop loads)
     if (CT.loading3d(renderer)) { e.preventDefault(); return; }
@@ -1290,7 +1268,6 @@
     e.preventDefault();
   }
   function onUp(e) {
-    if (vr) { e.preventDefault(); vrRelease(); return; }
     if (!touch || e.pointerId !== touch.id) return;
     touch.pts.push({ x: e.clientX, y: e.clientY, t: performance.now() });
     const pts = touch.pts;
@@ -1334,414 +1311,41 @@
   }
 
   // A swipe becomes a shot (CT.Input.swipeToInput). `dim` is the screen's
-  // short side in the same units as `pts`. `late` (seconds) is how long the
-  // swipe took to get here from a swipe pad.
-  function handleSwipe(pts, dim, late) {
-    // (a swipe pad's swipe has nothing to do with the view in the headset)
-    const at = (a) => (vr ? undefined : pointAt(a));
+  // short side in the same units as `pts`.
+  function handleSwipe(pts, dim) {
+    const at = (a) => pointAt(a);
     // In first person the ball's shadow is under or behind you when you
     // smash, and the far court is a thin strip under a sky full of ball, so
     // a smash is aimed from the way you're looking instead: straight goes
     // where the middle of the screen faces, whichever way it was swiped.
     const smashAt = (a) => {
       const x = at(a);
-      return x !== undefined || vr || renderer.view !== 'first' ? x : CT.viewAim(renderer.cam, game.players[me].fwd, a);
+      return x !== undefined || renderer.view !== 'first' ? x : CT.viewAim(renderer.cam, game.players[me].fwd, a);
     };
-    playShot(CT.Input.swipeToInput(pts, dim, at, smashAt), late);
+    playShot(CT.Input.swipeToInput(pts, dim, at, smashAt));
   }
 
-  // Hit `input` (as CT.requestSwipe takes it) now, or as if `late` seconds
-  // ago (a swipe from the swipe pad, timed from when the finger let go).
-  function playShot(input, late) {
+  // Hit `input` (as CT.requestSwipe takes it).
+  function playShot(input) {
     // the first point waits for this swipe: it's on time, whenever it comes
     if (demoFrozen) {
       const was = demoFrozen;
       demoFrozen = null; msgTimer = 0.3; demoGo = game.time + 0.4;
       if (was === 'hit') { CT.requestSwipe(game, me, input, CT.swingLead(input) * game.timeScale); return; }
     }
-    const back = (late || 0) * game.timeScale;
     if (isGuest()) {
       // judge timing here, against the ball this player saw, play the shot
       // on this screen straight away, then send it to the host
       const tm = CT.swipeTiming(game, me);
       if (!tm) return;
       if (tm.whiff) { showShot(tm.whiff); return; }
-      CT.predictSwipe(game, me, input, tm.err - back);
-      send({ t: 'in', k: 'swipe', input, err: tm.err - back });
+      CT.predictSwipe(game, me, input, tm.err);
+      send({ t: 'in', k: 'swipe', input, err: tm.err });
       return;
     }
-    const tm = back > 0 ? CT.swipeTiming(game, me) : null;
-    if (tm && !tm.whiff) CT.requestSwipe(game, me, input, tm.err - back);
-    else CT.requestSwipe(game, me, input);
+    CT.requestSwipe(game, me, input);
   }
 
-  // ---------------- VR ----------------
-  // The headset's button arrives as a touch (or the space bar, or a
-  // gamepad's A). Press before play starts: that way is straight down the
-  // court. Press looking at your feet: pause. On your serve a press tosses.
-  // Otherwise letting go hits, and a long enough hold makes it a power shot;
-  // where it goes is picked for you.
-  function vrPress() {
-    if (vr.home || (game && (paused || vr.end))) { vr.ignoreUp = true; vrMenuPick(); return; }
-    if (!game || vr.press !== null) return;
-    vr.ignoreUp = true;
-    if (vr.wait) {
-      CT.VR.recentre(vr.head);
-      vr.wait = false;
-      goFullscreen('landscape');
-      return;
-    }
-    if (net && net.held) return;   // paused for lag
-    const pitch = CT.VR.headPose(vr.head).pitch;
-    if (pitch < CT.VR.PAUSE_PITCH) { setPaused(true); return; }
-    if (pitch > CT.VR.RECENTRE_PITCH) { vrRecentre(); return; }
-    if (game.phase === 'preServe' && game.server === me) {
-      if (isGuest()) send({ t: 'in', k: 'toss' }); else CT.requestToss(game, me);
-      return;
-    }
-    vr.ignoreUp = false;
-    vr.press = performance.now();
-  }
-
-  // The pause menu in the headset: three choices around you, picked by
-  // turning to one and pressing.
-  // The same at the end of a match, with Rematch in the middle.
-  // Quit or Menu in the headset leads to the headset's own menu (not the
-  // phone's, which can't be used with the phone in a headset): a new match
-  // at the level shown, the saved match if there is one, the level, or out.
-  const VR_MENU = [{ id: 'exit', label: 'EXIT VR', yaw: -0.55 }, { id: 'resume', label: 'RESUME', yaw: 0 }, { id: 'quit', label: 'QUIT', yaw: 0.55 }];
-  const VR_END_MENU = [{ id: 'exit', label: 'EXIT VR', yaw: -0.55 }, { id: 'rematch', label: 'REMATCH', yaw: 0 }, { id: 'quit', label: 'MENU', yaw: 0.55 }];
-  // Settings go on a second row below (row 1): look a little down to reach
-  // them. Player and level only between matches, zen and music any time.
-  const LEVEL_ORDER = ['chill', 'club', 'pro'];
-  const VR_ROW_PITCH = -0.22;   // looking further down than this picks from row 1
-  const onOff = (on) => (on ? 'ON' : 'OFF');
-  function vrSettingsRow(all) {
-    // Lenses: each press brings the two pictures 1 mm closer (back to the
-    // widest after the narrowest), for when you see double
-    const sound = [{ id: 'zen', label: 'ZEN: ' + onOff(zen), row: 1 }, { id: 'music', label: 'MUSIC: ' + onOff(musicOn), row: 1 }, { id: 'lens', label: 'LENSES: ' + vrFit.lens + ' MM', row: 1 }];
-    const row = all ? [{ id: 'char', label: 'PLAYER: ' + CT.CHARACTERS[humanChar].name.toUpperCase(), row: 1 }, { id: 'level', label: 'LEVEL: ' + level.toUpperCase(), row: 1 }, ...sound] : sound;
-    const gap = row.length > 4 ? 0.5 : 0.6;
-    row.forEach((it, i) => { it.yaw = (i - (row.length - 1) / 2) * gap; });
-    return row;
-  }
-  function vrHomeMenu() {
-    const top = loadSaved()
-      ? [{ id: 'exit', label: 'EXIT VR', yaw: -0.6 }, { id: 'saved', label: 'RESUME', yaw: 0 }, { id: 'play', label: 'NEW MATCH', yaw: 0.6 }]
-      : [{ id: 'exit', label: 'EXIT VR', yaw: -0.55 }, { id: 'play', label: 'PLAY', yaw: 0 }];
-    return top.concat(vrSettingsRow(true));
-  }
-  const vrMenuItems = () => (vr.home ? vrHomeMenu() : vr.end ? VR_END_MENU.concat(vrSettingsRow(!net)) : VR_MENU.concat(vrSettingsRow(false)));
-  function vrMenuChoice() {
-    const pose = CT.VR.headPose(vr.head), all = vrMenuItems();
-    const row = pose.pitch < VR_ROW_PITCH && all.some((it) => it.row) ? 1 : 0;
-    const items = all.filter((it) => (it.row || 0) === row);
-    let best = items.find((it) => it.yaw === 0) || items[0];
-    for (const it of items) if (Math.abs(pose.yaw - it.yaw) < Math.abs(pose.yaw - best.yaw)) best = it;
-    return best;
-  }
-  function vrMenuPick() {
-    const it = vrMenuChoice();
-    if (it.id === 'resume') setPaused(false);
-    else if (it.id === 'rematch' || it.id === 'play') startMatch();
-    else if (it.id === 'saved') resumeMatch();
-    else if (it.id === 'level') { pickLevel(LEVEL_ORDER[(LEVEL_ORDER.indexOf(level) + 1) % LEVEL_ORDER.length]); blip(880, 0.08, 'sine', 0.06); }
-    else if (it.id === 'char') { const ids = Object.keys(CT.CHARACTERS); pickChar(ids[(ids.indexOf(humanChar) + 1) % ids.length]); blip(880, 0.08, 'sine', 0.06); }
-    else if (it.id === 'zen') { setZen(!zen); blip(880, 0.08, 'sine', 0.06); }
-    else if (it.id === 'music') { setMusic(!musicOn); blip(880, 0.08, 'sine', 0.06); }
-    else if (it.id === 'lens') { setLens(vrFit.lens > LENS_MIN ? vrFit.lens - 1 : LENS_MAX); blip(880, 0.08, 'sine', 0.06); }
-    else if (it.id === 'quit') showMenu('', true);
-    else leaveVR();
-  }
-  // Out of the headset view and back to the normal screen: the headset
-  // menu's Exit VR, or the Exit VR button a phone held upright shows.
-  function leaveVR() {
-    if (!vr) return;
-    // from the headset's menu: the phone's menu is already underneath
-    if (vr.home) { exitVR(); setView('chase'); layout(); leaveFullscreen(); return; }
-    const over = !!vr.end;
-    exitVR();
-    setView('chase');
-    layout();
-    // to the normal end screen, or still paused, to carry on when ready
-    if (over) leaveFullscreen();
-    else { goFullscreen('portrait'); setPaused(true); }
-  }
-
-  // Straight ahead becomes the way you face: at once (the pad's Recentre,
-  // or R on a keyboard), or at your next press, once you've looked back
-  // down the court (looking up at the sky and pressing, or the pause
-  // menu's Recentre). Only the turn changes: up and down come from gravity.
-  function vrRecentre(now) {
-    if (!vr) return;
-    vr.press = null;
-    if (now === true && !vr.wait) { CT.VR.recentre(vr.head); blip(880, 0.08, 'sine', 0.06); return; }
-    vr.wait = true;
-    if (paused) setPaused(false);
-  }
-
-  function vrRelease() {
-    if (vr.ignoreUp) { vr.ignoreUp = false; return; }
-    if (vr.press === null) return;
-    const hold = (performance.now() - vr.press) / 1000;
-    vr.press = null;
-    if (!game || paused || (net && net.held)) return;
-    playShot(CT.VR.autoShot(game, me, hold >= CT.VR.POWER_HOLD));
-  }
-
-  // VR is for matches; the tutorial's lessons need their hints on screen.
-  function enterVR() {
-    if (!vr) {
-      vr = { head: CT.VR.createHead(), wait: true, press: null, ignoreUp: false, pad: false };
-      CT.VR.startHead(vr.head);
-      CT.VR.keepAwake(true);
-      document.body.classList.add('vr');
-    }
-    vr.wait = true; vr.press = null; vr.end = null; vr.home = false;
-    CT.setVR(renderer, { fov: VR_FOV[vrFit.fov], lens: vrFit.lens, gfx: VR_GFX[vrFit.gfx] });
-    // in a headset you can only look and press, so automove always runs
-    if (game.control[me] === 'human') CT.setAutoMove(game, me, true);
-    if (isGuest()) send({ t: 'auto', on: true });
-  }
-
-  function exitVR() {
-    if (!vr) return;
-    CT.VR.stopHead(vr.head);
-    CT.VR.keepAwake(false);
-    vr = null;
-    $('vrExit').hidden = true;
-    document.body.classList.remove('vr');
-    CT.setVR(renderer, null);
-    if (game && game.control[me] === 'human') CT.setAutoMove(game, me, autoMove);
-    if (isGuest()) send({ t: 'auto', on: autoMove });
-    applyZen();
-  }
-
-  // Each frame: the head turns the view, a gamepad's A is the button too,
-  // and the eyes show what to do.
-  function vrFrame() {
-    const v = renderer.vr, pose = CT.VR.headPose(vr.head);
-    v.yaw = pose.yaw; v.pitch = pose.pitch; v.roll = pose.roll;
-    let down = false;
-    try { for (const gp of navigator.getGamepads ? navigator.getGamepads() : []) if (gp && gp.buttons[0] && gp.buttons[0].pressed) down = true; } catch (e) { /* no gamepads here */ }
-    if (down !== vr.pad) { vr.pad = down; if (down) vrPress(); else vrRelease(); }
-    v.charge = vr.press === null ? 0 : Math.min(1, (performance.now() - vr.press) / 1000 / CT.VR.POWER_HOLD);
-    // (no countdown beeps before a shot: Rahul found them noisy, 2026-11-24)
-    v.prompt = ''; v.sub = ''; v.score = ''; v.stats = '';
-    // held upright it isn't in a headset, so a button on the screen gets you out
-    const upright = window.innerHeight > window.innerWidth;
-    if ($('vrExit').hidden === upright) $('vrExit').hidden = !upright;
-    v.menu = vr.home || vr.end || paused ? { items: vrMenuItems(), sel: vrMenuChoice().id } : null;
-    if (vr.home) { v.prompt = 'CYBERPUNK TENNIS'; v.sub = 'Turn to choose, press to pick · look down for settings'; }
-    else if (vr.end) { v.prompt = vr.end.title + ' ' + vr.end.score; v.sub = (vr.end.note ? vr.end.note + ' · ' : '') + 'Turn to choose, press to pick'; }
-    else if (paused) { v.prompt = 'PAUSED'; v.score = $('pauseScore').textContent.toUpperCase(); v.stats = pauseStatsLine; v.sub = 'Turn to choose, press to pick · look down for settings'; }
-    else if (upright) { v.prompt = 'TURN SIDEWAYS'; v.sub = 'For a VR headset. No headset? Exit VR'; }
-    else if (vr.wait) { v.prompt = 'LOOK DOWN THE COURT'; v.sub = pad && pad.linked ? 'Tap the pad to play · ' + padLinkText() : 'Press the button to play'; }
-    else if (pose.pitch < CT.VR.PAUSE_PITCH) { v.prompt = 'PAUSE?'; v.sub = 'Press to pause'; }
-    else if (pose.pitch > CT.VR.RECENTRE_PITCH) { v.prompt = 'RECENTRE?'; v.sub = 'Press, then look down the court'; }
-  }
-
-  // ---------------- swipe pad ----------------
-  // A second phone, held in your hand, as a swipe pad for the phone in the
-  // headset: its swipes play exactly like swipes on the normal screen, and
-  // a tap is the headset's button. The two phones pair through the online
-  // relay with a room code of their own, so this works next to an online
-  // match too. The headset phone measures the lag to the pad and takes it
-  // off the swipe's timing, so a swipe counts from when the finger let go.
-  let pad = null;      // on the headset phone: { code, link, linked, lag, timer, lastHeard }
-  let padSide = null;  // on the pad phone: { code, link, linked, timer, lastHeard }
-  let lobbyMode = null;  // 'pad' while the lobby screen is pairing a swipe pad
-  const PAD_LOST = 4000;   // ms of silence before the link counts as lost
-
-  function padStatus() {
-    const on = !!(pad && pad.linked);
-    $('padHost').textContent = on ? 'Unlink pad' : 'Link a phone';
-    $('padState').textContent = on ? `Swipe pad linked (room ${pad.code}, ${padLinkText()}). Swipe on it to hit, tap it for the button.` : pad ? 'Waiting for the pad phone…' : 'Optional: a second phone in your hand as a swipe pad.';
-  }
-  // The link to the pad as a few words: direct (over the wifi) or through
-  // the relay, and the round trip, e.g. 'direct 12 ms'.
-  function linkText(direct, ms) {
-    return (direct ? 'direct ' : 'relay ') + (Number.isFinite(ms) ? Math.round(ms) + ' ms' : '…');
-  }
-  function padLinkText() {
-    return 'pad ' + linkText(pad.link.direct(), pad.ms);
-  }
-
-  function unlinkPad() {
-    if (!pad) return;
-    pad.link.send({ t: 'bye' });
-    clearInterval(pad.timer);
-    pad.link.close();
-    pad = null;
-    padStatus();
-  }
-
-  function hostPad() {
-    if (pad) { unlinkPad(); return; }
-    ensureAudio();
-    const code = CT.Net.makeCode();
-    const p = { code, linked: false, lag: CT.Net.createLagMeter(), lastHeard: performance.now() };
-    pad = p;
-    p.link = CT.Net.connect(code, 'host', (m) => onPadMsg(p, m), (st) => {
-      if (pad !== p || p.linked || st === 'open') return;
-      if (st === 'full') { unlinkPad(); hostPad(); return; }
-      unlinkPad();
-      lobbyMode = 'pad';
-      lobby(NO_SERVER, '', false, { err: true, retry: hostPad });
-    });
-    p.timer = setInterval(() => {
-      if (pad !== p || !p.linked) return;
-      const now = performance.now();
-      p.lag.sent(now);
-      // the pad shows the round trip too, so it can be read before the
-      // headset goes on
-      p.ms = p.lastPong ? p.lag.state(now).ms : null;
-      p.link.send({ t: 'ping', at: now, ms: p.ms === null ? null : Math.round(p.ms), d: p.link.direct() });
-      if (!$('settings').hidden) padStatus();
-      if (now - p.lastHeard > PAD_LOST) { p.linked = false; padStatus(); showMsg('Swipe pad lost', 'Use the headset button', 'warn'); }
-    }, CT.Net.PING_EVERY);
-    lobbyMode = 'pad';
-    lobby('On the phone for your hand, open the game, pick VR under Camera, tap "Be the pad" and enter this code.', code, false);
-    padStatus();
-  }
-
-  function onPadMsg(p, m) {
-    if (pad !== p || !m) return;
-    p.lastHeard = performance.now();
-    if (m.t === 'hello') {
-      p.link.send({ t: 'padok' });
-      if (!p.linked) {
-        p.linked = true;
-        padStatus();
-        if (lobbyMode === 'pad') { lobbyMode = null; $('lobby').hidden = true; $('menu').hidden = false; $('settings').hidden = false; }
-        showMsg('Swipe pad linked', 'Swipe on it to hit', 'neutral');
-      }
-      return;
-    }
-    if (m.t === 'ping') { p.link.send({ t: 'pong', at: m.at }); return; }
-    if (m.t === 'pong') { if (Number.isFinite(m.at)) { p.lag.answered(m.at, performance.now()); p.lastPong = true; } return; }
-    if (m.t === 'bye') { p.linked = false; padStatus(); return; }
-    if (!p.linked || !vr || !game) return;
-    if (m.t === 'recentre') { vrRecentre(true); return; }
-    if (m.t === 'tap') {
-      vrPress(); vrRelease();
-      return;
-    }
-    if (m.t === 'swipe' && Array.isArray(m.pts) && m.pts.length >= 2 && m.pts.length <= 64) {
-      if (paused || vr.wait || vr.home || (net && net.held)) return;
-      const pts = m.pts.map((q) => ({ x: +q[0], y: +q[1], t: +q[2] }));
-      if (!pts.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y) && Number.isFinite(q.t))) return;
-      const a = pts[0], b = pts[pts.length - 1];
-      if (Math.hypot(b.x - a.x, b.y - a.y) <= 0) return;
-      // half the round trip is the trip here (capped, in case of a spike)
-      const late = Math.min(0.2, p.lag.state(performance.now()).ms / 2000);
-      handleSwipe(pts, 1, late);
-    }
-  }
-
-  // The pad phone: a dark screen to swipe on. Points go across as fractions
-  // of the screen's short side, so phones of any size swipe the same.
-  function joinPad(code) {
-    ensureAudio();
-    leavePad();
-    const s = { code, linked: false, lastHeard: performance.now() };
-    padSide = s;
-    s.link = CT.Net.connect(code, 'guest', (m) => {
-      if (padSide !== s || !m) return;
-      s.lastHeard = performance.now();
-      if (m.t === 'padok' && !s.linked) { s.linked = true; showPad(); }
-      else if (m.t === 'ping') {
-        s.link.send({ t: 'pong', at: m.at });
-        $('padLink').textContent = 'Link to the headset: ' + linkText(!!m.d, Number.isFinite(m.ms) ? m.ms : NaN)
-          + (m.d ? '' : ' (trying for a direct link over the wifi)');
-      }
-      else if (m.t === 'bye') { leavePad(); showMenu('The headset phone unlinked the pad.'); }
-    }, (st) => {
-      if (padSide !== s || s.linked || st === 'open') return;
-      lobby(st === 'full' ? 'Room ' + code + ' already has a pad.' : NO_SERVER, '', true, { err: true });
-    });
-    lobbyMode = 'pad';
-    lobby('Linking to room ' + code + '…', '', false, { busy: true });
-    const t0 = performance.now();
-    s.timer = setInterval(() => {
-      if (padSide !== s) return;
-      const now = performance.now();
-      if (!s.linked) {
-        s.link.send({ t: 'hello' });
-        if (now - t0 > 8000) lobby('No answer from room ' + code + '. Check the code on the headset phone.', '', true, { err: true });
-      } else $('padLost').hidden = now - s.lastHeard < PAD_LOST;
-    }, 500);
-    s.link.send({ t: 'hello' });
-  }
-
-  function showPad() {
-    lobbyMode = null;
-    $('lobby').hidden = true;
-    $('menu').hidden = true;
-    $('pad').hidden = false;
-    $('padLost').hidden = true;
-    CT.VR.keepAwake(true);
-    goFullscreen('portrait');
-  }
-
-  function leavePad() {
-    if (!padSide) return;
-    clearInterval(padSide.timer);
-    padSide.link.send({ t: 'bye' });
-    padSide.link.close();
-    padSide = null;
-    $('pad').hidden = true;
-    CT.VR.keepAwake(false);
-  }
-
-  let padTouch = null, padFingers = 0, padTwo = false;
-  function padDown(e) {
-    if (e.target.closest && e.target.closest('button')) return;   // Leave
-    e.preventDefault();
-    padFingers++;
-    // a second finger down: a two-finger tap, which recentres
-    if (padTouch) { padTwo = true; return; }
-    padTwo = false;
-    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* optional */ }
-    padTouch = { id: e.pointerId, pts: [{ x: e.clientX, y: e.clientY, t: performance.now() }] };
-  }
-  function padMove(e) {
-    if (!padTouch || e.pointerId !== padTouch.id) return;
-    e.preventDefault();
-    padTouch.pts.push({ x: e.clientX, y: e.clientY, t: performance.now() });
-  }
-  function padUp(e) {
-    padFingers = Math.max(0, padFingers - 1);
-    if (padTwo) {
-      if (padFingers === 0) {
-        padTwo = false;
-        const quick = padTouch && performance.now() - padTouch.pts[0].t < 600;
-        padTouch = null;
-        if (quick && padSide && padSide.linked) { padSide.link.send({ t: 'recentre' }); buzz([20, 60, 20]); }
-      }
-      return;
-    }
-    if (!padTouch || e.pointerId !== padTouch.id) return;
-    e.preventDefault();
-    padTouch.pts.push({ x: e.clientX, y: e.clientY, t: performance.now() });
-    const pts = padTouch.pts;
-    padTouch = null;
-    if (!padSide || !padSide.linked) return;
-    const a = pts[0], b = pts[pts.length - 1];
-    const dim = Math.min(window.innerWidth, window.innerHeight);
-    // the same tap-or-swipe rule as the game screen
-    const kind = CT.Input.gesture(Math.hypot(b.x - a.x, b.y - a.y), b.t - a.t);
-    if (kind !== 'swipe') {
-      if (kind === 'tap') { padSide.link.send({ t: 'tap' }); buzz(15); }
-      return;
-    }
-    // at most 64 points: keep every nth, and always the last
-    const step = Math.ceil(pts.length / 60);
-    const keep = pts.filter((q, i) => i % step === 0 || i === pts.length - 1);
-    const r = (v) => Math.round(v * 1000) / 1000;
-    padSide.link.send({ t: 'swipe', pts: keep.map((q) => [r((q.x - a.x) / dim), r((q.y - a.y) / dim), Math.round(q.t - a.t)]) });
-    buzz(25);
-  }
   function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* optional */ } }
 
   // ---------------- online ----------------
@@ -1759,7 +1363,7 @@
     el.textContent = text;
     el.classList.toggle('err', !!o.err);
     el.classList.toggle('busy', !!o.busy);
-    $('lobbyTitle').textContent = lobbyMode === 'pad' ? 'Swipe pad' : o.friend ? 'Play a friend' : 'Online';
+    $('lobbyTitle').textContent = o.friend ? 'Play a friend' : 'Online';
     $('roomCode').textContent = code || '';
     $('roomCode').hidden = !code;
     $('codeInput').hidden = !joining;
@@ -1997,7 +1601,6 @@
   function hostRoom(quickCode) {
     ensureAudio();
     leaveOnline(true);
-    lobbyMode = null;
     const code = quickCode || CT.Net.makeCode();
     net = { role: 'host', code, quick: !!quickCode, started: false, lastHeard: performance.now(), sendT: 0 };
     const n = net;
@@ -2011,7 +1614,6 @@
   function joinRoom(code, quick) {
     ensureAudio();
     leaveOnline(true);
-    lobbyMode = null;
     net = { role: 'guest', code, quick: !!quick, started: false, lastHeard: performance.now() };
     const n = net;
     net.link = CT.Net.connect(code, 'guest', onNet, (st) => onLink(n, st));
@@ -2035,7 +1637,6 @@
   function quickMatch() {
     ensureAudio();
     leaveOnline(true);
-    lobbyMode = null;
     lobby('Looking for a player…', '', false, { busy: true });
     const q = (quick = CT.Net.seekMatch((m) => {
       if (quick !== q) return;
@@ -2074,14 +1675,13 @@
   // ---------------- flow ----------------
   function layout() {
     const W = window.innerWidth, H = window.innerHeight;
-    if (vr) { CT.resizeRenderer(renderer, W, H, 0, 0, 0); return; }
     const hud = $('hud').getBoundingClientRect();
     // leave a band of open sky between the scoreboard and the roof edge
     CT.resizeRenderer(renderer, W, H, hud.bottom + Math.min(80, H * 0.08), 56, hud.bottom);
   }
 
   // Fill the screen when a match starts (browsers only allow this from a
-  // tap), turned the way the view needs (landscape for VR).
+  // tap), held upright.
   function goFullscreen(orient) {
     const lock = () => { try { screen.orientation.lock(orient || 'portrait').catch(() => {}); } catch (e) { /* optional */ } };
     const el = document.documentElement;
@@ -2107,8 +1707,7 @@
 
   // A CPU-vs-CPU rally plays behind the menu.
   // note: a line to show on the menu, saying why you're back on it
-  // keepVR (Quit or Menu picked in the headset): stay in the headset, at its menu
-  function showMenu(note, keepVR) {
+  function showMenu(note) {
     // (only ever a line of text: a tap event handed in by mistake shows nothing)
     if (typeof note !== 'string') note = '';
     setDemo(false);
@@ -2123,8 +1722,7 @@
     $('msg').hidden = true; msgTimer = 0;
     $('shot').hidden = true; shotTimer = 0;
     setHint(''); setGhost(null);
-    keepVR = keepVR === true && !!vr;
-    if (!keepVR) { exitVR(); showFull(fullOn); }
+    showFull(fullOn);
     if (net) retireMatch('me');
     leaveOnline(true);
     tut = null;
@@ -2140,9 +1738,6 @@
     paused = false;
     $('menu').hidden = false;
     game = CT.createGame({ p0: 'octopus', p1: 'philosopher', timeScale: 0.6, control: ['cpu', 'cpu'], onEvent: () => {} });
-    // (the court stands still behind the headset's menu: a rally seen through
-    // a moving player's eyes, with nobody moving you, makes you feel sick)
-    if (keepVR) { vr.home = true; vr.end = null; vr.wait = false; vr.press = null; }
     applyZen();
     reloadIfNewBuild();
   }
@@ -2157,7 +1752,7 @@
   // pill on the menu counting up, and only then does the page reload, so
   // the new build opens at once, 3D included, and works offline. The reload
   // only happens on the main menu with nothing else open, never in a match,
-  // a room or the pad; a match in progress gets the new build when it ends.
+  // or a room; a match in progress gets the new build when it ends.
   // Nothing is ever blocked: the pill takes no touches, and offline, or
   // where there is no /version (a local server), nothing happens.
   let build = null, live = null, newBuild = false, fetched = false, stall = 0;
@@ -2221,7 +1816,7 @@
   }
   function reloadIfNewBuild() {
     if (!newBuild || !fetched || document.hidden) return;
-    const quiet = ['lobby', 'pad', 'trophies', 'help', 'news', 'settings', 'end', 'pauseMenu'].every((id) => $(id).hidden);
+    const quiet = ['lobby', 'trophies', 'help', 'news', 'settings', 'end', 'pauseMenu'].every((id) => $(id).hidden);
     // (not while a name or room code is being typed)
     const el = document.activeElement, typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
     if ($('menu').hidden || !quiet || typing) return;
@@ -2276,14 +1871,13 @@
   function beginMatch(cfg) {
     // a room code box left focused would keep the on-screen keyboard live
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-    const inVR = view === 'vr' && !cfg.drill;
     // a new match starts under clear stars, dry until the first winner (a
     // lesson or practice: raining from the start; the storm off: no rain at all)
     CT.stormEvent(renderer, 'reset', stormOn && cfg.drill ? 1 : 0);
     updateRain();
     lastHit = null;
     if (theme === 'rain') loadThunder();
-    goFullscreen(inVR ? 'landscape' : 'portrait');
+    goFullscreen('portrait');
     showFull(isFullscreen());   // turns on when the browser says it went full screen
     CT.Music.setPlaying(true);
     touch = null;
@@ -2305,7 +1899,6 @@
     document.body.classList.remove('ended');
     $('pauseMenu').hidden = true;
     paused = false;
-    if (inVR) enterVR(); else exitVR();
     applyZen();
     updateHud();
     hintForState();
@@ -2331,14 +1924,12 @@
     lastFrame = now;
     // an online match can't be paused: the pause menu just sits over it.
     // It does stop while the link is too slow to play on.
-    if (vr && game) vrFrame();
-    // (in VR a match waits for its first press, except online, where it can't wait)
-    // (and while the rooftop loads behind its loading sky the match waits,
+    // (while the rooftop loads behind its loading sky the match waits,
     // as it does when paused; online it can't wait)
     const loading = CT.loading3d(renderer);
     if (loading) touch = null;
     if (loading !== wasLoading) { wasLoading = loading; document.body.classList.toggle('loading3d', !!loading); }
-    if (game && (!paused || net) && !(loading && !net) && !(vr && vr.wait && !net) && !(vr && vr.home)) {
+    if (game && (!paused || net) && !(loading && !net)) {
       const held = !!(net && net.started && net.lag) && checkLag(now);
       if (!held && !demoHold()) CT.updateGame(game, dt);
       if (net && net.started) {
@@ -2390,7 +1981,6 @@
     else if (open('help')) $('helpClose').click();
     else if (open('practice')) $('practiceClose').click();
     else if (open('lobby')) $('lobbyCancel').click();
-    else if (open('pad')) $('padLeave').click();
     else if (open('end')) showMenu();
     else if (game && $('menu').hidden) setPaused(!paused);
     syncBack();
@@ -2463,7 +2053,7 @@
     try { localStorage.setItem('ct.full', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
     showFull(on);
     // from the pause menu, the tap itself can go full screen
-    if (!on) leaveFullscreen(); else if (inMatch()) goFullscreen(vr ? 'landscape' : 'portrait');
+    if (!on) leaveFullscreen(); else if (inMatch()) goFullscreen('portrait');
   }
 
   function setZen(on) {
@@ -2478,7 +2068,6 @@
     try { localStorage.setItem('ct.view', v); } catch (e) { /* storage is optional */ }
     CT.setView(renderer, v === 'chase' ? 'chase' : 'first');
     document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
-    $('vrOpts').hidden = v !== 'vr';
     const cb = $('camBtn');
     cb.textContent = v === 'first' ? '3P' : '1P';
     cb.setAttribute('aria-label', v === 'first' ? 'Switch to chase view' : 'Switch to first-person view');
@@ -2527,7 +2116,6 @@
       ['Fastest serve', kmh(t.fastestServe), them('fastestServe', kmh)], ['Distance run', metres(t.distance), them('distance', metres)],
       ['Longest rally', t.longestRally ? t.longestRally + ' shots' : '–']];
   }
-  let pauseStatsLine = '';   // the pause menu's stats, for the headset
   let quitArmed = 0;   // when Quit was first tapped in an online match
   let wasLoading = false;   // the 3D rooftop was loading last frame (hides the hints)
   let restartArmed = 0;   // when Restart was first tapped
@@ -2543,12 +2131,9 @@
       // this match's numbers so far, you against them, a row per stat
       const t = !tut && tracker && tracker.state().totals, u = t && oppTracker && oppTracker.state().totals;
       $('pauseStats').hidden = !t;
-      pauseStatsLine = '';
       if (t) {
         const rows = matchStatRows(t, u);
         vsTable($('pauseStats'), name(o).replace('Your opponent', 'Opponent'), rows);
-        // (the headset has room for one line: you–them)
-        pauseStatsLine = rows.slice(0, 4).map(([k, a, b]) => k.replace('Unforced errors', 'Errors').replace('Points won', 'Points').toUpperCase() + ' ' + a + '–' + b).join(' · ');
       }
       $('pauseTitle').textContent = net ? 'Menu' : 'Paused';
       $('pauseNote').hidden = !net;
@@ -2564,8 +2149,6 @@
       $('quitNote').textContent = tut ? '' : net ? 'This ends the match for both of you' : canSave ? 'This match is saved' : '';
     }
     $('pauseMenu').hidden = !v;
-    // back in the headset: look down the court and press to carry on
-    if (vr) { vr.press = null; if (!v) vr.wait = true; }
   }
 
   function setGfx(value) {
@@ -2612,21 +2195,6 @@
     document.querySelectorAll('[data-models]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
     renderer.chars3d = on;
     if (theme) CT.setTheme(renderer, theme);   // (Auto graphics keeps a level for each: see render.js autoSlot)
-  }
-
-  // Lens spacing in mm, from Settings' - and + or the headset's menu; in VR
-  // the eyes move at once
-  function setLens(mm) {
-    vrFit = { ...vrFit, lens: lensMM(mm) };
-    try { localStorage.setItem('ct.vrFit', JSON.stringify(vrFit)); } catch (e) { /* storage is optional */ }
-    $('vrLensVal').textContent = vrFit.lens + ' mm';
-    if (renderer.vr) { renderer.vr.lens = vrFit.lens; if (renderer.args) CT.resizeRenderer(renderer, ...renderer.args); }
-  }
-
-  function setVRFit(key, value) {
-    vrFit = { ...vrFit, [key]: value };
-    try { localStorage.setItem('ct.vrFit', JSON.stringify(vrFit)); } catch (e) { /* storage is optional */ }
-    document.querySelectorAll(`[data-vr-${key}]`).forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute(`data-vr-${key}`) === value)));
   }
 
   // preview portraits on the menu cards
@@ -2804,7 +2372,7 @@
     window.addEventListener('resize', () => { if (game) layout(); });
     document.addEventListener('visibilitychange', () => {
       // (the CPU rally behind the menu isn't a match, so there's nothing to pause)
-      if (document.hidden) { if ($('menu').hidden && $('lobby').hidden && $('pad').hidden) setPaused(true); if (audio) audio.suspend(); }
+      if (document.hidden) { if ($('menu').hidden && $('lobby').hidden) setPaused(true); if (audio) audio.suspend(); }
       else {
         if (audio) audio.resume();
         // the phone may have wiped what was painted once and kept (the 3D
@@ -2911,12 +2479,8 @@
     document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
     $('camBtn').addEventListener('click', () => setView(view === 'first' ? 'chase' : 'first'));
     document.addEventListener('keydown', (e) => {
-      // on a laptop the space bar is the headset's button
-      if (vr && e.key === ' ') { e.preventDefault(); if (!e.repeat) vrPress(); return; }
-      if (vr && (e.key === 'r' || e.key === 'R')) { vrRecentre(true); return; }
       if ((e.key === 'c' || e.key === 'C') && e.target === document.body) setView(view === 'first' ? 'chase' : 'first');
     });
-    document.addEventListener('keyup', (e) => { if (vr && e.key === ' ') { e.preventDefault(); vrRelease(); } });
     setView(view);
     document.querySelectorAll('[data-gfx]').forEach((b) => b.addEventListener('click', () => setGfx(b.dataset.gfx)));
     setGfx(gfx);
@@ -2933,15 +2497,6 @@
     setStorm(stormOn);
     document.querySelectorAll('[data-models]').forEach((b) => b.addEventListener('click', () => setModels(!models3d)));
     setModels(models3d);
-    document.querySelectorAll('[data-vr-lens-step]').forEach((b) => b.addEventListener('click', () => setLens(vrFit.lens + Number(b.dataset.vrLensStep))));
-    setLens(vrFit.lens);
-    for (const key of ['fov', 'gfx']) {
-      document.querySelectorAll(`[data-vr-${key}]`).forEach((b) => b.addEventListener('click', () => setVRFit(key, b.getAttribute(`data-vr-${key}`))));
-      setVRFit(key, vrFit[key]);
-    }
-    // iPhones only share the motion sensor once it's allowed, from a tap:
-    // ask on any tap while VR is picked (Play, or Create or Join online)
-    document.addEventListener('click', () => { if (view === 'vr') CT.VR.askMotion(); }, true);
     $('resume').addEventListener('click', () => setPaused(false));
     // Restart: the same players and level from 0–0. The match so far goes in
     // the history as retired, like one replaced from the menu, so it takes a
@@ -2968,7 +2523,6 @@
       }
       leaveFullscreen(); showMenu();
     });
-    $('vrExit').addEventListener('click', leaveVR);
     const helpTab = (id) => {
       document.querySelectorAll('[data-help]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.help === id)));
       document.querySelectorAll('[data-help-part]').forEach((el) => { el.hidden = el.dataset.helpPart !== id; });
@@ -3012,7 +2566,7 @@
     $('histNewer').addEventListener('click', () => showHistory(statMode, histPage - 1));
     $('histOlder').addEventListener('click', () => showHistory(statMode, histPage + 1));
     $('quickBtn').addEventListener('click', quickMatch);
-    $('friendBtn').addEventListener('click', () => { leaveOnline(true); lobbyMode = null; lobby('Create a room and send its code to a friend, or join with the code they send you.', '', false, { friend: true }); });
+    $('friendBtn').addEventListener('click', () => { leaveOnline(true); lobby('Create a room and send its code to a friend, or join with the code they send you.', '', false, { friend: true }); });
     $('lobbyRetry').addEventListener('click', () => { const f = lobbyRetry; if (f) f(); });
     showProfile();
     $('nameInput').addEventListener('input', () => {
@@ -3025,10 +2579,10 @@
     $('picClear').addEventListener('click', () => { profile = { name: profile.name, pic: '' }; saveProfile(); showProfile(); });
     $('picFile').addEventListener('change', () => { pickPicture($('picFile').files[0]); $('picFile').value = ''; });
     $('hostBtn').addEventListener('click', () => hostRoom());
-    $('joinBtn').addEventListener('click', () => { leaveOnline(true); lobbyMode = null; lobby('Enter the 4-letter code your friend sees.', '', true); $('codeInput').value = ''; $('codeInput').focus(); });
+    $('joinBtn').addEventListener('click', () => { leaveOnline(true); lobby('Enter the 4-letter code your friend sees.', '', true); $('codeInput').value = ''; $('codeInput').focus(); });
     $('lobbyGo').addEventListener('click', () => {
       const code = $('codeInput').value.toUpperCase().replace(/[^A-Z]/g, '');
-      if (code.length === 4) { if (lobbyMode === 'pad') joinPad(code); else joinRoom(code); return; }
+      if (code.length === 4) { joinRoom(code); return; }
       // say why nothing happened
       const el = $('lobbyText');
       el.textContent = code.length ? `A code is 4 letters. That's ${code.length}.` : 'Type the 4-letter code first.';
@@ -3038,24 +2592,8 @@
     });
     $('codeInput').addEventListener('input', () => $('codeInput').classList.remove('bad'));
     $('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('lobbyGo').click(); });
-    $('lobbyCancel').addEventListener('click', () => {
-      if (lobbyMode === 'pad') { if (pad && !pad.linked) unlinkPad(); leavePad(); lobbyMode = null; }
-      showMenu();
-    });
-    $('padHost').addEventListener('click', hostPad);
-    $('padJoin').addEventListener('click', () => { unlinkPad(); leavePad(); lobbyMode = 'pad'; lobby('Enter the 4-letter code on the headset phone.', '', true); $('codeInput').value = ''; $('codeInput').focus(); });
-    $('padLeave').addEventListener('click', () => { leavePad(); showMenu(); });
-    // in a headset the pause menu is drawn in each eye instead (vrFrame),
-    // and a press anywhere picks from it
-    $('pauseMenu').addEventListener('pointerdown', (e) => { if (vr) { e.preventDefault(); vrPress(); } });
-    $('end').addEventListener('pointerdown', (e) => { if (vr) { e.preventDefault(); vrPress(); } });
-    const padEl = $('pad');
-    padEl.addEventListener('pointerdown', padDown, { passive: false });
-    padEl.addEventListener('pointermove', padMove, { passive: false });
-    padEl.addEventListener('pointerup', padUp, { passive: false });
-    padEl.addEventListener('pointercancel', () => { padTouch = null; padFingers = 0; padTwo = false; });
-    padStatus();
-    window.addEventListener('pagehide', () => { if (net) retireMatch('me'); leaveOnline(true); unlinkPad(); leavePad(); });
+    $('lobbyCancel').addEventListener('click', () => showMenu());
+    window.addEventListener('pagehide', () => { if (net) retireMatch('me'); leaveOnline(true); });
     document.addEventListener('focusout', () => setTimeout(reloadIfNewBuild, 0));
     pickChar(humanChar);
     showMenu();

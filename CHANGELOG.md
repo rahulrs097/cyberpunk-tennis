@@ -22,6 +22,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.2.0 - 2026-12-22
+
+- Cardboard VR is gone, along with its settings and the second-phone swipe pad. Your camera is back to Chase if VR was picked.
+
 ## 1.1.3 - 2026-12-22
 
 - A ball that has stopped bouncing now rolls quietly, instead of making a long buzz of bounce sounds after a point or at the end of a match.

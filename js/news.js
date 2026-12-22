@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.1.3";
+  CT.VERSION = "1.2.0";
   CT.NEWS = [
+    {
+      "v": "1.2.0",
+      "date": "2026-12-22",
+      "notes": [
+        "Cardboard VR is gone, along with its settings and the second-phone swipe pad. Your camera is back to Chase if VR was picked."
+      ]
+    },
     {
       "v": "1.1.3",
       "date": "2026-12-22",
