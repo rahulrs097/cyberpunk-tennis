@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.1.0";
+  CT.VERSION = "1.1.1";
   CT.NEWS = [
+    {
+      "v": "1.1.1",
+      "date": "2026-12-22",
+      "notes": [
+        "Online, when both players pick the same character, messages say \"You\" and \"Your opponent\" instead of the character's name twice."
+      ]
+    },
     {
       "v": "1.1.0",
       "date": "2026-12-22",
