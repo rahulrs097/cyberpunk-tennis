@@ -244,22 +244,51 @@ test('a perfectly timed swipe lands in, whoever hits it and wherever it is aimed
   assert.equal(n, 324);
 });
 
+// shots swiped `e` timing windows late (early: negative) by each character
+// at each pace, and where they went; vz: the ball's vertical speed at contact
+function mistimed(CT, e, { ids = ['octopus', 'philosopher'], paces = [0.3, 0.5, 0.8, 1], z = 1, vz = 0, landXs = [-3.6, 0, 3.6] } = {}) {
+  const r = { in: 0, net: 0, long: 0, wide: 0, total: 0, up: [] };
+  for (const id of ids) for (const x of [-3, 0, 3]) for (const landX of landXs) for (const pace of paces) {
+    const { g, p } = atContact(CT, id, x, -12.5, z);
+    g.ball.vel.z = vz;
+    const wing = g.ball.pos.x - p.x >= -0.05 ? 'fh' : 'bh';
+    const shot = CT._computeShot(g, p, { aim: 0, landX, pace, spinDir: 1, curve: 0, depth: 1 }, e * p.ch.window[wing]);
+    const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side);
+    r.total++;
+    r.up.push(Math.atan2(shot.vel.z, Math.hypot(shot.vel.x, shot.vel.y)) * 180 / Math.PI);
+    r[fl.netClear < 0 ? 'net' : fl.land.y > CT.COURT.HL ? 'long' : Math.abs(fl.land.x) > CT.COURT.SW ? 'wide' : 'in']++;
+  }
+  return r;
+}
+
 test('swiping two timing windows late misses more often than perfect timing', () => {
   const CT = loadEngine();
-  let out = 0, total = 0;
-  for (const x of [-3, 0, 3]) {
-    for (const landX of [-3.6, 0, 3.6]) {
-      for (const pace of [0.5, 0.8, 1]) {
-        const { g, p } = atContact(CT, 'octopus', x, -12.5, 1.0);
-        const shot = CT._computeShot(g, p, { aim: 0, landX, pace, spinDir: 1, curve: 0, depth: 1 }, 2 * p.ch.window.fh);
-        const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side);
-        total++;
-        if (!(fl.land.y > 0 && CT.inSingles(fl.land.x, fl.land.y)) || fl.netClear < 0) out++;
-      }
-    }
+  const good = mistimed(CT, 0), late = mistimed(CT, 2);
+  assert.equal(good.in, good.total);
+  assert.ok(late.in < late.total, 'mistiming should cost something');
+  assert.ok(late.in > 0, 'but not every ball');
+});
+
+test('a late swing goes into the net and an early one flies long, always by the same amount', () => {
+  const CT = loadEngine();
+  const late = mistimed(CT, 1.5, { paces: [1], landXs: [0] }), early = mistimed(CT, -1.5, { paces: [1], landXs: [0] });
+  assert.ok(late.net > 0 && late.long === 0, JSON.stringify(late));
+  assert.ok(early.long > 0 && early.net === 0, JSON.stringify(early));
+  assert.deepEqual(mistimed(CT, 1.5, { paces: [1], landXs: [0] }), late, 'nothing about it is random');
+});
+
+test('a falling ball makes mistiming worse and a rising one milder', () => {
+  const CT = loadEngine(), one = { ids: ['philosopher'], paces: [1], landXs: [0] };
+  const drop = (vz) => mistimed(CT, 0, { ...one, vz }).up[0] - mistimed(CT, 1, { ...one, vz }).up[0];
+  assert.ok(drop(-3) > drop(0) && drop(0) > drop(3) && drop(3) > 0, [drop(-3), drop(0), drop(3)].join(' '));
+});
+
+test('a slower ball with more topspin survives mistiming that a flat full-pace one does not', () => {
+  const CT = loadEngine();
+  for (const e of [-1.5, 1.5]) {
+    const spin = mistimed(CT, e, { ids: ['philosopher'], paces: [0.4] }), flat = mistimed(CT, e, { ids: ['philosopher'], paces: [1] });
+    assert.ok(spin.in > flat.in, JSON.stringify([e, spin, flat]));
   }
-  assert.ok(out > 0, 'mistiming should cost something');
-  assert.ok(out < total, 'but not every ball');
 });
 
 test('a slow upward swipe lobs high and deep, and lands in', () => {
@@ -579,7 +608,7 @@ test('only a sound saved match is offered to resume: a broken, finished or made-
   old.game.scout.forEach((sc) => delete sc.serve);
   assert.equal(CT.validSave(old), true, 'an older save');
   const r = CT.createGame({ ...opts, control: ['cpu', 'cpu'], resume: old.game });
-  for (let i = 0; i < 60 * 60 * 30 && !r.match.over; i++) CT.updateGame(r, 1 / 60);
+  for (let i = 0; i < 60 * 60 * 60 && !r.match.over; i++) CT.updateGame(r, 1 / 60);
   assert.ok(r.match.over, 'the older save played to the end');
   // one from before the metres run were kept takes them from the hard spend
   const noRun = good();
@@ -1043,7 +1072,8 @@ test('line margin: how far the ball missed the line, or how much of it stayed in
 test('every first bounce over the net comes with a line call', () => {
   const CT = loadEngine(3);
   const calls = [];
-  const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', ...levelOpts(CT, 'pro'), control: ['cpu', 'cpu'], onEvent: (t, d) => { if (t === 'lineCall') calls.push(d.m); } });
+  // (at Club: two Pros can keep every ball in for two minutes)
+  const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', ...levelOpts(CT, 'club'), control: ['cpu', 'cpu'], onEvent: (t, d) => { if (t === 'lineCall') calls.push(d.m); } });
   for (let i = 0; i < 60 * 120; i++) CT.updateGame(g, 1 / 60);
   assert.ok(calls.length > 20, `saw ${calls.length} line calls`);
   assert.ok(calls.some((m) => m > 0) && calls.some((m) => m <= 0), 'both ins and outs');

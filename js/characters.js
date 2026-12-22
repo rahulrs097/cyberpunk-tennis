@@ -10,7 +10,7 @@
       name: 'Octopus',
       blurb: 'Lives deep behind the baseline. Long tentacles, a flat backhand, and stamina for days.',
       height: 1.98,
-      speed: 5.0,          // top running speed, m/s
+      speed: 5.5,          // top running speed, m/s
       reach: 2.1,          // lateral reach from the body
       react: 0,            // added to the level's reaction time (s) when auto-moving
       overheadZ: 2.45,     // balls above this are smashed
@@ -22,8 +22,8 @@
       window: { fh: 0.075, bh: 0.10 }, // timing windows, seconds of real time
       drain: 0.5,          // stamina per metre run
       capDrain: 0.03,      // hard-cap loss per metre run
-      home: 13.4,          // rally depth (distance from the net)
-      returnDepth: 14.2,
+      home: 14.4,          // rally depth (distance from the net): 2.5 m behind the baseline
+      returnDepth: 15.2,
       // How the CPU plays him: steady pressure. Deep, heavy, safe balls with
       // big margins, worked into your weaker wing until something breaks, and
       // very few unforced errors. Rarely goes for broke; passes or lobs anyone
@@ -32,7 +32,7 @@
         pace: [0.6, 0.8], safe: 0.75, slice: 0.08, weakWing: 0.35, openCourt: 0.4,
         approach: 0, serveVolley: 0, lob: 0.35, fhPref: -0.05, late: 0.05,
         drop: 0.03, angle: 0.08, serveWide: 0.25, cross: 0.85,
-        patterns: ['pressure', 'pressure', 'sideToSide'], attack: 0.6, err: 0.8,
+        patterns: ['pressure', 'pressure', 'sideToSide'], attack: 0.6, err: 0.95,
       },
       colors: { main: '#8f5bff', glow: '#28f0d6', dark: '#2a1257', accent: '#ff3fa4' },
     },
@@ -53,17 +53,17 @@
       window: { fh: 0.10, bh: 0.065 },
       drain: 0.6,
       capDrain: 0.036,
-      home: 12.7,
-      returnDepth: 13.3,
+      home: 12.9,          // 1 m behind the baseline
+      returnDepth: 13.5,
       // How the CPU plays him: aggressive and creative. Big forehands (he runs
       // around his backhand), goes for winners early, follows short balls to
-      // the net and serves and volleys, and mixes in drop shots, short angles
+      // the net and serves and volleys, and mixes in short angles, the odd drop shot
       // and hitting behind you. More winners, and more errors.
       tactics: {
         pace: [0.55, 0.9], safe: 0.85, slice: 0.12, weakWing: 0.3, openCourt: 0.6,
         approach: 0.7, serveVolley: 0.3, lob: 0.15, fhPref: 0.08, late: 0,
-        drop: 0.2, angle: 0.3, serveWide: 0.5, cross: 0.75,
-        patterns: ['behind', 'sideToSide', 'pressure'], attack: 1.4, err: 0.855,
+        drop: 0.02, angle: 0.3, serveWide: 0.5, cross: 0.75,
+        patterns: ['behind', 'sideToSide', 'pressure'], attack: 1.4, err: 1.3,
       },
       colors: { main: '#ece6ff', glow: '#ffc23d', dark: '#3a2f63', accent: '#3fd2ff' },
     },

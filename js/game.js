@@ -9,6 +9,14 @@
 
   const POWER_Z = 1.3;          // balls above this can be hit as power shots
   const CONTACT_AHEAD = 0.35;   // ideal contact point in front of the body
+  // What a mistimed groundstroke or volley does, per timing window it is off
+  // (computeShot). The tilt grows with its square, so a small error is
+  // forgiven and a big one isn't. Set with full-pace swipes, so that a player
+  // with average timing misses them long, into the net and wide.
+  const MISS_TILT = 1 * Math.PI / 180;   // radians up (early) or down (late), at one window off
+  const SWING_RISE = 6.6;       // m/s: how fast a racket is rising as it meets the ball (measured: jssm.org, 16, 505)
+  const MISS_DRIFT = 0.5;       // share of a serve's or a lob's sideways drift
+  const MISS_PACE = 0.2;        // share of their loss of pace
   const OUTER = 2.5;            // a swipe more than this many windows off whiffs
   const REACT = 0.24;           // split-step: seconds before an auto-moving player can react to a shot
   // Until it has reacted to a shot the CPU can only block a ball that comes
@@ -34,7 +42,7 @@
   const NET_COMMIT = 10.5;      // a player coming in keeps coming from inside this far from the net
   const BISECT = 0.12;          // how far past the middle a player recovers, as a share of how wide their shot lands
   const SERVE_READ = 3;         // serves into a box before a CPU returner starts reading where they go
-  const CPU_EARLY = 0.45;       // share of the CPU's mistimed shots that are early rather than late
+  const CPU_EARLY = 0.5;        // share of the CPU's mistimed shots that are early rather than late
   // Auto-moving players still run at a ball landing this far (m) out, and let it go.
   const CHASE_OUT = 1;
   // Between points you get back this share of what you're missing (more at a
@@ -613,8 +621,22 @@
         }
         if (memo) { memo.sol = sol; memo.spd = spd; memo.a = a; }
       }
-      // Then mistiming costs power and pushes it off line: the ball comes off
-      // slower, shorter and a little lower (mostly it misses wide or long).
+      // Then mistiming spoils it, always the same way (Rahul, 2026-12-22: no
+      // randomness). An early swing has risen past the ball and lifts it, so
+      // it flies long; a late one is still under way and sends it down, into
+      // the net. How far off depends on how fast racket and ball pass each
+      // other up and down: a falling ball makes it worse, a rising one
+      // milder. It also drifts sideways and loses a little pace. Contact
+      // height, pace and spin need nothing here: a low or a fast flat ball
+      // has little room between the net and the baseline, and topspin more.
+      if (!isLob && kind !== 'overhead') {
+        const v = sol.vel, flat = Math.hypot(v.x, v.y), spd1 = Math.hypot(flat, v.z) * (1 - (1 - powerF) * MISS_PACE);
+        const pass = clamp(1 - b.vel.z / SWING_RISE, 0.3, 2);
+        const up = Math.atan2(v.z, flat) - e * Math.abs(e) * MISS_TILT * pass, turn = Math.atan2(v.x, v.y) + drift * MISS_DRIFT;
+        const vel = { x: Math.sin(turn) * Math.cos(up) * spd1, y: Math.cos(turn) * Math.cos(up) * spd1, z: Math.sin(up) * spd1 };
+        return { pos, vel, spin, side, kind, wing, err, e, powerF, lob: false, note, over };
+      }
+      // (a lob or a smash: slower, shorter and off line)
       if (Math.abs(drift) > 0.002 || powerF < 0.999) {
         sol = isLob ? solveLob(a + drift, along - (1 - powerF) * 9, lobUp * powerF)
           : solve(a + drift, spd * powerF, along - (1 - powerF) * 9, minClear - (1 - powerF) * 0.7);
@@ -1160,7 +1182,7 @@
     let input = null;
     for (let i = 0; i < 6; i++) {
       // the CPU plays with a safe margin over the net
-      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve, lob, clear: 0.4, depth, roll: highDeep, memo: {} };
+      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve, lob, clear: 0.8, depth, roll: highDeep, memo: {} };
       const lands = (err) => {
         const shot = computeShot(g, c, input, err);
         const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side), land = fl.land;
@@ -1262,18 +1284,18 @@
     n += Math.max(0, (v - 16) / 10) * 0.6;
     // an easy ball is timed better, however hard the CPU swings at it
     n = Math.min(n, 1.6) * (1 - EASY * cpuEase(g, c));
-    // g.cpuErr sets the difficulty. A level can time hard-hit balls better
-    // (g.cpuErrFast): Pro's cpuErr was raised to make up for cpuEase, which
-    // never helps against pace, so without it hitting every ball hard got
-    // easier against Pro.
+    // g.cpuErr sets the difficulty, and g.cpuErrFast the same for hard-hit
+    // balls. Every level times those better than its cpuErr: cpuEase never
+    // helps against pace, and a mistimed reply to it goes long or into the
+    // net, so without this hitting every ball hard would beat every level.
     const fast = clamp((v - 16) / 8, 0, 1);
     const err = g.cpuErrFast ? g.cpuErr + (g.cpuErrFast - g.cpuErr) * fast : g.cpuErr;
     return n * err * c.ch.tactics.err * windowFor(c, wing);
   }
 
   // Hit the CPU's chosen shot. A mistimed shot that would miss doesn't
-  // always go long or wide: some go into the net, and some are shanked short
-  // into the middle of the court, a sitter for the opponent to attack.
+  // always miss: some are shanked short into the middle of the court, a
+  // sitter for the opponent to attack.
   function cpuHit(g, c) {
     const input = cpuChooseShot(g, c);
     const wing = (g.ball.pos.x - c.x) * c.fwd >= -0.05 ? 'fh' : 'bh';
@@ -1286,14 +1308,6 @@
     const goesIn = fl.netClear > 0 && c.fwd * fl.land.y > 0 && CT.inSingles(fl.land.x, fl.land.y);
     const r = goesIn || input.lob ? 1 : Math.random();
     if (r < 0.15) {
-      // into the net: drop the launch until it catches the tape or below
-      let lo = shot.vel.z - 12, hi = shot.vel.z;
-      for (let i = 0; i < 20; i++) {
-        const mid = (lo + hi) / 2;
-        if (CT.flight(shot.pos, { ...shot.vel, z: mid }, shot.spin, shot.side).netClear < -0.12) lo = mid; else hi = mid;
-      }
-      shot.vel = { ...shot.vel, z: lo };
-    } else if (r < 0.3) {
       shot = computeShot(g, c, { ...input, memo: undefined, depth: 0.45, pace: input.pace * 0.6, landX: input.landX * 0.3 }, err * 0.3);
     }
     applyShot(g, c, shot);
@@ -1717,7 +1731,7 @@
       match: { format: CT.matchFormat(m), sets: m.sets || [0, 0], setLog: m.setLog || [], games: m.games, points: m.points, tiebreak: m.tiebreak,
         tbFirstServer: m.tbFirstServer, server: m.server, over: m.over, firstServe: m.firstServe === true, winner: isSide(m.winner) ? m.winner : -1, log: [] },
       ball: { pos, vel, spin: num(b.spin, -FAR, FAR) || 0, side: num(b.side, -FAR, FAR) || 0, active: b.active === true, inFlight: b.inFlight === true,
-        bounces: num(b.bounces, 0, 99) || 0, lastHitter: isSide(b.lastHitter) ? b.lastHitter : -1, isServe: b.isServe === true, netted: b.netted === true },
+        bounces: num(b.bounces, 0, 9999) || 0, lastHitter: isSide(b.lastHitter) ? b.lastHitter : -1, isServe: b.isServe === true, netted: b.netted === true },
       players: two(s.players, (q) => {
         const o = { swingWing: oneOf(q && q.swingWing, ['fh', 'bh', 'oh', 'serve'], 'fh'), moving: !!q && q.moving === true };
         // (a number that isn't one is left out: the guest keeps what it had)
@@ -1820,9 +1834,9 @@
   // clock is full speed at Club and 90% at Chill (Rahul, 2026-12-17: it was
   // 75% / 88%, and Club's CPU also hit at 86% pace, 88% depth).
   CT.CPU_LEVELS = {
-    chill: { timeScale: 0.9, err: 1.9, react: 0.36, cover: 0.1, speed: 0.8, pace: 1, depth: 1, attack: 0, smart: 0.15 },
-    club: { timeScale: 1, err: 1.75, react: 0.26, cover: 0.2, speed: 0.9, pace: 1, depth: 1, attack: 0.15, smart: 0.55 },
-    pro: { timeScale: 1, err: 1.3, errFast: 1.1, react: 0.14, cover: 0.38, speed: 1, pace: 1, depth: 1, attack: 0.3, smart: 1 },
+    chill: { timeScale: 0.9, err: 1.15, errFast: 0.75, react: 0.36, cover: 0.1, speed: 0.8, pace: 1, depth: 1, attack: 0, smart: 0.15 },
+    club: { timeScale: 1, err: 1.05, errFast: 0.55, react: 0.26, cover: 0.2, speed: 0.9, pace: 1, depth: 1, attack: 0.15, smart: 0.55 },
+    pro: { timeScale: 1, err: 0.95, errFast: 0.48, react: 0.14, cover: 0.38, speed: 1, pace: 1, depth: 1, attack: 0.3, smart: 1 },
   };
   CT.levelOpts = (level) => {
     const L = CT.CPU_LEVELS[level];
