@@ -33,12 +33,11 @@ const LITE = /[?&]3d=lite\b/.test(location.search);
 const LEVELS = [{ dpr: 1, bloom: false, small: true }, { dpr: 1, bloom: true, samples: 4, small: true }, { dpr: 1.25, bloom: true, samples: 2 }];
 const MAX = { dpr: 2, bloom: true, samples: 4 };
 // Rain 3D's extras, each of which ?rainoff= turns off (comma separated, to
-// find what costs a phone its frame rate): puddles (lit by the lamps and
-// the sky's glow), streaks (smooth reflections stretched towards you),
-// mist (over the city's foot), splash (water kicked up by the ball and the
+// find what costs a phone its frame rate): streaks (smooth reflections
+// stretched towards you), mist (beyond the rooftop's edges), splash (water kicked up by the ball and the
 // players' feet), beams (rain lit in the lamps' light). ?rainoff=all: none.
 const RAIN_OFF = ((/[?&]rainoff=([\w,]+)/.exec(location.search) || [])[1] || '').split(',');
-const RAIN_FX = Object.fromEntries(['puddles', 'streaks', 'mist', 'splash', 'beams'].map((k) => [k, !RAIN_OFF.includes(k) && !RAIN_OFF.includes('all')]));
+const RAIN_FX = Object.fromEntries(['streaks', 'mist', 'splash', 'beams'].map((k) => [k, !RAIN_OFF.includes(k) && !RAIN_OFF.includes('all')]));
 // ?3d=plain: the simple lit scenery instead of the baked rooftop
 const PLAIN = /[?&]3d=plain\b/.test(location.search);
 // The baked rooftop (made in Blender: art/rooftop-bake/). Its light is in
@@ -158,15 +157,20 @@ export function create3d(r, R) {
   const look = {};
   function makeWet(on, now, r) {
     rain.visible = on;
-    mist.visible = on && RAIN_FX.mist;
+    mist.group.visible = on && RAIN_FX.mist;
     {
       const pour = r.storm ? r.storm.pour : 1;
       // the cones only at the higher graphics levels; the glint on the drops everywhere
       beams.set(on && RAIN_FX.beams && !r.vr && r.quality > 0 && pour > 0.01, pour);
       rain.material.uniforms.beams.value = on && RAIN_FX.beams ? 1 : 0;
     }
-    if (mist.visible) {
-      const mu = mist.material.uniforms;
+    if (skyTex) {
+      const misty = on && RAIN_FX.mist;
+      skyTex.userData.foot.value = misty ? 1 : 0;
+      skyTex.userData.skirt.visible = !misty;
+    }
+    if (mist.group.visible) {
+      const mu = mist.uniforms;
       mu.time.value = (now / 1000) % 10000;
       mu.sky.value = skyTex; mu.skyOn.value = skyTex ? 1 : 0;
     }
@@ -303,7 +307,7 @@ export function create3d(r, R) {
       makeWet(!!r.wet, now, r);
       splashes(r, g, now, human);
       storm.update(r, now, f, sky.stars, !!r.wet);
-      if (mist.visible) mist.material.uniforms.flash.value = storm.flash();
+      if (mist.group.visible) mist.uniforms.flash.value = storm.flash();
       if (composer) composer.render(); else gl.render(scene, cam);
       if (complete) warm = true;
     },
@@ -836,6 +840,14 @@ function loadSkyline(scene) {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: t, color: new THREE.Color(DIM, DIM, DIM), transparent: true, fog: false, depthWrite: false, side: THREE.DoubleSide }));
+    // in the rain its foot fades out, so the city rises out of the mist
+    // rather than ending on a straight line (t.userData.foot: 0 to 1)
+    const foot = { value: 0 };
+    t.userData.foot = foot;
+    m.material.onBeforeCompile = (sh) => {
+      sh.uniforms.foot = foot;
+      sh.fragmentShader = 'uniform float foot;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.a *= mix(1.0, smoothstep(0.0, 0.42, vMapUv.y), foot);');
+    };
     m.renderOrder = -1;
     scene.add(m);
     // the dark streets carry on below the strip, so from the higher chase camera
@@ -845,6 +857,7 @@ function loadSkyline(scene) {
     skirt.position.y = 5 + R * Math.sin(LAT0 * Math.PI / 180) - R * 0.495;
     skirt.renderOrder = -1;
     scene.add(skirt);
+    t.userData.skirt = skirt;   // (hidden under Rain 3D's mist, where its top edge drew a hard line)
     return t;
   });
 }
@@ -1429,7 +1442,7 @@ function groundMaterial(ground, grain, LAMPS, wet) {
     uniforms: u, fog: true,
     defines: { WET: wet ? 1 : 0, DW: C.DW.toFixed(3), SW: C.SW.toFixed(3), HL: C.HL.toFixed(3), SL: C.SL.toFixed(3), NL: lamps.length, GX0: G.x0.toFixed(2), GW: (G.x1 - G.x0).toFixed(2), GY0: G.y0.toFixed(2), GH: (G.y1 - G.y0).toFixed(2),
       CW: CARD_W.toFixed(2), CUP: CARD_UP.toFixed(2), CDN: CARD_DOWN.toFixed(2), SKY_DIM: '0.55', BOARD_K: BOARD_DIM.toFixed(2),
-      STREAKS: RAIN_FX.streaks ? 1 : 0, LIT_PUDDLES: RAIN_FX.puddles ? 1 : 0, PUD_BASE: RAIN_FX.puddles ? '0.42' : '0.22' },
+      STREAKS: RAIN_FX.streaks ? 1 : 0 },
     vertexShader: `
       varying vec2 vUv; varying vec3 vW;
       #include <fog_pars_vertex>
@@ -1474,8 +1487,7 @@ function groundMaterial(ground, grain, LAMPS, wet) {
         base *= mix(1.0, as.r / 0.51, 0.9) * (1.0 + (g0 - 0.5) * 0.5);
         base = mix(base, vec3(dot(base, vec3(0.3, 0.59, 0.11))), 0.15);
         // how deep the water is here; the asphalt's low spots fill first
-        // (the scan's height a little blurred: sharp, the puddles' far edges sparkled)
-        float deep = texture2D(puddles, vUv).r - (texture2D(asphalt, aUv, 2.0).b - 0.62) * 0.3;
+        float deep = texture2D(puddles, vUv).r - (as.b - 0.62) * 0.3;
         float pud = WET > 0 ? smoothstep(0.64, 0.7, deep) : 0.0;
         float damp = WET > 0 ? smoothstep(0.4, 0.66, deep) : 0.0;
         // the surface's tilt: the scan's normal map, flat water with rain rings
@@ -1500,15 +1512,6 @@ function groundMaterial(ground, grain, LAMPS, wet) {
         float lod = rough * 9.0;
         // the night sky: as the dome, paling to the mist over the city near the horizon
         vec3 env = mix(vec3(0.02, 0.022, 0.05), vec3(0.09, 0.05, 0.11), exp(-rd.y * 6.0));
-#if WET > 0 && LIT_PUDDLES
-        env = mix(vec3(0.03, 0.035, 0.085), vec3(0.16, 0.09, 0.19), exp(-rd.y * 5.0));
-        // and in a puddle's still water, the stars (faded where they'd shimmer: far off)
-        if (pud > 0.0) {
-          vec2 sd = rd.xz / (rd.y + 0.25) * 70.0, sc = floor(sd);
-          float st = step(0.97, h21(sc + 0.5)) * smoothstep(0.3, 0.05, length(fract(sd) - 0.5 - (vec2(h21(sc + 2.1), h21(sc + 4.3)) - 0.5) * 0.4));
-          env += vec3(0.8, 0.85, 1.0) * st * pud * (1.0 - smoothstep(0.15, 0.6, length(fwidth(sd))));
-        }
-#endif
 #if WET > 0 && STREAKS
         // Traced off the water's surface: flat, with the rain's rings in the
         // puddles, not the grit's bumps (which broke the city and the sign
@@ -1575,8 +1578,7 @@ function groundMaterial(ground, grain, LAMPS, wet) {
         }
 #endif
         // the lamp lenses: a glossy highlight each (GGX); in the rain, also
-        // each lamp's mirror image, a soft streak (narrow across, long towards
-        // you) and the glow of the wet air round it
+        // each lamp's mirror image, a soft streak (narrow across, long towards you)
         vec3 spec = vec3(0.0), lit = vec3(0.0);
         float a2 = rough * rough * rough * rough + 1e-5;
         for (int i = 0; i < NL; i++) {
@@ -1592,16 +1594,12 @@ function groundMaterial(ground, grain, LAMPS, wet) {
           float wa = mix(0.03, 0.012, pud), we = sp * 1.3 + 0.012;
           lit += lampCol[i] * exp(-da * da / (wa * wa) - de * de / (we * we)) * 160.0 / (dl * dl + 40.0);
 #endif
-#if WET > 0 && LIT_PUDDLES
-          lit += lampCol[i] * exp(-acos(clamp(dot(l, rd), -1.0, 1.0)) / 0.4) * 18.0 / (dl * dl + 20.0) * (0.3 + 0.7 * pud);
-#endif
         }
         // more mirror at a glancing look (Fresnel); water mirrors more than wet asphalt
         float cosv = clamp(dot(n, -v), 0.0, 1.0);   // (pow below of a negative would be NaN)
         float fr = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
         float k = mix(0.12 + 0.45 * fr, 0.35 + 0.65 * fr, pud);
-        // (the water is clear: in a puddle you see the wet ground under the mirror)
-        vec3 col = base * mix(0.62, PUD_BASE, pud) * mix(1.0, 0.8, damp) * (1.0 - k * 0.5) + env * k + spec * mix(0.07 + 0.22 * fr, 1.0, pud)
+        vec3 col = base * mix(0.62, 0.22, pud) * mix(1.0, 0.8, damp) * (1.0 - k * 0.5) + env * k + spec * mix(0.07 + 0.22 * fr, 1.0, pud)
           + lit * mix(0.45, 0.9, pud);   // (the lamps' mirror images, brighter than the Fresnel mirror alone gives)
         if (WET == 0) {
           // dry: the bake's light, the scan's grit and shading from its bumps, a little lamp sheen
@@ -1855,52 +1853,70 @@ function buildSplash(scene) {
   };
 }
 
-// Rain 3D's mist: a band of wet haze, lit violet by the city, over the
-// streets between the rooftop's far edge and the skyline (it was a black
-// band) and the city's foot; it thins out upwards and drifts. One ring of
-// a cylinder, behind everything on the roof (they hide it), in front of
-// the city. Rahul (2026-12-22): mist only, no nearer buildings.
-const MIST = { R: 190, Y0: -60, Y1: 30 };
+// Rain 3D's mist, in two banks round the rooftop. The near one, just past
+// the roof's edges, hides whatever lies below roof level (the next roof,
+// where the billboard stands, and the black gap beyond); the far one, lit
+// by the city, veils the city's foot. Each thins upwards into sparse wisps
+// with a ragged top, not a level line (Rahul, 2026-12-22), and drifts.
+// Mist only, no nearer buildings (Rahul). Behind everything on the roof
+// (it hides them), in front of the city.
+// R: radius, top: where it starts to thin (m), reach: how far up wisps go,
+// wrap: noise repeats round the ring
+const MIST_BANKS = [
+  { R: 30, sx: 1.4, Y0: -30, Y1: 14, top: 0.3, reach: 5, wrap: 14, dense: 1.25 },   // (an oval: wider than long, as the roof is)
+  { R: 190, Y0: -60, Y1: 60, top: 7, reach: 14, wrap: 6 },   // (over the city strip's foot, so its straight lower edge is lost in the mist)
+];
 function buildMist(scene, hash) {
   const noise = cloudTex(hash);
-  const mat = new THREE.ShaderMaterial({
-    uniforms: { noise: { value: noise }, sky: { value: null }, skyOn: { value: 0 }, time: { value: 0 }, flash: { value: 0 } },
-    transparent: true, depthWrite: false, side: THREE.BackSide,
-    vertexShader: `
-      varying vec2 vUv; varying vec3 vW;
-      void main() {
-        vUv = uv; vW = (modelMatrix * vec4(position, 1.0)).xyz;
-        gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
-      }`,
-    fragmentShader: `
-      uniform sampler2D noise, sky; uniform float skyOn, time, flash;
-      varying vec2 vUv; varying vec3 vW;
-      void main() {
-        float y = vW.y;
-        // two layers of the cloud noise drifting past each other, in wisps
-        float n = texture2D(noise, vec2(vUv.x * 5.0 + time * 0.004, y / 50.0)).r * 0.6
-          + texture2D(noise, vec2(vUv.x * 14.0 - time * 0.007, y / 18.0 + 0.3)).r * 0.4;
-        // thickest just under the city's foot, gone a little above it
-        float a = (1.0 - smoothstep(-10.0, ${MIST.Y1.toFixed(1)}, y)) * mix(0.6, 1.0, n);
-        // lit from below by the streets: brightest near the city's foot, in
-        // the colours of the lights above it (the city strip, much blurred)
-        float lit = exp(-abs(y + 6.0) / 14.0) * (0.55 + 0.9 * n);
-        vec3 city = vec3(0.5, 0.3, 0.55);
-        if (skyOn > 0.5) city = textureLod(sky, vec2(atan(vW.x, -vW.z) / 6.2831853 + 0.5, 0.3), 6.0).rgb * 1.6 + 0.08;
-        vec3 col = vec3(0.05, 0.035, 0.09) + city * lit * 0.32;
-        gl_FragColor = vec4(col * (1.0 + flash * 2.5), a * 0.94);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
+  const g = new THREE.Group();
+  const uni = { noise: { value: noise }, sky: { value: null }, skyOn: { value: 0 }, time: { value: 0 }, flash: { value: 0 } };
+  MIST_BANKS.forEach((k, i) => {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: uni,
+      transparent: true, depthWrite: false, side: THREE.BackSide,
+      vertexShader: `
+        varying vec2 vUv; varying vec3 vW;
+        void main() {
+          vUv = uv; vW = (modelMatrix * vec4(position, 1.0)).xyz;
+          gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+        }`,
+      fragmentShader: `
+        uniform sampler2D noise, sky; uniform float skyOn, time, flash;
+        varying vec2 vUv; varying vec3 vW;
+        const float TOP = ${k.top.toFixed(2)}, REACH = ${k.reach.toFixed(2)}, WRAP = ${k.wrap.toFixed(1)};
+        void main() {
+          float y = vW.y;
+          // two layers of the cloud noise drifting past each other, in wisps
+          float n = texture2D(noise, vec2(vUv.x * WRAP + time * 0.004, y / (REACH * 2.5))).r * 0.6
+            + texture2D(noise, vec2(vUv.x * WRAP * 1.6 - time * 0.007, y / (REACH * 1.2) + 0.3)).r * 0.4;
+          // the top rises and falls round the ring, and above it only the
+          // thickest wisps stay, thinning out with height
+          float edge = TOP + (texture2D(noise, vec2(vUv.x * WRAP * 1.2 + time * 0.002, 0.37)).r - 0.45) * REACH * 1.6;
+          float up = smoothstep(edge - REACH * 0.4, edge + REACH * 1.2, y);
+          float a = (1.0 - up) * mix(0.85, 1.1, n) + up * smoothstep(0.5 + up * 0.25, 0.8 + up * 0.15, n) * (1.0 - up) * 1.4;
+          // lit from below by the streets: brightest near the city's foot, in
+          // the colours of the lights above it (the city strip, much blurred)
+          float lit = exp(-abs(y + 6.0) / 14.0) * (0.55 + 0.9 * n);
+          vec3 city = vec3(0.5, 0.3, 0.55);
+          if (skyOn > 0.5) city = textureLod(sky, vec2(atan(vW.x, -vW.z) / 6.2831853 + 0.5, 0.3), 6.0).rgb * 1.6 + 0.08;
+          vec3 col = vec3(0.05, 0.035, 0.09) + city * lit * 0.32;
+          gl_FragColor = vec4(col * (1.0 + flash * 2.5), clamp(a * ${(k.dense || 0.95).toFixed(2)}, 0.0, 1.0));
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    const H = k.Y1 - k.Y0;
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(k.R, k.R, H, 64, 1, true), mat);
+    ring.position.y = k.Y0 + H / 2;
+    ring.scale.x = k.sx || 1;
+    // after the city strip (-1), before the transparent things on and round the roof; far bank first
+    ring.renderOrder = i ? -0.6 : -0.5;
+    ring.frustumCulled = false;
+    g.add(ring);
   });
-  const H = MIST.Y1 - MIST.Y0;
-  const ring = new THREE.Mesh(new THREE.CylinderGeometry(MIST.R, MIST.R, H, 64, 1, true), mat);
-  ring.position.y = MIST.Y0 + H / 2;
-  ring.renderOrder = -0.5;   // after the city strip (-1), before the transparent things on and round the roof
-  ring.frustumCulled = false;
-  ring.visible = false;
-  scene.add(ring);
-  return ring;
+  g.visible = false;
+  scene.add(g);
+  return { group: g, uniforms: uni };
 }
 
 // Steel with worn grey paint over rust (Poly Haven's Rusty Metal 04, CC0),
