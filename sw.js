@@ -1,5 +1,5 @@
 // Service worker: keeps the game playable with no connection (the CPU,
-// the tutorial, VR), so it can be installed as an app. Online matches still
+// the tutorial), so it can be installed as an app. Online matches still
 // need the network; the relay's WebSockets never come through here.
 //
 // Saved copy first (Rahul, 2026-12-13: "since everything is downloaded it
@@ -29,7 +29,6 @@ const SHELL = [
   'js/input.js',
   'js/achievements.js',
   'js/render.js',
-  'js/vr.js',
   'js/music.js',
   'js/net.js',
   'js/rating.js',

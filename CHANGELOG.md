@@ -22,6 +22,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.2.0 - 2026-12-22
+
+- Cardboard VR is gone, along with its settings and the second-phone swipe pad. Your camera is back to Chase if VR was picked.
+
 ## 1.1.2 - 2026-12-22
 
 - The rain in Rain 3D keeps a steady sound when the ball is hit or bounces.

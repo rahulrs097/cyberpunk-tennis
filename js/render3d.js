@@ -148,12 +148,11 @@ export function create3d(r, R) {
   function makeWet(on, now, r) {
     rain.visible = on;
     // Auto steps the graphics level down on a phone that can't keep up (and
-    // Smooth has no glow pass); here the rain thins with it, and Cardboard VR,
-    // drawing every frame twice, gets the least
-    const lite = !!r.vr || r.quality === 0;
+    // Smooth has no glow pass); here the rain thins with it
+    const lite = r.quality === 0;
     // (and in a match with the storm on, the rain only starts with the first winner's lightning)
     const pour = r.storm ? r.storm.pour : 1;
-    rain.geometry.setDrawRange(0, 2 * Math.round(RAIN_N * pour * (r.vr ? 0.35 : r.quality === 0 ? 0.45 : r.quality === 1 ? 0.7 : 1)));
+    rain.geometry.setDrawRange(0, 2 * Math.round(RAIN_N * pour * (r.quality === 0 ? 0.45 : r.quality === 1 ? 0.7 : 1)));
     if (on) rain.material.uniforms.time.value = (now / 1000) % 1000, rain.material.uniforms.cam.value.copy(cam.position);
     board.setWet(on);
     if (!baked) return;
@@ -212,7 +211,7 @@ export function create3d(r, R) {
   canvas.addEventListener('webglcontextrestored', refresh);
 
   let level = null, levelKey = '';
-  const key = (r) => `${r.quality}|${r.max}|${r.W}x${r.H}|${r.vr ? r.dpr : ''}`;
+  const key = (r) => `${r.quality}|${r.max}|${r.W}x${r.H}`;
   const self = {
     ready: true, canvas, refresh,
     // everything loaded, and drawn once out of sight (so the shaders are
@@ -226,9 +225,7 @@ export function create3d(r, R) {
         dpr: gl.getPixelRatio(), glow: level && level.bloom ? `glow aa${level.samples}` : 'no glow', bake: small ? '2k' : '4k' };
     },
     resize(r) {
-      // VR draws two eyes a frame on a phone, so never with glow; the
-      // sharpness follows the VR graphics setting (Smooth 1x, Sharp 1.5x)
-      level = r.vr ? { dpr: r.dpr, bloom: false } : LITE ? LEVELS[0] : r.max ? MAX : LEVELS[r.quality] || LEVELS[2];
+      level = LITE ? LEVELS[0] : r.max ? MAX : LEVELS[r.quality] || LEVELS[2];
       levelKey = key(r);
       const dpr = Math.min(level.dpr, window.devicePixelRatio || 1);
       gl.setPixelRatio(dpr);
@@ -539,7 +536,7 @@ function buildStorm(scene, cam, hash) {
       glow.material.opacity = e * 0.6;
       glow.visible = !!cur;
       wash.visible = e > 0.01;
-      wash.material.opacity = e * k * (r.vr ? 0.035 : 0.06);
+      wash.material.opacity = e * k * 0.06;
     },
   };
 }
@@ -1261,7 +1258,7 @@ function buildBall(scene) {
       }
       const dist = Math.max(0.4, ball.position.distanceTo(cp));
       // sized on screen as in the flat view (render.js ballSize): nearly true
-      // size in first person, twice life size in the chase view, true size in VR
+      // size in first person, twice life size in the chase view
       const sz = CT.ballSize(r, dist);
       ball.scale.setScalar((sz.rad * dist) / f);
       glow.position.copy(ball.position);
@@ -1286,7 +1283,7 @@ function buildBall(scene) {
         side.crossVectors(d, view).normalize();
         const fr = n > 1 ? k / (n - 1) : 0;
         const dd = Math.max(0.4, view.length());
-        const w = Math.max((r.vr ? 0.6 : 1.5) * dd / f, 0.08) * fr * 0.5 * (CT.trailWidth ? CT.trailWidth(r) : 1);
+        const w = Math.max(1.5 * dd / f, 0.08) * fr * 0.5 * (CT.trailWidth ? CT.trailWidth(r) : 1);
         tpos[i * 6] = a.x + side.x * w; tpos[i * 6 + 1] = a.y + side.y * w; tpos[i * 6 + 2] = a.z + side.z * w;
         tpos[i * 6 + 3] = a.x - side.x * w; tpos[i * 6 + 4] = a.y - side.y * w; tpos[i * 6 + 5] = a.z - side.z * w;
         // (the real ball leaves a faint motion streak, the neon one a bright tail)
