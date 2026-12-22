@@ -22,6 +22,11 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.1.1 - 2026-12-22
+
+- Online, when both players pick the same character, messages say "You" and
+  "Your opponent" instead of the character's name twice.
+
 ## 1.1.0 - 2026-12-22
 
 - What's new shows what changed in each update. Tap a notice like this one on

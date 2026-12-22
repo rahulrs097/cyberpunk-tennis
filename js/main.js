@@ -1026,8 +1026,19 @@
     achFreeAt = now + secs;
   }
 
+  // Who a player is in the point and end messages: a friend's own name, or
+  // the character's. Online both can play the same character, and "Octopus
+  // wins the point" would then say nothing, so it's You and Your opponent.
+  function callName(side) {
+    const opp = side !== me && net && net.opp && net.opp.name;
+    if (opp) return opp;
+    if (game.players[0].ch.id === game.players[1].ch.id) return side === me ? 'You' : 'Your opponent';
+    return game.players[side].ch.name;
+  }
+  // callName with its verb: says(side, 'wins') is "Octopus wins" or "You win"
+  const says = (side, verb) => { const n = callName(side); return n === 'You' && side === me ? 'You ' + verb.replace(/s$/, '') : n + ' ' + verb; };
+
   function onEvent(type, d) {
-    const names = game ? game.players.map((p) => p.ch.name) : ['', ''];
     track(type, d);
     if (type === 'point' && canSave) saveMatch();
     if (type === 'hit') {
@@ -1081,17 +1092,17 @@
       if (demo) {
         CT.stopGame(game);
         setGhost(null); setHint('');
-        showMsg(d.text, youWon ? 'Your point' : names[d.winner] + ' wins the point', youWon ? 'good' : 'bad');
+        showMsg(d.text, youWon ? 'Your point' : says(d.winner, 'wins') + ' the point', youWon ? 'good' : 'bad');
         realSfx(youWon ? 'won' : 'lost', d);
         stormPoint(d);
         const g = game;
         setTimeout(() => { if (game === g && !tut) demoOver(youWon); }, 1800);
         return;
       }
-      let sub = names[d.winner] + ' wins the point';
-      if (d.result === 'game') sub = names[d.winner] + ' takes the game';
-      if (d.result === 'set') sub = names[d.winner] + ' takes the set ' + (game ? CT.setScores(game.match, d.winner).slice(-2)[0].slice(0, 2).join('–') : '');
-      if (d.result === 'match') sub = names[d.winner] + ' wins the ' + FORMAT_PRIZE[d.format];
+      let sub = says(d.winner, 'wins') + ' the point';
+      if (d.result === 'game') sub = says(d.winner, 'takes') + ' the game';
+      if (d.result === 'set') sub = says(d.winner, 'takes') + ' the set ' + CT.setScores(game.match, d.winner).slice(-2)[0].slice(0, 2).join('–');
+      if (d.result === 'match') sub = says(d.winner, 'wins') + ' the ' + FORMAT_PRIZE[d.format];
       showMsg(d.text, sub, youWon ? 'good' : 'bad');
       const word = !youWon && (d.text === 'Ace' || d.text === 'Winner') ? BOARD_BEATEN : BOARD_WORDS[d.text];
       // a tip while the next point is set up, for a new player's first points
@@ -1197,17 +1208,16 @@
   function endMatch(winner) {
     if (net) { CT.Rating.settle(winner === me ? 1 : 0); net.rated = false; }
     const m = game.match;
-    const w = game.players[winner].ch.name;
     const score = CT.matchScoreText(m, winner), prize = FORMAT_PRIZE[CT.matchFormat(m)];
     markSeen();
     setGhost(null); setHint('');
-    $('endTitle').textContent = winner === me ? `You win the ${prize}` : `${w} wins the ${prize}`;
+    $('endTitle').textContent = winner === me ? `You win the ${prize}` : `${says(winner, 'wins')} the ${prize}`;
     $('end').classList.toggle('lost', winner !== me);
     $('endScore').textContent = score;
     // the match's numbers, you against them, as in pause and stats
     const t = lastTotals, tb = $('endStats');
     tb.hidden = !t;
-    if (t) vsTable(tb, (net && net.opp && net.opp.name) || game.players[1 - me].ch.name, matchStatRows(t, lastOppTotals));
+    if (t) vsTable(tb, callName(1 - me).replace('Your opponent', 'Opponent'), matchStatRows(t, lastOppTotals));
     const fresh = achNew.map((id) => CT.achievement(id).name);
     $('endNote').textContent = fresh.length ? 'Unlocked: ' + fresh.join(', ') : '';
     $('endNote').hidden = !fresh.length;
@@ -2488,7 +2498,7 @@
     paused = v;
     if (v) {
       // the score, and what Quit will do
-      const m = game.match, o = 1 - me, name = (side) => (side === me ? 'You' : (net && net.opp && net.opp.name) || game.players[side].ch.name);
+      const m = game.match, o = 1 - me, name = (side) => (side === me ? 'You' : callName(side));
       const pts = m.tiebreak || m.points[0] + m.points[1] ? ' · ' + CT.pointLabel(m, me) + '–' + CT.pointLabel(m, o) : '';
       const sc = CT.matchFormat(m) === 'tb' ? ' v ' : ' ' + CT.matchScoreText(m, me) + ' ', tbPts = CT.matchFormat(m) === 'tb' ? ' · Tiebreak' : '';
       $('pauseScore').textContent = tut && tut.practice ? `Practice: ${tut.practice.title} · ${tut.made} of ${tut.tried} made` : tut ? `Lesson ${tut.i + 1} of ${LESSONS.length}: ${LESSONS[tut.i].title}` : `${name(me)}${sc}${name(o)}${tbPts}${pts}`;
@@ -2498,7 +2508,7 @@
       pauseStatsLine = '';
       if (t) {
         const rows = matchStatRows(t, u);
-        vsTable($('pauseStats'), name(o), rows);
+        vsTable($('pauseStats'), name(o).replace('Your opponent', 'Opponent'), rows);
         // (the headset has room for one line: you–them)
         pauseStatsLine = rows.slice(0, 4).map(([k, a, b]) => k.replace('Unforced errors', 'Errors').replace('Points won', 'Points').toUpperCase() + ' ' + a + '–' + b).join(' · ');
       }
