@@ -2,18 +2,13 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.2.0";
+  CT.VERSION = "1.1.1";
   CT.NEWS = [
     {
-      "v": "1.2.0",
+      "v": "1.1.1",
       "date": "2026-12-22",
       "notes": [
-        "Swipe early and the ball flies long; swipe late and it drops into the net.",
-        "Topspin forgives a mistimed swipe more than a flat, fast shot.",
-        "Octopus stands further back and runs faster. Come to the net against him and he hits hard passing shots.",
-        "Philosopher is more creative as the CPU: more drop shots and short angles, and a change of spin and pace from ball to ball.",
-        "Chill, Club and Pro have been rebalanced.",
-        "Both phones stay better in step in online matches."
+        "Online, when both players pick the same character, messages say \"You\" and \"Your opponent\" instead of the character's name twice."
       ]
     },
     {
