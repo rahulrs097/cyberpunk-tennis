@@ -12,6 +12,13 @@
       ]
     },
     {
+      "v": "1.1.3",
+      "date": "2026-12-22",
+      "notes": [
+        "A ball that has stopped bouncing now rolls quietly, instead of making a long buzz of bounce sounds after a point or at the end of a match."
+      ]
+    },
+    {
       "v": "1.1.2",
       "date": "2026-12-22",
       "notes": [
