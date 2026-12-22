@@ -1086,6 +1086,10 @@
       score: inGame ? (m.tiebreak ? [m.points[side], m.points[o]] : [CT.pointLabel(m, side), CT.pointLabel(m, o)]) : null, totals, oppTotals });
   }
   function retireMatch(why) {
+    // a rated match left part way: whoever left loses it, unless it's left
+    // before the first point or the link dropped (nobody can tell whose fault)
+    const played = !!(tracker && tracker.state().totals.played);
+    if (net) CT.Rating.settle(!played || why === 'lost' ? null : why === 'opp' ? 1 : 0);
     if (tracker && game && !tut) retiredEntry(why, tracker.mode, game.players[me].ch.id, game.players[1 - me].ch.id, game.match, me, tracker.state().totals, oppTracker && oppTracker.state().totals);
     tracker = null; oppTracker = null;
   }
@@ -1151,6 +1155,7 @@
   }
 
   function endMatch(winner) {
+    if (net) { CT.Rating.settle(winner === me ? 1 : 0); net.rated = false; }
     const m = game.match;
     const w = game.players[winner].ch.name;
     const score = CT.matchScoreText(m, winner), prize = FORMAT_PRIZE[CT.matchFormat(m)];
@@ -1707,6 +1712,8 @@
     if (m.t === 'bye') { retireMatch('opp'); leaveOnline(false); showMenu('Your opponent left the match.'); return; }
     if (m.t === 'ping') { if (Number.isFinite(m.at)) send({ t: 'pong', at: m.at }); return; }
     if (m.t === 'pong') { if (net.lag && Number.isFinite(m.at)) net.lag.answered(m.at, performance.now()); return; }
+    // (the other phone's hidden rating, up to date each match: see rating.js)
+    if (net.quick && (m.t === 'hello' || m.t === 'start' || m.t === 'rematch')) net.oppRating = CT.Rating.clean(m.rating);
     if (net.role === 'host') {
       if (m.t === 'hello' && !net.started) {
         net.guestChar = CT.cleanChar(m.char);
@@ -1736,6 +1743,7 @@
         startPings();
         me = 1;
         meetOpponent(m.profile, start.p0);
+        rateStart();
         $('lobby').hidden = true;
         net.again = [false, false];
         beginMatch({ ...start, control: ['remote', 'human'], remote: true, format: 'tb' });
@@ -1763,6 +1771,15 @@
   // or shows any that come (Rahul, 2026-12-22, for Google Play's rules on
   // what players can show each other).
   const myProfile = () => (net.quick ? undefined : CT.Net.cleanProfile(profile));
+  // Quick matches are rated (rating.js), hidden from both players. A match
+  // against an old build that sends no rating isn't.
+  const myRating = () => (net.quick ? CT.Rating.mine() : undefined);
+  // (once a match: a start message can come twice)
+  function rateStart() {
+    if (!net.quick || !net.oppRating || net.rated) return;
+    net.rated = true;
+    CT.Rating.begin(net.oppRating.r);
+  }
 
   // The other player goes on the billboard in place of the tag and photo: a
   // friend's name (on the scoreboard too) and picture, or else the name of
@@ -1914,7 +1931,7 @@
     // keep knocking until the host answers
     const t0 = performance.now();
     const hello = () => {
-      send({ t: 'hello', char: humanChar, autoMove, profile: myProfile() });
+      send({ t: 'hello', char: humanChar, autoMove, profile: myProfile(), rating: myRating() });
       if (performance.now() - t0 < (quick ? QUICK_WAIT : 8000)) return;
       if (quick) quickMatch();
       else { clearInterval(net.timer); lobby('No answer from room ' + code + '. Check the code, and that your friend is still on the room screen.', '', true, { err: true }); $('codeInput').value = code; }
@@ -1960,7 +1977,8 @@
     // (and are a single tiebreak)
     const cfg = { p0: humanChar, p1: net.guestChar, timeScale: 1, control: ['human', 'remote'], autoMove: [autoMove, net.guestAuto], serveClock: SERVE_CLOCK,
       firstServer: (net.matches - 1) % 2, format: 'tb' };
-    send({ t: 'start', p0: cfg.p0, p1: cfg.p1, timeScale: cfg.timeScale, serveClock: cfg.serveClock, firstServer: cfg.firstServer, profile: myProfile() });
+    send({ t: 'start', p0: cfg.p0, p1: cfg.p1, timeScale: cfg.timeScale, serveClock: cfg.serveClock, firstServer: cfg.firstServer, profile: myProfile(), rating: myRating() });
+    rateStart();
     $('lobby').hidden = true;
     beginMatch(cfg);
   }
@@ -2138,7 +2156,7 @@
   function wantRematch(side) {
     if (!net || !net.again || !game || game.phase !== 'matchOver') return;
     net.again[side] = true;
-    if (side === me) { send({ t: 'rematch' }); $('rematch').textContent = 'Waiting for opponent…'; }
+    if (side === me) { send({ t: 'rematch', rating: myRating() }); $('rematch').textContent = 'Waiting for opponent…'; }
     else if (!net.again[me]) {
       const el = $('endNote'), was = el.hidden ? '' : el.textContent;
       el.textContent = (was ? was + ' · ' : '') + 'Opponent wants a rematch';
@@ -2687,6 +2705,8 @@
 
 
   function init() {
+    // (a rated quick match the app was closed in counts as lost: rating.js)
+    CT.Rating.settleLeftover();
     canvas.addEventListener('pointerdown', onDown, { passive: false });
     canvas.addEventListener('pointermove', onMove, { passive: false });
     canvas.addEventListener('pointerup', onUp, { passive: false });

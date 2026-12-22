@@ -16,7 +16,7 @@
 // its download began. BUILD_KEY goes in last, once every file is there, and
 // the newest cache that has it is the one the game opens from. So a download
 // cut off part way is never opened: the build before it carries on.
-const VERSION = 'ct-6';
+const VERSION = 'ct-7';
 const SHELL = [
   './',
   'privacy.html',
@@ -31,6 +31,7 @@ const SHELL = [
   'js/vr.js',
   'js/music.js',
   'js/net.js',
+  'js/rating.js',
   'js/main.js',
   'img/billboard.jpg',
   'fonts/tektur-latin-500-normal.woff2',
