@@ -22,10 +22,14 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
-## 1.1.3 - 2026-12-22
+## 1.1.4 - 2026-12-22
 
 - Philosopher as the CPU finishes points at the net with wide volleys and
   smashes, instead of patting the ball back.
+
+## 1.1.3 - 2026-12-22
+
+- A ball that has stopped bouncing now rolls quietly, instead of making a long buzz of bounce sounds after a point or at the end of a match.
 
 ## 1.1.2 - 2026-12-22
 

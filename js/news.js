@@ -2,13 +2,20 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.1.3";
+  CT.VERSION = "1.1.4";
   CT.NEWS = [
+    {
+      "v": "1.1.4",
+      "date": "2026-12-22",
+      "notes": [
+        "Philosopher as the CPU finishes points at the net with wide volleys and smashes, instead of patting the ball back."
+      ]
+    },
     {
       "v": "1.1.3",
       "date": "2026-12-22",
       "notes": [
-        "Philosopher as the CPU finishes points at the net with wide volleys and smashes, instead of patting the ball back."
+        "A ball that has stopped bouncing now rolls quietly, instead of making a long buzz of bounce sounds after a point or at the end of a match."
       ]
     },
     {

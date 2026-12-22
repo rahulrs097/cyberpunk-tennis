@@ -1605,3 +1605,14 @@ test('the distance each player runs in rallies is a match stat, and carries on a
   for (let i = 0; i < 60 * 60 * 30 && !r.match.over; i++) CT.updateGame(r, 1 / 60);
   [t, u].forEach((x, i) => assert.ok(Math.abs(x.state().totals.distance - r.players[i].run) < 1e-6, 'still matches after the resume'));
 });
+
+test('a dead ball stops bouncing and rolls (no endless bounce sounds)', () => {
+  const CT = loadEngine();
+  const b = { pos: { x: 0, y: 5, z: 1 }, vel: { x: 0, y: 1, z: 0 }, spin: 0, side: 0, active: true, inFlight: true };
+  let n = 0, lastAt = 0;
+  for (let i = 0; i < 240 * 10; i++) if (CT.stepBall(b, 1 / 240) === 'bounce') { n++; lastAt = i; }
+  assert.ok(n > 3 && n < 20, `bounced ${n} times`);
+  assert.ok(lastAt < 240 * 6, 'bounces end within 6 s');
+  assert.equal(b.pos.z, CT.PHYS.R);
+  assert.equal(b.vel.z, 0);
+});
