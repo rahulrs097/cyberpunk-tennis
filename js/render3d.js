@@ -100,7 +100,7 @@ export function create3d(r, R) {
   const mist = buildMist(scene, hash);
   const beams = buildBeams(scene, R.LAMPS);
   const splash = buildSplash(scene);
-  const wake = { vz: 0, z: 1, steps: [null, null] };   // what splashes: the ball's last fall, each player's last stride
+  const wake = { steps: [null, null] };   // what splashes: each player's last stride
   let baked = null, skyTex = null, wet = null;
   // Until the whole look has loaded (the baked rooftop, its cars, the city,
   // the scanned asphalt and rust) the view isn't shown: render.js draws a
@@ -161,7 +161,7 @@ export function create3d(r, R) {
     {
       const pour = r.storm ? r.storm.pour : 1;
       // the cones only at the higher graphics levels; the glint on the drops everywhere
-      beams.set(on && RAIN_FX.beams && !r.vr && r.quality > 0 && pour > 0.01, pour);
+      beams.set(on && RAIN_FX.beams && !r.vr && r.quality > 0 && pour > 0.01, pour, (now / 1000) % 1000);
       rain.material.uniforms.beams.value = on && RAIN_FX.beams ? 1 : 0;
     }
     if (skyTex) {
@@ -226,24 +226,16 @@ export function create3d(r, R) {
     u.ball.value.set(ball.mesh.position.x, ball.mesh.position.y, ball.mesh.position.z, ball.mesh.scale.x);
   }
 
-  // Rain 3D's splashes (not at the lowest graphics level or in VR): where the
-  // ball lands, and a stride's worth of drops under a running player
+  // Rain 3D's splashes (not at the lowest graphics level or in VR): a
+  // stride's worth of drops under a running player
   function splashes(r, g, now, human) {
     const on = !!r.wet && RAIN_FX.splash && !r.vr && r.quality > 0;
     splash.points.visible = on;
-    const t = (now / 1000) % 3600, b = g.ball;
+    const t = (now / 1000) % 3600;
     const u = splash.points.material.uniforms;
     u.time.value = t;
     u.px.value = r.cam.f * Math.min(level ? level.dpr : 1, window.devicePixelRatio || 1);
-    if (!on) { wake.vz = 0; wake.steps = [null, null]; return; }
-    if (b && b.active && b.vel) {
-      // a bounce: falling last frame, rising now, on the ground
-      if (wake.vz < -1 && b.vel.z > 0 && b.pos.z < 0.4 && wake.z < 0.6) {
-        const k = Math.min(1, -wake.vz / 9);
-        splash.throw(t, b.pos.x, b.pos.y, 12 + Math.round(14 * k), 1.2 + 2.2 * k, 0.5 + 0.9 * k, b.vel.x * 0.12, b.vel.y * 0.12);
-      }
-      wake.vz = b.vel.z; wake.z = b.pos.z;
-    } else wake.vz = 0;
+    if (!on) { wake.steps = [null, null]; return; }
     for (const p of g.players) {
       if (r.view === 'first' && p.side === human) continue;   // (not round your own feet, right under the camera)
       const s = wake.steps[p.side];
@@ -1706,31 +1698,37 @@ function lampBeams(LAMPS) {
   });
 }
 
-// Rain 3D's lamp beams: a faint cone of light under each lamp, where the
-// rain catches it (and the drops inside glint: buildRain). Brightest at the
-// lens, fading towards the ground and at the cone's edges.
+// Rain 3D's lamp beams: a cone of light under each lamp, where the rain
+// catches it: a soft haze and bright streaks of rain falling through it
+// (and the nearby drops glint too: buildRain). Brightest at the lens,
+// fading towards the ground and at the cone's edges.
 function buildBeams(scene, LAMPS) {
-  const g = new THREE.Group();
+  const g = new THREE.Group(), shared = { value: 0 };
   const H = 7.3, RB = 3.6;
   const geo = new THREE.CylinderGeometry(0.25, RB, H, 24, 8, true);
   geo.translate(0, -H / 2, 0);   // apex (the lens) at the origin
   for (const { pos, aim, col } of lampBeams(LAMPS)) {
     const mat = new THREE.ShaderMaterial({
-      uniforms: { col: { value: col.clone().multiplyScalar(/ffb04a/i.test(col.getHexString()) ? 1 : 0.8) }, amt: { value: 1 } },
+      uniforms: { col: { value: col.clone().multiplyScalar(/ffb04a/i.test(col.getHexString()) ? 1 : 0.8) }, amt: { value: 1 }, time: shared },
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
       vertexShader: `
-        varying float vH; varying float vEdge;
+        varying float vH; varying float vEdge; varying float vU;
         void main() {
-          vH = -position.y / ${H.toFixed(1)};
+          vH = -position.y / ${H.toFixed(1)}; vU = uv.x;
           vec4 w = modelMatrix * vec4(position, 1.0);
           vec3 n = normalize(mat3(modelMatrix) * normal);
           vEdge = abs(dot(n, normalize(cameraPosition - w.xyz)));
           gl_Position = projectionMatrix * viewMatrix * w;
         }`,
       fragmentShader: `
-        uniform vec3 col; uniform float amt; varying float vH; varying float vEdge;
+        uniform vec3 col; uniform float amt, time; varying float vH; varying float vEdge; varying float vU;
+        float h11(float p) { return fract(sin(p * 127.1) * 43758.5453); }
         void main() {
-          float a = pow(vEdge, 2.0) * (1.0 - vH) * (1.0 - vH) * smoothstep(0.0, 0.06, vH) * 0.05 * amt;
+          // rain falling through the light: thin dashes in columns round the cone
+          float c = floor(vU * 110.0), h = h11(c), fx = abs(fract(vU * 110.0) - 0.5);
+          float d = fract(vH * 4.0 - time * (2.2 + h) + h * 7.0);
+          float rain = smoothstep(0.0, 0.04, d) * smoothstep(0.3, 0.08, d) * smoothstep(0.5, 0.15, fx) * step(0.3, h);
+          float a = vEdge * (1.0 - vH) * (1.0 - vH) * smoothstep(0.0, 0.06, vH) * (0.08 + 0.6 * rain) * amt;
           gl_FragColor = vec4(col * a, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -1746,12 +1744,12 @@ function buildBeams(scene, LAMPS) {
   scene.add(g);
   return {
     group: g,
-    set(on, amt) { g.visible = on; if (on) for (const m of g.children) m.material.uniforms.amt.value = amt; },
+    set(on, amt, t) { g.visible = on; shared.value = t; if (on) for (const m of g.children) m.material.uniforms.amt.value = amt; },
   };
 }
 
-// Rain 3D's splashes: water kicked up where the ball bounces and under the
-// players' feet as they run. Drops fly on the GPU from where and when they
+// Rain 3D's splashes: water kicked up under the players' feet as they run
+// (Rahul didn't like them at the ball's bounce, by its landing ring). Drops fly on the GPU from where and when they
 // were thrown, so a splash costs only writing its few drops.
 const SPLASH_N = 192;
 function buildSplash(scene) {
@@ -1791,44 +1789,12 @@ function buildSplash(scene) {
   pts.renderOrder = 2;
   pts.visible = false;
   scene.add(pts);
-  // and a ring spreading on the water where each splash lands
-  const RN = 16, ringAt = new Float32Array(RN * 4).fill(-100);
-  const rg = new THREE.InstancedBufferGeometry();
-  rg.copy(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2));
-  rg.instanceCount = RN;
-  const aRing = new THREE.InstancedBufferAttribute(ringAt, 4);
-  aRing.setUsage(THREE.DynamicDrawUsage);
-  rg.setAttribute('ring', aRing);
-  const rings = new THREE.Mesh(rg, new THREE.ShaderMaterial({
-    uniforms: mat.uniforms,
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `
-      attribute vec4 ring; uniform float time; varying vec2 vQ; varying float vT;
-      void main() {
-        // ring = (x, z, when, size): spreads to its size in 0.6 s
-        vT = (time - ring.z) / 0.6;
-        float s = vT >= 0.0 && vT < 1.0 ? ring.w * (0.25 + 0.75 * sqrt(vT)) : 0.0;
-        vQ = position.xz;
-        gl_Position = projectionMatrix * viewMatrix * vec4(ring.x + position.x * s, 0.03, ring.y + position.z * s, 1.0);
-      }`,
-    fragmentShader: `
-      varying vec2 vQ; varying float vT;
-      void main() {
-        float d = length(vQ);
-        float a = exp(-pow((d - 0.8) / 0.09, 2.0)) * (1.0 - vT) * (1.0 - vT);
-        gl_FragColor = vec4(vec3(0.7, 0.8, 0.95) * a * 0.8, 1.0);
-      }`,
-  }));
-  rings.frustumCulled = false;
-  rings.renderOrder = 2;
-  pts.add(rings);   // (shown and hidden with the drops)
-  let nextRing = 0;
   let next = 0, seed = 5;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   return {
     points: pts,
     // a splash at game (x, y): n drops, up to `up` m/s high and `out` m/s
-    // outwards, pushed along (dx, dy) m/s (the ball's run, the player's step)
+    // outwards, pushed along (dx, dy) m/s (the player's step)
     throw(t, x, y, n, up, out, dx = 0, dy = 0) {
       const lo = next;
       for (let k = 0; k < n; k++) {
@@ -1839,10 +1805,6 @@ function buildSplash(scene) {
         vel.set([vv.x, vv.y, vv.z, 0.04 + rnd() * 0.05], i * 4);
         next = (next + 1) % N;
       }
-      const w0 = V(x, y, 0);
-      ringAt.set([w0.x, w0.z, t, 0.3 + 0.25 * up], nextRing * 4);
-      aRing.addUpdateRange(nextRing * 4, 4); aRing.needsUpdate = true;
-      nextRing = (nextRing + 1) % RN;
       // (only the drops just written go to the GPU)
       for (const at of [aFrom, aVel]) {
         if (next > lo) at.addUpdateRange(lo * 4, (next - lo) * 4);

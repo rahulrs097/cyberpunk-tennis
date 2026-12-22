@@ -26,8 +26,8 @@ makes a GitHub release from the same notes.
 
 - Rain 3D: reflections on the wet court are smooth streaks of light.
 - Rain 3D: mist hides the drop beyond the rooftop and drifts up over the city.
-- Rain 3D: water splashes up where the ball bounces and under running feet.
-- Rain 3D: rain glows as it falls through the lamps' light.
+- Rain 3D: water splashes up under running feet.
+- Rain 3D: rain shines as it falls through each lamp's light.
 
 ## 1.1.1 - 2026-12-22
 
