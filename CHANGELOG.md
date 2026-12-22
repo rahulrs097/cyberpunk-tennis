@@ -22,6 +22,11 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.1.3 - 2026-12-22
+
+- Philosopher as the CPU finishes points at the net with wide volleys and
+  smashes, instead of patting the ball back.
+
 ## 1.1.2 - 2026-12-22
 
 - The rain in Rain 3D keeps a steady sound when the ball is hit or bounces.
