@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cyberpunk Tennis</title>
 <meta name="theme-color" content="#05040c">
+<!-- Only the game's own files run or load here. It's a second wall behind the
+     checks on what other players' phones send (CT.cleanEvent and the rest):
+     markup that somehow got into the page still couldn't run a script. The
+     two inline scripts are let through by their hashes, so changing either
+     needs a new hash here (tests/page.test.js says what it should be). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-SZjqhw8Rcs70UstX2tVaCfN92kJaiRwq8ziKyK9XNjo=' 'sha256-4WvtBMb/s94Dh3dtB87giUJejATr4xQ4tNJZPO5qdGg='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data:; connect-src 'self' blob: wss://*.rahulrs097.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Only the loader (#boot) shows until main.js has set the menu up and drawn
      the first frame: the bare page (Club picked, empty portraits, no court)
      used to flash first and then jump, which looked like the app reloading.
@@ -456,7 +462,11 @@
   .vr-rows[hidden] { display: none; }
   .vr-rows > .lede { padding: 10px 14px; font-size: 13px; background: rgba(10, 8, 30, 0.6); border: 1px solid var(--line); border-top-width: 0; }
   .srow.profile-row { border-bottom-width: 0; }
-  .slist .profile { padding: 0 14px 12px; background: var(--panel); border: 1px solid var(--line); border-top-width: 0; }
+  .slist .profile { padding: 0 14px 8px; background: var(--panel); border: 1px solid var(--line); border-width: 0 1px; }
+  .slist .rules { margin: 0; padding: 0 14px 12px; background: var(--panel); border: 1px solid var(--line); border-top-width: 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+  .rules a { color: var(--cyan); }
+  .srow.link { text-decoration: none; padding-right: 20px; }
+  .srow.link::after { content: '›'; color: var(--cyan); font: 600 24px var(--ui); line-height: 1; }
   /* in Settings: a list, one row each, with a switch on the right */
   .seg.toggles.list { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--line); background: var(--panel); }
   .srow + .seg.toggles.list, .vr-rows + .seg.toggles.list { border-top-width: 0; }
@@ -714,13 +724,17 @@
       </div>
 
       <div class="shead">Online</div>
-      <!-- what the other player sees on the billboard -->
-      <div class="srow profile-row"><span>Name and picture<small>Shown on the billboard in an online match</small></span></div>
+      <!-- what a friend sees on the billboard (never a stranger in a quick match) -->
+      <div class="srow profile-row"><span>Name and picture<small>Shown to friends you play with a room code</small></span><div class="acts"><button id="picClear" hidden>Remove picture</button></div></div>
       <div class="profile">
         <button id="picBtn" aria-label="Your picture">+</button>
         <input id="nameInput" maxlength="16" autocomplete="nickname" spellcheck="false" placeholder="Your name" aria-label="Your name for online matches">
         <input type="file" id="picFile" accept="image/*" hidden>
       </div>
+      <p class="rules">By adding a name or picture you agree to the <a href="privacy.html#rules">rules</a>: nothing hateful, sexual, violent or illegal.</p>
+
+      <div class="shead">About</div>
+      <a class="srow link" href="privacy.html"><span>Privacy policy</span></a>
     </div>
     <button class="btn primary" id="settingsClose">Done</button>
   </div>
@@ -876,6 +890,8 @@
       <button data-zen aria-pressed="false">Zen</button>
       <button data-full aria-pressed="true">Full screen</button>
       <button id="camPause">Camera: <small>Chase</small></button>
+      <!-- (online, against a friend who has set either) -->
+      <button id="friendPill" aria-pressed="true" hidden>Friend's name and picture</button>
     </div>
     <div class="btns">
       <button class="btn primary" id="resume">Resume</button>

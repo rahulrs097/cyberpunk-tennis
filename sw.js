@@ -11,9 +11,10 @@
 // it asks for `update` below, which downloads the whole new build here
 // before the page reloads into it. VERSION only needs a change if the
 // list of files below does, to start a clean cache.
-const VERSION = 'ct-4';
+const VERSION = 'ct-5';
 const SHELL = [
   './',
+  'privacy.html',
   'manifest.webmanifest',
   'js/physics.js',
   'js/characters.js',
@@ -44,6 +45,8 @@ const SHELL = [
   'icons/icon-512.png',
   'icons/apple-touch-icon.png',
 ];
+// the game itself
+const HOME = new URL('./', self.registration.scope).href;
 const SHELL_URLS = new Set(SHELL.map((p) => new URL(p, self.registration.scope).href));
 // The 3D graphics level's files: not fetched at install (most never use
 // them), but kept once they have been, so 3D works offline after that.
@@ -56,7 +59,7 @@ self.addEventListener('install', (e) => {
     // half-way through is caught by the next check rather than missed)
     const v = await liveBuild();
     // the shell, and the 3D files already kept, so they all match
-    await refresh(cache, await keptUrls(cache));
+    await refresh(cache, await keptUrls());
     if (v) await cache.put(BUILD_KEY, buildResponse(v));
     await self.skipWaiting();
   })());
@@ -83,13 +86,14 @@ self.addEventListener('fetch', (e) => {
 
 async function savedFirst(req) {
   const cache = await caches.open(VERSION);
-  const nav = req.mode === 'navigate';
-  // the page is one file whatever its query (?ping, ?lag=200)
-  const key = nav ? new URL('./', self.registration.scope).href : req;
+  // The game is one page whatever its query (?ping, ?lag=200). Every other
+  // address is itself: opening the privacy policy used to open the game.
+  const url = stripSearch(req.url);
+  const key = url === HOME || url === HOME + 'index.html' ? HOME : req;
   const hit = await cache.match(key, { ignoreSearch: true });
   if (hit) return hit;
   const res = await fetch(req, { cache: 'no-cache' });
-  if (res.ok && (nav || SHELL_URLS.has(stripSearch(req.url)) || LAZY.test(new URL(req.url).pathname) || isAd(req.url))) await cache.put(key, res.clone());
+  if (res.ok && (key === HOME || SHELL_URLS.has(url) || LAZY.test(new URL(url).pathname) || isAd(url))) await cache.put(key, res.clone());
   return res;
 }
 
@@ -121,7 +125,7 @@ async function update(client, v) {
   const say = (m) => { if (client) client.postMessage(Object.assign({ t: 'update' }, m)); };
   try {
     const cache = await caches.open(VERSION);
-    await refresh(cache, await keptUrls(cache), (p) => say({ p }));
+    await refresh(cache, await keptUrls(), (p) => say({ p }));
     // (only now are the kept files the new build)
     if (v) await cache.put(BUILD_KEY, buildResponse(v));
     say({ p: 1, done: true });
@@ -130,10 +134,14 @@ async function update(client, v) {
   }
 }
 
-// the page's own files, and the 3D files this phone has used
-async function keptUrls(cache) {
-  const old = await cache.keys();
-  return [...SHELL_URLS, ...old.map((r) => r.url).filter((u) => LAZY.test(new URL(u).pathname) || isAd(u))];
+// the page's own files, and the 3D files and ads this phone has used (looked
+// for under every VERSION, as a new one starts out empty)
+async function keptUrls() {
+  const urls = new Set(SHELL_URLS);
+  for (const name of await caches.keys()) {
+    for (const r of await (await caches.open(name)).keys()) if (LAZY.test(new URL(r.url).pathname) || isAd(r.url)) urls.add(r.url);
+  }
+  return [...urls];
 }
 
 // Fetch these files afresh into the cache, four at a time, telling
@@ -157,6 +165,8 @@ async function refresh(cache, urls, progress) {
   let next = 0;
   const one = async (i) => {
     const res = await fetch(urls[i], { cache: 'no-cache' });
+    // (an ad or a 3D file that the new build no longer has: let it go)
+    if (res.status === 404 && !SHELL_URLS.has(urls[i])) { await cache.delete(urls[i]); got[i] = weight[i]; return; }
     if (!res.ok) throw new Error(urls[i] + ' ' + res.status);
     const len = +res.headers.get('content-length') || 0, parts = [];
     let n = 0;

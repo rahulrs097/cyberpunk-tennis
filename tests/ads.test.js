@@ -19,5 +19,5 @@ test('no ads folder means no ads', () => {
 test('the deploy writes the list and the service worker keeps ads for offline play', () => {
   const root = path.join(__dirname, '..');
   assert.match(fs.readFileSync(path.join(root, 'wrangler.toml'), 'utf8'), /\[build\]\s*\ncommand = "node tools\/ads-list.js"/);
-  assert.match(fs.readFileSync(path.join(root, 'sw.js'), 'utf8'), /isAd\(req\.url\)/);
+  assert.match(fs.readFileSync(path.join(root, 'sw.js'), 'utf8'), /isAd\(url\)/);
 });
