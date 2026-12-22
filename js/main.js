@@ -398,6 +398,8 @@
 
   // ---------------- sound ----------------
   let audio = null, master = null, muted = false;
+  // the rain's own way out, around the limiter (see ensureAudio)
+  let rainOut = null;
   try { muted = localStorage.getItem('ct.sfx') === '0'; } catch (e) { /* storage is optional */ }
   // recorded racket hits and bounces instead of made-up ones (Settings, on
   // unless turned off)
@@ -412,7 +414,14 @@
   const SFX_GAIN = 2.6;   // sound effects level
   function ensureAudio() {
     if (audio) return;
-    try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = null; }
+    // (?alat=balanced or ?alat=playback gives the audio a bigger buffer, a
+    // test switch for a phone whose sound still stutters: steadier, but the
+    // hits come a few ms later)
+    const lat = /[?&]alat=(balanced|playback)\b/.exec(location.search);
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      audio = lat ? new AC({ latencyHint: lat[1] }) : new AC();
+    } catch (e) { audio = null; }
     if (!audio) return;
     // Everything runs through a limiter so it can be loud without crackling.
     master = audio.createDynamicsCompressor();
@@ -420,7 +429,18 @@
     master.attack.value = 0.003; master.release.value = 0.15;
     const makeup = audio.createGain();
     makeup.gain.value = 1.4;
-    master.connect(makeup).connect(audio.destination);
+    // Rain 3D's rain skips the limiter: through it, every hit and bounce
+    // pulled the rain down by up to 5 dB for a moment, so it sounded jerky
+    // (Rahul). It meets the rest after the limiter, at the same level as
+    // before, and a last catch only acts on a peak near clipping.
+    const out = audio.createDynamicsCompressor();
+    out.threshold.value = -1; out.knee.value = 0; out.ratio.value = 20;
+    out.attack.value = 0.001; out.release.value = 0.1;
+    out.connect(audio.destination);
+    master.connect(makeup).connect(out);
+    rainOut = audio.createGain();
+    rainOut.gain.value = makeup.gain.value;
+    rainOut.connect(out);
     CT.Music.setOn(musicOn);
     CT.Music.start(audio, master);
     loadSamples();
@@ -460,14 +480,25 @@
     const c = renderer.cam;
     const z = p.z || 0;
     const d = Math.hypot(p.x - c.x, p.y - c.y, z - c.z);
-    const pn = audio.createPanner();
-    pn.panningModel = 'HRTF';
-    pn.distanceModel = 'linear'; pn.rolloffFactor = 0;
-    setXYZ(pn, p.x, p.y, z);
+    // (a few panners, each with its own air, taken in turn: a new HRTF
+    // panner and filter for every sound made the phone's audio stutter)
+    const k = panIdx++ % PAN_POOL;
+    let slot = panners[k];
+    if (!slot) {
+      const pn = audio.createPanner(), lp = audio.createBiquadFilter();
+      pn.panningModel = 'HRTF';
+      pn.distanceModel = 'linear'; pn.rolloffFactor = 0;
+      lp.type = 'lowpass';
+      pn.connect(lp).connect(master);
+      slot = panners[k] = { pn, lp };
+    }
+    setXYZ(slot.pn, p.x, p.y, z);
     const dist = CT.clamp((d - 2) / 22, 0, 1);
-    pn.connect(distBus(t, dist));
-    return { dest: pn, dist };
+    slot.lp.frequency.setValueAtTime(7500 - dist * 4500, t);
+    return { dest: slot.pn, dist };
   }
+  const PAN_POOL = 4, panners = [];
+  let panIdx = 0;
   // the listener rides on the camera: your head in VR, the eyes in first person
   function placeListener() {
     if (!audio || !spatialOn() || !renderer.cam.F) return;
@@ -596,7 +627,7 @@
       rainAsked = true;
       rainGain = audio.createGain();
       rainGain.gain.value = 0;
-      rainGain.connect(master);
+      rainGain.connect(rainOut);
       fetch(RAIN_URL).then((r) => r.arrayBuffer())
         .then((ab) => new Promise((ok, no) => audio.decodeAudioData(ab, ok, no)))
         .then((buf) => {
@@ -642,10 +673,17 @@
     o.start(t); o.stop(t + dur + 0.02);
   }
   // a lowpass for distance, feeding the limiter
+  // (made once per step of distance and kept: fewer new nodes per sound,
+  // which keeps the audio, the rain above all, from stuttering on a phone)
+  const DIST_STEPS = 8, distBuses = [];
   function distBus(t, dist) {
-    const lp = audio.createBiquadFilter();
-    lp.type = 'lowpass'; lp.frequency.value = 7500 - dist * 4500;
-    lp.connect(master);
+    const i = Math.round(CT.clamp(dist, 0, 1) * DIST_STEPS);
+    let lp = distBuses[i];
+    if (!lp) {
+      lp = distBuses[i] = audio.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = 7500 - (i / DIST_STEPS) * 4500;
+      lp.connect(master);
+    }
     return lp;
   }
   function distFrom(y) {
