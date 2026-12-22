@@ -277,6 +277,38 @@ test('a late swing goes into the net and an early one flies long, always by the 
   assert.deepEqual(mistimed(CT, 1.5, { paces: [1], landXs: [0] }), late, 'nothing about it is random');
 });
 
+// how the CPU (side 1) answers a ball it has time for, with side 0 standing
+// at `oppY` on their own half: the shots it picks over many tries
+function cpuAnswers(CT, id, y, oppX, oppY, n = 120) {
+  const shots = [];
+  for (let i = 0; i < n; i++) {
+    const g = CT.createGame({ p0: id === 'octopus' ? 'philosopher' : 'octopus', p1: id, ...levelOpts(CT, 'pro'), control: ['human', 'cpu'] });
+    const [o, c] = g.players;
+    Object.assign(o, { x: oppX, y: oppY, moving: false });
+    Object.assign(c, { x: 0, y, plan: { slack: 0.5 } });
+    Object.assign(g.ball, { pos: { x: -0.7, y: y - 0.35, z: 1 }, vel: { x: 0, y: 12, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 0 });
+    g.phase = 'rally';
+    CT._cpuHit(g, c);
+    const fl = CT.flight(g.ball.pos, g.ball.vel, g.ball.spin, g.ball.side);
+    shots.push({ x: fl.land.x, y: fl.land.y, kmh: Math.hypot(g.ball.vel.x, g.ball.vel.y) * 3.6, readAt: o.reactUntil });
+  }
+  return shots;
+}
+
+test('the CPU Philosopher drops it short on a deep opponent far more than Octopus', () => {
+  const CT = loadEngine(4);
+  const drops = (id) => cpuAnswers(CT, id, 12, 0, -14.4).filter((s) => Math.abs(s.y) < 5).length;
+  const ph = drops('philosopher'), oc = drops('octopus');
+  assert.ok(ph > 20 && ph > oc * 3, `Philosopher ${ph}, Octopus ${oc} of 120`);
+});
+
+test('the CPU Octopus passes a net player hard and wide', () => {
+  const CT = loadEngine(4);
+  const hard = (id) => cpuAnswers(CT, id, 14, 0, -3.2).filter((s) => s.kmh > 85 && Math.abs(s.x) > 2.8).length;
+  const oc = hard('octopus');
+  assert.ok(oc > 60, `${oc} of 120 were hard and wide`);
+});
+
 test('a falling ball makes mistiming worse and a rising one milder', () => {
   const CT = loadEngine(), one = { ids: ['philosopher'], paces: [1], landXs: [0] };
   const drop = (vz) => mistimed(CT, 0, { ...one, vz }).up[0] - mistimed(CT, 1, { ...one, vz }).up[0];

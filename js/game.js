@@ -706,7 +706,7 @@
     // (returners split-step as the server swings, so they react faster)
     // (Philosopher reads the ball a little quicker than Octopus: ch.react)
     if (autoMoves(g, other.side)) {
-      other.reactUntil = g.time + (b.isServe ? 0.08 : (g.control[other.side] === 'cpu' ? g.cpuReact : REACT) + (other.ch.react || 0));
+      other.reactUntil = g.time + (b.isServe ? 0.08 : (g.control[other.side] === 'cpu' ? g.cpuReact : REACT) + (other.ch.react || 0)) + (shot.hide || 0);
       cpuPlan(g, other);
     }
     if (autoMoves(g, p.side)) cpuRecover(g, p);
@@ -1005,7 +1005,8 @@
         // (not a moonball out deep: that's taken lower, on the rise)
         else if (bounced && z >= POWER_Z + 0.1 && -fwd * py < 10) q += 1.0 + 0.5 * (z - POWER_Z);
         q -= Math.max(0, -fwd * py - ch.home) * 0.25;   // don't drift too far back
-        q += ch.tactics.late * t + (wing === 'fh' ? ch.tactics.fhPref : 0);
+        // (as the CPU he may take it earlier, to rush you: `early`)
+        q += (ch.tactics.late - (g.control[c.side] === 'cpu' ? ch.tactics.early : 0)) * t + (wing === 'fh' ? ch.tactics.fhPref : 0);
         // in a tutorial drill, automove sets the player up on the lesson's
         // wing (Octopus would otherwise take a forehand feed on his backhand)
         if (g.drill && c.side === 0 && g.drill.cur && wing === g.drill.cur) q += 3;
@@ -1117,17 +1118,31 @@
     const sc = g.scout[opp.side];
     // someone who keeps coming in gets lobbed more
     const netRate = sc.points > 4 ? sc.net / sc.points : 0;
-    let tx, lob = false, depth = g.cpuDepth, touch = false;
+    let tx, lob = false, depth = g.cpuDepth, touch = false, pass = false;
     if (oppAtNet) {
       // they're at the net: lob over them or pass them
       if (Math.random() < T.lob + smart * netRate * 0.4) { lob = true; tx = rand(-1.5, 1.5); }
-      else { tx = away * edge * rand(0.75, 1); pace = Math.max(pace, 0.7); }
-    } else if (oppDeep && fromNet < 11.5 && slack > 0.3 && b.pos.z > 0.6 && Math.random() < T.drop * (0.4 + smart)) {
-      // they're camped deep and this ball can be taken inside the court: drop it short
+      else if (T.pass && b.pos.z > 0.3) {
+        // a real passer: hard and flat, into whichever gap will be bigger by
+        // the time the ball gets level with them
+        pass = true; spinDir = 1; pace = T.pass * g.cpuPace * (b.pos.z < 0.5 ? 0.7 : 1);
+        const ahead = opp.x + (opp.moving ? opp.dirX * 0.8 : 0);
+        const gap = (x) => Math.abs(c.x + (x - c.x) * (opp.y - c.y) / (fwd * COURT.HL * 0.85 - c.y) - ahead);
+        const line = edge * rand(0.92, 1);
+        tx = gap(line) > gap(-line) ? line : -line;
+      } else { tx = away * edge * rand(0.75, 1); pace = Math.max(pace, 0.7); }
+    } else if (oppDeep && fromNet < T.dropFrom && slack > 0.3 && b.pos.z > 0.6 && Math.random() < T.drop * (0.4 + smart)) {
+      // they're camped deep and this ball is close enough in: drop it short
       touch = true; depth = 0.12; pace = 0.15; spinDir = -1; tx = away * rand(0.5, 2);
     } else if (Math.abs(c.x) > 2.2 && slack > 0.25 && b.pos.z > 0.5 && Math.random() < T.angle * (0.4 + smart)) {
       // pulled wide: answer with a short cross-court angle
       touch = true; depth = 0.55; tx = -Math.sign(c.x) * edge;
+    } else if (c.pattern === 'mix' && c.shotN > 0 && Math.random() < 0.7) {
+      // never the same ball twice: a low slice, then a hard flat one, then a
+      // high heavy one, moving it about
+      const k = c.shotN % 3;
+      if (k === 1) { spinDir = -1; pace = T.pace[0]; } else { spinDir = 1; pace = k === 2 ? T.pace[1] * g.cpuPace : pace; }
+      tx = (k === 2 ? away : -(Math.sign(c.lastTx) || -weakSide)) * edge * rand(0.6, 0.85);
     } else if (Math.abs(opp.x) > (oppTired ? 1 : 1.8) && Math.random() < T.openCourt + (oppTired ? 0.3 : 0)) {
       tx = away * edge * rand(0.7, 1);            // into the open court
     } else if (c.pattern === 'pressure') {
@@ -1155,26 +1170,26 @@
     // so a player lobbing every ball used to wear the CPU out.
     const highDeep = b.bounces > 0 && b.pos.z > POWER_Z + 0.1 && fromNet > 10;
     let punish = false;
-    if (highDeep && !lob && !touch) {
+    if (highDeep && !lob && !touch && !pass) {
       if (Math.random() < g.cpuSmart) { punish = true; pace = Math.max(pace, T.pace[1] * g.cpuPace); tx = away * edge * rand(0.6, 0.75) * (0.6 + 0.4 * g.cpuSmart); }
       else pace = Math.min(pace, T.pace[0]);
     }
     // an easy ball with plenty of time: go for it, away from them
-    let goFor = !lob && !touch && !highDeep && slack > 0.6 && b.pos.z > 0.8;
+    let goFor = !lob && !touch && !pass && !highDeep && slack > 0.6 && b.pos.z > 0.8;
     if (goFor) { pace = Math.max(pace, T.pace[1] * g.cpuPace); tx = away * edge * 0.85; }
     // Stronger levels also finish points: a ball with time to set up, or an
     // opponent pulled out of position, gets hit near the line away from them.
     const attack = g.cpuAttack * T.attack * (Math.abs(opp.x) > 1.8 ? 1.5 : 1) * (1 + 0.3 * mood);
-    if (!lob && !touch && !goFor && !highDeep && slack > 0.3 && b.pos.z > 0.6 && Math.random() < attack) {
+    if (!lob && !touch && !pass && !goFor && !highDeep && slack > 0.3 && b.pos.z > 0.6 && Math.random() < attack) {
       goFor = true;
       pace = Math.max(pace, Math.min(1, T.pace[1] + 0.15));
       tx = away * edge * rand(0.75, 0.9);
     }
     // well ahead: a bit more margin
-    if (!goFor && !touch && !highDeep) tx *= T.safe * (1 + 0.1 * Math.min(0, mood));
-    if (slack < 0.2 && !lob) tx *= 0.5;           // stretched: play it back through the middle
+    if (!goFor && !touch && !pass && !highDeep) tx *= T.safe * (1 + 0.1 * Math.min(0, mood));
+    if (slack < 0.2 && !lob && !pass) tx *= 0.5;           // stretched: play it back through the middle
     // A short ball with time to spare: hit an approach and follow it in.
-    const approach = !lob && !touch && T.approach > 0 && fromNet < 11 && slack > 0.15 + APPROACH_SLACK * smart && b.pos.z > 0.6 &&
+    const approach = !lob && !touch && !pass && T.approach > 0 && fromNet < 11 && slack > 0.15 + APPROACH_SLACK * smart && b.pos.z > 0.6 &&
       Math.random() < T.approach;
     if (approach) { pace = Math.max(pace, 0.75); tx = (Math.random() < 0.5 ? weakSide : away) * edge * 0.85; spinDir = 1; depth = 1; }
     const curve = touch ? 0 : rand(-0.25, 0.25);
@@ -1182,7 +1197,7 @@
     let input = null;
     for (let i = 0; i < 6; i++) {
       // the CPU plays with a safe margin over the net
-      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve, lob, clear: 0.8, depth, roll: highDeep, memo: {} };
+      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: pass ? 0.35 : 0.8, depth, roll: highDeep, steady: pass ? T.passErr : 1, pass, memo: {} };
       const lands = (err) => {
         const shot = computeShot(g, c, input, err);
         const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side), land = fl.land;
@@ -1195,12 +1210,13 @@
       // easier it is, the more of its own error the CPU allows for, so it
       // can't be beaten by feeding it soft balls and waiting for a miss.
       // And a smart CPU plays within itself when it's tired.
-      const guard = Math.max(goFor || punish || approach ? 0.4 + 0.3 * smart : 0, cpuEase(g, c) * (0.7 + 0.3 * smart),
+      const guard = Math.max(goFor || punish || approach || pass ? 0.4 + 0.3 * smart : 0, cpuEase(g, c) * (0.7 + 0.3 * smart),
         smart * (1 - staminaF(c)));
-      const e = guard * cpuTimingError(g, c, wing, pace);
+      const e = guard * input.steady * cpuTimingError(g, c, wing, pace);
       if (lands(0) && (!e || (lands(e) && lands(-e)))) break;
-      pace = Math.max(0.15, pace - 0.12);
-      tx *= 0.7;
+      // (a pass is no use through the middle: give up pace before width)
+      pace = Math.max(0.15, pace - (pass ? 0.08 : 0.12));
+      tx *= pass ? 0.94 : 0.7;
     }
     c.shotN++;
     c.lastTx = tx;
@@ -1302,7 +1318,7 @@
     // Mistiming goes both ways: a late forehand is pushed to the hitter's
     // right and an early one pulled across to the left (the other way round
     // on the backhand). Always late, every rally ball drifted back down the line.
-    const err = cpuTimingError(g, c, wing, input.pace) * (Math.random() < CPU_EARLY ? -1 : 1);
+    const err = cpuTimingError(g, c, wing, input.pace) * input.steady * (Math.random() < CPU_EARLY ? -1 : 1);
     let shot = computeShot(g, c, input, err);
     const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side);
     const goesIn = fl.netClear > 0 && c.fwd * fl.land.y > 0 && CT.inSingles(fl.land.x, fl.land.y);
@@ -1310,6 +1326,8 @@
     if (r < 0.15) {
       shot = computeShot(g, c, { ...input, memo: undefined, depth: 0.45, pace: input.pace * 0.6, landX: input.landX * 0.3 }, err * 0.3);
     }
+    // a good passer holds the shot, so the net player reads it later
+    if (input.pass) { shot.hide = c.ch.tactics.passHide * g.cpuSmart; }
     applyShot(g, c, shot);
   }
 
@@ -1836,7 +1854,7 @@
   CT.CPU_LEVELS = {
     chill: { timeScale: 0.9, err: 1.15, errFast: 0.75, react: 0.36, cover: 0.1, speed: 0.8, pace: 1, depth: 1, attack: 0, smart: 0.15 },
     club: { timeScale: 1, err: 1.05, errFast: 0.55, react: 0.26, cover: 0.2, speed: 0.9, pace: 1, depth: 1, attack: 0.15, smart: 0.55 },
-    pro: { timeScale: 1, err: 0.95, errFast: 0.48, react: 0.14, cover: 0.38, speed: 1, pace: 1, depth: 1, attack: 0.3, smart: 1 },
+    pro: { timeScale: 1, err: 0.9, errFast: 0.48, react: 0.14, cover: 0.38, speed: 1, pace: 1, depth: 1, attack: 0.3, smart: 1 },
   };
   CT.levelOpts = (level) => {
     const L = CT.CPU_LEVELS[level];
@@ -1854,7 +1872,8 @@
   CT.viewBall = viewBall;
   CT.cancelPrediction = cancelPrediction;
   CT.createGame = createGame;
-  CT._computeShot = computeShot;   // for tests
+  CT._computeShot = computeShot;
+  CT._cpuHit = cpuHit;   // for tests
   CT._applyShot = applyShot;
   CT._netCover = netCover;
   CT._cpuRecover = cpuRecover;
