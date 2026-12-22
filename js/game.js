@@ -7,6 +7,8 @@
   const CT = (window.CT = window.CT || {});
   const { COURT, PHYS, clamp, lerp } = CT;
 
+  const FINISH_ERR = 0.6;       // share of its usual mistiming on a volley or smash the CPU means to finish with (a punch, not a full swing)
+  const RUSHED = 18, BLOCK = 0.2;   // a volleyer can't do much with a ball coming faster than this (m/s), least of all a low one: how often it still tries to finish
   const POWER_Z = 1.3;          // balls above this can be hit as power shots
   const CONTACT_AHEAD = 0.35;   // ideal contact point in front of the body
   const OUTER = 2.5;            // a swipe more than this many windows off whiffs
@@ -1152,15 +1154,34 @@
     if (!goFor && !touch && !highDeep) tx *= T.safe * (1 + 0.1 * Math.min(0, mood));
     if (slack < 0.2 && !lob) tx *= 0.5;           // stretched: play it back through the middle
     // A short ball with time to spare: hit an approach and follow it in.
-    const approach = !lob && !touch && T.approach > 0 && fromNet < 11 && slack > 0.15 + APPROACH_SLACK * smart && b.pos.z > 0.6 &&
+    let approach = !lob && !touch && T.approach > 0 && fromNet < 11 && slack > 0.15 + APPROACH_SLACK * smart && b.pos.z > 0.6 &&
       Math.random() < T.approach;
     if (approach) { pace = Math.max(pace, 0.75); tx = (Math.random() < 0.5 ? weakSide : away) * edge * 0.85; spinDir = 1; depth = 1; }
-    const curve = touch ? 0 : rand(-0.25, 0.25);
+    // At the net with a ball out of the air: finish the point (T.finish)
+    // instead of keeping it in play. There's never much time up there, so
+    // without this it counts as rushed and pats everything back near the
+    // middle. Firm and right out wide beats anyone off the middle, and drags
+    // someone in the middle wide enough for the next one. Now and then a low
+    // one is dropped dead over the net. A hard, low one is mostly blocked back.
+    const finish = T.finish > 0 && b.bounces === 0 && fromNet < NET_COMMIT && !oppAtNet && !lob &&
+      Math.random() < T.finish * (0.4 + 0.6 * smart) * lerp(1, BLOCK, clamp((Math.hypot(b.vel.x, b.vel.y) - RUSHED) / 5, 0, 1) * (b.pos.z < POWER_Z ? 1 : 0.4));
+    if (finish) {
+      // behind someone on the run, else away from them; someone standing in
+      // the middle has to guess
+      const to = opp.moving && Math.abs(opp.dirX) > 0.6 && opp.v > 2.5 && Math.random() < 0.35 ? -Math.sign(opp.dirX)
+        : Math.abs(opp.x) < 0.7 ? (Math.random() < 0.5 ? -1 : 1) : away;
+      touch = approach = false; spinDir = 1; tx = to * edge * rand(0.95, 1);
+      if (b.pos.z >= c.ch.overheadZ) { pace = 1; depth = rand(0.5, 0.9); }
+      else if (b.pos.z >= POWER_Z) { pace = 1; depth = rand(0.5, 0.8); }
+      else if (oppDeep && Math.random() < 0.2) { touch = true; pace = 0.1; depth = 0.02; spinDir = -1; tx = to * edge * rand(0.4, 0.8); }
+      else { pace = rand(0.75, 1); depth = rand(0.35, 0.8); }
+    }
+    const curve = touch || finish ? 0 : rand(-0.25, 0.25);
     const wing = (b.pos.x - c.x) * fwd >= -0.05 ? 'fh' : 'bh';
     let input = null;
     for (let i = 0; i < 6; i++) {
       // the CPU plays with a safe margin over the net
-      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve, lob, clear: 0.4, depth, roll: highDeep, memo: {} };
+      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve, lob, clear: finish ? 0.35 : 0.4, depth, roll: highDeep, steady: finish ? FINISH_ERR : 1, memo: {} };
       const lands = (err) => {
         const shot = computeShot(g, c, input, err);
         const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side), land = fl.land;
@@ -1173,12 +1194,13 @@
       // easier it is, the more of its own error the CPU allows for, so it
       // can't be beaten by feeding it soft balls and waiting for a miss.
       // And a smart CPU plays within itself when it's tired.
-      const guard = Math.max(goFor || punish || approach ? 0.4 + 0.3 * smart : 0, cpuEase(g, c) * (0.7 + 0.3 * smart),
+      const guard = Math.max(goFor || punish || approach || finish ? 0.4 + 0.3 * smart : 0, cpuEase(g, c) * (0.7 + 0.3 * smart),
         smart * (1 - staminaF(c)));
-      const e = guard * cpuTimingError(g, c, wing, pace);
+      const e = guard * input.steady * cpuTimingError(g, c, wing, pace);
       if (lands(0) && (!e || (lands(e) && lands(-e)))) break;
-      pace = Math.max(0.15, pace - 0.12);
-      tx *= 0.7;
+      // (a put-away is no use through the middle: give up pace before width)
+      pace = Math.max(finish && touch ? 0 : 0.15, pace - (finish ? 0.08 : 0.12));
+      tx *= finish ? 0.94 : 0.7;
     }
     c.shotN++;
     c.lastTx = tx;
@@ -1280,7 +1302,7 @@
     // Mistiming goes both ways: a late forehand is pushed to the hitter's
     // right and an early one pulled across to the left (the other way round
     // on the backhand). Always late, every rally ball drifted back down the line.
-    const err = cpuTimingError(g, c, wing, input.pace) * (Math.random() < CPU_EARLY ? -1 : 1);
+    const err = cpuTimingError(g, c, wing, input.pace) * input.steady * (Math.random() < CPU_EARLY ? -1 : 1);
     let shot = computeShot(g, c, input, err);
     const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side);
     const goesIn = fl.netClear > 0 && c.fwd * fl.land.y > 0 && CT.inSingles(fl.land.x, fl.land.y);
@@ -1842,6 +1864,7 @@
   CT.createGame = createGame;
   CT._computeShot = computeShot;   // for tests
   CT._applyShot = applyShot;
+  CT._computeShot = computeShot;
   CT._netCover = netCover;
   CT._cpuRecover = cpuRecover;
   CT._cpuPlan = cpuPlan;
