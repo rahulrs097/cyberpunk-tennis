@@ -22,6 +22,15 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.1.2 - 2026-12-22
+
+- Rain 3D: puddles now mirror the sky, the stars and the lamps instead of
+  looking like black holes.
+- Rain 3D: reflections on the wet court are smooth streaks of light.
+- Rain 3D: mist rises over the city's streets beyond the rooftop.
+- Rain 3D: water splashes up where the ball bounces and under running feet.
+- Rain 3D: rain glows as it falls through the lamps' light.
+
 ## 1.1.1 - 2026-12-22
 
 - Online, when both players pick the same character, messages say "You" and

@@ -2,8 +2,19 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.1.1";
+  CT.VERSION = "1.1.2";
   CT.NEWS = [
+    {
+      "v": "1.1.2",
+      "date": "2026-12-22",
+      "notes": [
+        "Rain 3D: puddles now mirror the sky, the stars and the lamps instead of looking like black holes.",
+        "Rain 3D: reflections on the wet court are smooth streaks of light.",
+        "Rain 3D: mist rises over the city's streets beyond the rooftop.",
+        "Rain 3D: water splashes up where the ball bounces and under running feet.",
+        "Rain 3D: rain glows as it falls through the lamps' light."
+      ]
+    },
     {
       "v": "1.1.1",
       "date": "2026-12-22",

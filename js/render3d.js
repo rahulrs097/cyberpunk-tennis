@@ -32,6 +32,13 @@ const LITE = /[?&]3d=lite\b/.test(location.search);
 // small: 2048 px baked textures.
 const LEVELS = [{ dpr: 1, bloom: false, small: true }, { dpr: 1, bloom: true, samples: 4, small: true }, { dpr: 1.25, bloom: true, samples: 2 }];
 const MAX = { dpr: 2, bloom: true, samples: 4 };
+// Rain 3D's extras, each of which ?rainoff= turns off (comma separated, to
+// find what costs a phone its frame rate): puddles (lit by the lamps and
+// the sky's glow), streaks (smooth reflections stretched towards you),
+// mist (over the city's foot), splash (water kicked up by the ball and the
+// players' feet), beams (rain lit in the lamps' light). ?rainoff=all: none.
+const RAIN_OFF = ((/[?&]rainoff=([\w,]+)/.exec(location.search) || [])[1] || '').split(',');
+const RAIN_FX = Object.fromEntries(['puddles', 'streaks', 'mist', 'splash', 'beams'].map((k) => [k, !RAIN_OFF.includes(k) && !RAIN_OFF.includes('all')]));
 // ?3d=plain: the simple lit scenery instead of the baked rooftop
 const PLAIN = /[?&]3d=plain\b/.test(location.search);
 // The baked rooftop (made in Blender: art/rooftop-bake/). Its light is in
@@ -90,7 +97,11 @@ export function create3d(r, R) {
   buildLampGlows(scene, R.LAMPS);
   // the Rain 3D theme (r.wet): falling rain, and the baked ground and lines
   // swapped for wet ones once the bake has loaded
-  const rain = buildRain(scene);
+  const rain = buildRain(scene, R.LAMPS);
+  const mist = buildMist(scene, hash);
+  const beams = buildBeams(scene, R.LAMPS);
+  const splash = buildSplash(scene);
+  const wake = { vz: 0, z: 1, steps: [null, null] };   // what splashes: the ball's last fall, each player's last stride
   let baked = null, skyTex = null, wet = null;
   // Until the whole look has loaded (the baked rooftop, its cars, the city,
   // the scanned asphalt and rust) the view isn't shown: render.js draws a
@@ -147,6 +158,18 @@ export function create3d(r, R) {
   const look = {};
   function makeWet(on, now, r) {
     rain.visible = on;
+    mist.visible = on && RAIN_FX.mist;
+    {
+      const pour = r.storm ? r.storm.pour : 1;
+      // the cones only at the higher graphics levels; the glint on the drops everywhere
+      beams.set(on && RAIN_FX.beams && !r.vr && r.quality > 0 && pour > 0.01, pour);
+      rain.material.uniforms.beams.value = on && RAIN_FX.beams ? 1 : 0;
+    }
+    if (mist.visible) {
+      const mu = mist.material.uniforms;
+      mu.time.value = (now / 1000) % 10000;
+      mu.sky.value = skyTex; mu.skyOn.value = skyTex ? 1 : 0;
+    }
     // Auto steps the graphics level down on a phone that can't keep up (and
     // Smooth has no glow pass); here the rain thins with it, and Cardboard VR,
     // drawing every frame twice, gets the least
@@ -199,6 +222,38 @@ export function create3d(r, R) {
     u.ball.value.set(ball.mesh.position.x, ball.mesh.position.y, ball.mesh.position.z, ball.mesh.scale.x);
   }
 
+  // Rain 3D's splashes (not at the lowest graphics level or in VR): where the
+  // ball lands, and a stride's worth of drops under a running player
+  function splashes(r, g, now, human) {
+    const on = !!r.wet && RAIN_FX.splash && !r.vr && r.quality > 0;
+    splash.points.visible = on;
+    const t = (now / 1000) % 3600, b = g.ball;
+    const u = splash.points.material.uniforms;
+    u.time.value = t;
+    u.px.value = r.cam.f * Math.min(level ? level.dpr : 1, window.devicePixelRatio || 1);
+    if (!on) { wake.vz = 0; wake.steps = [null, null]; return; }
+    if (b && b.active && b.vel) {
+      // a bounce: falling last frame, rising now, on the ground
+      if (wake.vz < -1 && b.vel.z > 0 && b.pos.z < 0.4 && wake.z < 0.6) {
+        const k = Math.min(1, -wake.vz / 9);
+        splash.throw(t, b.pos.x, b.pos.y, 12 + Math.round(14 * k), 1.2 + 2.2 * k, 0.5 + 0.9 * k, b.vel.x * 0.12, b.vel.y * 0.12);
+      }
+      wake.vz = b.vel.z; wake.z = b.pos.z;
+    } else wake.vz = 0;
+    for (const p of g.players) {
+      if (r.view === 'first' && p.side === human) continue;   // (not round your own feet, right under the camera)
+      const s = wake.steps[p.side];
+      if (!s || !p.moving) { wake.steps[p.side] = { x: p.x, y: p.y, foot: 1 }; continue; }
+      const dx = p.x - s.x, dy = p.y - s.y, d = Math.hypot(dx, dy);
+      if (d < 0.8) continue;
+      // a footfall, beside the line of the run, left and right in turn
+      s.foot = -s.foot;
+      const sx = -dy / d * 0.14 * s.foot, sy = dx / d * 0.14 * s.foot;
+      splash.throw(t, p.x + sx, p.y + sy, 7, 1.1, 0.45, dx / d * 0.8, dy / d * 0.8);
+      s.x = p.x; s.y = p.y;
+    }
+  }
+
   // back from another app: repaint the painted textures and send the
   // billboard and players again (and once more if the chip's context was
   // lost and comes back later)
@@ -246,7 +301,9 @@ export function create3d(r, R) {
       for (const p of g.players) players[p.side].update(r, g, p, r.view === 'first' && p.side === human, cam);
       ball.update(r, g, cam);
       makeWet(!!r.wet, now, r);
+      splashes(r, g, now, human);
       storm.update(r, now, f, sky.stars, !!r.wet);
+      if (mist.visible) mist.material.uniforms.flash.value = storm.flash();
       if (composer) composer.render(); else gl.render(scene, cam);
       if (complete) warm = true;
     },
@@ -503,6 +560,7 @@ function buildStorm(scene, cam, hash) {
 
   let cur = null, lastT = 0;
   return {
+    flash: () => u.flash.value,   // (the mist lights up with it)
     update(r, now, f, stars, on) {
       const s = r.storm;
       grp.visible = on && !!s && (s.cover > 0.005 || s.clouds > 0 || !!cur);
@@ -1370,7 +1428,8 @@ function groundMaterial(ground, grain, LAMPS, wet) {
   const m = new THREE.ShaderMaterial({
     uniforms: u, fog: true,
     defines: { WET: wet ? 1 : 0, DW: C.DW.toFixed(3), SW: C.SW.toFixed(3), HL: C.HL.toFixed(3), SL: C.SL.toFixed(3), NL: lamps.length, GX0: G.x0.toFixed(2), GW: (G.x1 - G.x0).toFixed(2), GY0: G.y0.toFixed(2), GH: (G.y1 - G.y0).toFixed(2),
-      CW: CARD_W.toFixed(2), CUP: CARD_UP.toFixed(2), CDN: CARD_DOWN.toFixed(2), SKY_DIM: '0.55', BOARD_K: BOARD_DIM.toFixed(2) },
+      CW: CARD_W.toFixed(2), CUP: CARD_UP.toFixed(2), CDN: CARD_DOWN.toFixed(2), SKY_DIM: '0.55', BOARD_K: BOARD_DIM.toFixed(2),
+      STREAKS: RAIN_FX.streaks ? 1 : 0, LIT_PUDDLES: RAIN_FX.puddles ? 1 : 0, PUD_BASE: RAIN_FX.puddles ? '0.42' : '0.22' },
     vertexShader: `
       varying vec2 vUv; varying vec3 vW;
       #include <fog_pars_vertex>
@@ -1415,7 +1474,8 @@ function groundMaterial(ground, grain, LAMPS, wet) {
         base *= mix(1.0, as.r / 0.51, 0.9) * (1.0 + (g0 - 0.5) * 0.5);
         base = mix(base, vec3(dot(base, vec3(0.3, 0.59, 0.11))), 0.15);
         // how deep the water is here; the asphalt's low spots fill first
-        float deep = texture2D(puddles, vUv).r - (as.b - 0.62) * 0.3;
+        // (the scan's height a little blurred: sharp, the puddles' far edges sparkled)
+        float deep = texture2D(puddles, vUv).r - (texture2D(asphalt, aUv, 2.0).b - 0.62) * 0.3;
         float pud = WET > 0 ? smoothstep(0.64, 0.7, deep) : 0.0;
         float damp = WET > 0 ? smoothstep(0.4, 0.66, deep) : 0.0;
         // the surface's tilt: the scan's normal map, flat water with rain rings
@@ -1438,8 +1498,65 @@ function groundMaterial(ground, grain, LAMPS, wet) {
         vec3 rd = reflect(v, n);
         rd.y = max(rd.y, 0.002);
         float lod = rough * 9.0;
-        // the night sky, and the baked city where the strip is (loadSkyline: -4..14 degrees)
+        // the night sky: as the dome, paling to the mist over the city near the horizon
         vec3 env = mix(vec3(0.02, 0.022, 0.05), vec3(0.09, 0.05, 0.11), exp(-rd.y * 6.0));
+#if WET > 0 && LIT_PUDDLES
+        env = mix(vec3(0.03, 0.035, 0.085), vec3(0.16, 0.09, 0.19), exp(-rd.y * 5.0));
+        // and in a puddle's still water, the stars (faded where they'd shimmer: far off)
+        if (pud > 0.0) {
+          vec2 sd = rd.xz / (rd.y + 0.25) * 70.0, sc = floor(sd);
+          float st = step(0.97, h21(sc + 0.5)) * smoothstep(0.3, 0.05, length(fract(sd) - 0.5 - (vec2(h21(sc + 2.1), h21(sc + 4.3)) - 0.5) * 0.4));
+          env += vec3(0.8, 0.85, 1.0) * st * pud * (1.0 - smoothstep(0.15, 0.6, length(fwidth(sd))));
+        }
+#endif
+#if WET > 0 && STREAKS
+        // Traced off the water's surface: flat, with the rain's rings in the
+        // puddles, not the grit's bumps (which broke the city and the sign
+        // into speckles). The wet roughness smears each reflection along the
+        // line of sight instead, so lights stretch into streaks towards you,
+        // as on a wet street; least in the puddles' still water. sp: how far
+        // (radians, up and down) the smear reaches.
+        vec3 rf = reflect(v, normalize(mix(vec3(0.0, 1.0, 0.0), nw, pud)));
+        rf.y = max(rf.y, 0.002);
+        // (more smear far off, where the rain's rings would only flicker)
+        float sp = mix(0.075, 0.008 + 0.0015 * length(vW - camPos), pud), slod = mix(3.0, 0.5, pud);
+        if (skyOn > 0.5) {
+          float lat = degrees(asin(min(rf.y, 1.0)));
+          vec2 su = vec2(atan(rf.x, -rf.z) / (2.0 * PI) + 0.5, (lat + 4.0) / 18.0);
+          float ds = degrees(sp) / 18.0;
+          vec4 s = vec4(0.0);
+          for (int i = -1; i <= 1; i++) {
+            vec2 st = su + vec2(0.0, float(i) * ds);
+            if (st.y < 1.0) s += textureLod(sky, st, slod) * (i == 0 ? 0.5 : 0.25);
+          }
+          env = mix(env, s.rgb / max(s.a, 1e-3) * SKY_DIM, s.a);
+        }
+        if (boardOn > 0.0) {
+          vec4 b = vec4(0.0);
+          for (int i = 0; i < 4; i++) {
+            vec3 ri = normalize(rf + vec3(0.0, (float(i) - 1.5) / 1.5 * sp, 0.0));
+            vec4 h = hitCard(boardInv, vW, ri, -boardSize * 0.5, boardSize * 0.5, board, slod + 1.0);
+            b += vec4(h.rgb * h.a, h.a) * 0.25;
+          }
+          env = env * (1.0 - b.a) + b.rgb * BOARD_K * boardOn;
+        }
+        for (int i = 0; i < 2; i++) {
+          if (cardOn[i] < 0.5) continue;
+          vec4 c = vec4(0.0);
+          for (int j = 0; j < 2; j++) {
+            vec3 ri = normalize(rf + vec3(0.0, (float(j) - 0.5) * sp, 0.0));
+            vec4 h = i == 0 ? hitCard(cardInv[0], vW, ri, vec2(-CW * 0.5, -CDN), vec2(CW * 0.5, CUP), card0, slod * 0.5)
+              : hitCard(cardInv[1], vW, ri, vec2(-CW * 0.5, -CDN), vec2(CW * 0.5, CUP), card1, slod * 0.5);
+            c += vec4(h.rgb * h.a, h.a) * 0.5;
+          }
+          env = env * (1.0 - c.a) + c.rgb;
+        }
+        if (ballOn > 0.5) {
+          vec3 oc = vW - ball.xyz;
+          float bb = dot(oc, rf), cc = dot(oc, oc) - ball.w * ball.w * mix(4.0, 1.0, pud);
+          if (bb < 0.0 && bb * bb > cc) env = vec3(0.95, 1.15, 0.3) * mix(0.6, 1.0, pud);
+        }
+#else
         if (WET > 0 && skyOn > 0.5) {
           float lat = degrees(asin(min(rd.y, 1.0)));
           vec2 su = vec2(atan(rd.x, -rd.z) / (2.0 * PI) + 0.5, (lat + 4.0) / 18.0);
@@ -1456,8 +1573,11 @@ function groundMaterial(ground, grain, LAMPS, wet) {
           float bb = dot(oc, rd), cc = dot(oc, oc) - ball.w * ball.w * mix(4.0, 1.0, pud);
           if (bb < 0.0 && bb * bb > cc) env = vec3(0.95, 1.15, 0.3) * mix(0.6, 1.0, pud);
         }
-        // the lamp lenses: a glossy highlight each (GGX)
-        vec3 spec = vec3(0.0);
+#endif
+        // the lamp lenses: a glossy highlight each (GGX); in the rain, also
+        // each lamp's mirror image, a soft streak (narrow across, long towards
+        // you) and the glow of the wet air round it
+        vec3 spec = vec3(0.0), lit = vec3(0.0);
         float a2 = rough * rough * rough * rough + 1e-5;
         for (int i = 0; i < NL; i++) {
           vec3 l = lampPos[i] - vW;
@@ -1465,12 +1585,24 @@ function groundMaterial(ground, grain, LAMPS, wet) {
           vec3 h = normalize(l - v);
           float nh = max(dot(n, h), 0.0), q = nh * nh * (a2 - 1.0) + 1.0;
           spec += lampCol[i] * (a2 / (PI * q * q)) * max(dot(n, l), 0.0) * 40.0 / (dl * dl);
+#if WET > 0 && STREAKS
+          float de = asin(l.y) - asin(rf.y);
+          vec2 lh = normalize(l.xz), rh = normalize(rf.xz);
+          float da = acos(clamp(dot(lh, rh), -1.0, 1.0)) * length(rf.xz);
+          float wa = mix(0.03, 0.012, pud), we = sp * 1.3 + 0.012;
+          lit += lampCol[i] * exp(-da * da / (wa * wa) - de * de / (we * we)) * 160.0 / (dl * dl + 40.0);
+#endif
+#if WET > 0 && LIT_PUDDLES
+          lit += lampCol[i] * exp(-acos(clamp(dot(l, rd), -1.0, 1.0)) / 0.4) * 18.0 / (dl * dl + 20.0) * (0.3 + 0.7 * pud);
+#endif
         }
         // more mirror at a glancing look (Fresnel); water mirrors more than wet asphalt
         float cosv = clamp(dot(n, -v), 0.0, 1.0);   // (pow below of a negative would be NaN)
         float fr = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
         float k = mix(0.12 + 0.45 * fr, 0.35 + 0.65 * fr, pud);
-        vec3 col = base * mix(0.62, 0.22, pud) * mix(1.0, 0.8, damp) * (1.0 - k * 0.5) + env * k + spec * mix(0.07 + 0.22 * fr, 1.0, pud);
+        // (the water is clear: in a puddle you see the wet ground under the mirror)
+        vec3 col = base * mix(0.62, PUD_BASE, pud) * mix(1.0, 0.8, damp) * (1.0 - k * 0.5) + env * k + spec * mix(0.07 + 0.22 * fr, 1.0, pud)
+          + lit * mix(0.45, 0.9, pud);   // (the lamps' mirror images, brighter than the Fresnel mirror alone gives)
         if (WET == 0) {
           // dry: the bake's light, the scan's grit and shading from its bumps, a little lamp sheen
           // (the grit pushed harder than wet: dry, nothing glints to show it)
@@ -1518,7 +1650,8 @@ function wornLines(mat, grain, asphalt, wet) {
 // rain: thin streaks in a 24 m box that moves with the camera; the falling
 // is done on the GPU, so it costs one draw call
 const RAIN_N = 1400;   // streaks at the top graphics levels
-function buildRain(scene) {
+function buildRain(scene, LAMPS) {
+  const beamLamps = lampBeams(LAMPS);
   const N = RAIN_N, BOX = 24, TOP = 12, LEN = 0.55;
   const pos = new Float32Array(N * 6), seed = new Float32Array(N * 2 * 4);
   let s = 3;
@@ -1531,10 +1664,11 @@ function buildRain(scene) {
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('seed', new THREE.BufferAttribute(seed, 4));
   const mat = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, cam: { value: new THREE.Vector3() } },
+    uniforms: { time: { value: 0 }, cam: { value: new THREE.Vector3() }, beams: { value: 0 }, lampPos: { value: beamLamps.map((l) => l.pos) }, lampAim: { value: beamLamps.map((l) => l.aim) }, lampCol: { value: beamLamps.map((l) => l.col) } },
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
-      attribute vec4 seed; uniform float time; uniform vec3 cam; varying float vA;
+      attribute vec4 seed; uniform float time, beams; uniform vec3 cam; varying float vA; varying vec3 vLit;
+      uniform vec3 lampPos[${LAMPS.length}], lampAim[${LAMPS.length}], lampCol[${LAMPS.length}];
       void main() {
         float top = position.y - seed.y;   // 0 at the streak's foot, LEN at its head
         vec3 p = vec3(seed.x, seed.y, seed.z);
@@ -1545,15 +1679,228 @@ function buildRain(scene) {
         p.y += top;
         vec4 mv = viewMatrix * vec4(p, 1.0);
         vA = (1.0 - smoothstep(6.0, ${(BOX / 2).toFixed(1)}, length(mv.xyz))) * smoothstep(0.6, 2.0, length(mv.xyz)) * (0.4 + top * 1.2);
+        // drops falling through a lamp's cone of light glint in its colour
+        vLit = vec3(0.0);
+        if (beams > 0.0) for (int i = 0; i < ${LAMPS.length}; i++) {
+          vec3 d = p - lampPos[i];
+          float dl = length(d), c = dot(d / max(dl, 1e-3), lampAim[i]);
+          vLit += lampCol[i] * smoothstep(0.55, 0.85, c) * 14.0 / (dl * dl + 6.0);
+        }
+        vLit *= beams;
         gl_Position = projectionMatrix * mv;
       }`,
-    fragmentShader: `varying float vA; void main() { gl_FragColor = vec4(vec3(0.55, 0.62, 0.75) * vA * 0.32, 1.0); }`,
+    fragmentShader: `varying float vA; varying vec3 vLit; void main() { gl_FragColor = vec4((vec3(0.55, 0.62, 0.75) * 0.32 + vLit) * vA, 1.0); }`,
   });
   const lines = new THREE.LineSegments(geo, mat);
   lines.frustumCulled = false;
   lines.renderOrder = 2;
   scene.add(lines);
   return lines;
+}
+
+// each lamp's lens, the way it points (down and a little in, as the plain
+// scenery's spotlights) and its colour (as the bake: the pink and cyan paled)
+function lampBeams(LAMPS) {
+  return LAMPS.map(([x, y, c]) => {
+    const pos = V(x * 0.75, y, 7.37), col = new THREE.Color(c);
+    if (!/ffb04a/i.test(c)) col.lerp(new THREE.Color(1, 1, 1), 0.5);
+    return { pos, aim: V(x * 0.45, y, 0).sub(pos).normalize(), col };
+  });
+}
+
+// Rain 3D's lamp beams: a faint cone of light under each lamp, where the
+// rain catches it (and the drops inside glint: buildRain). Brightest at the
+// lens, fading towards the ground and at the cone's edges.
+function buildBeams(scene, LAMPS) {
+  const g = new THREE.Group();
+  const H = 7.3, RB = 3.6;
+  const geo = new THREE.CylinderGeometry(0.25, RB, H, 24, 8, true);
+  geo.translate(0, -H / 2, 0);   // apex (the lens) at the origin
+  for (const { pos, aim, col } of lampBeams(LAMPS)) {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { col: { value: col.clone().multiplyScalar(/ffb04a/i.test(col.getHexString()) ? 1 : 0.8) }, amt: { value: 1 } },
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      vertexShader: `
+        varying float vH; varying float vEdge;
+        void main() {
+          vH = -position.y / ${H.toFixed(1)};
+          vec4 w = modelMatrix * vec4(position, 1.0);
+          vec3 n = normalize(mat3(modelMatrix) * normal);
+          vEdge = abs(dot(n, normalize(cameraPosition - w.xyz)));
+          gl_Position = projectionMatrix * viewMatrix * w;
+        }`,
+      fragmentShader: `
+        uniform vec3 col; uniform float amt; varying float vH; varying float vEdge;
+        void main() {
+          float a = pow(vEdge, 2.0) * (1.0 - vH) * (1.0 - vH) * smoothstep(0.0, 0.06, vH) * 0.05 * amt;
+          gl_FragColor = vec4(col * a, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.copy(pos);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), aim);
+    m.renderOrder = 1;
+    g.add(m);
+  }
+  g.visible = false;
+  scene.add(g);
+  return {
+    group: g,
+    set(on, amt) { g.visible = on; if (on) for (const m of g.children) m.material.uniforms.amt.value = amt; },
+  };
+}
+
+// Rain 3D's splashes: water kicked up where the ball bounces and under the
+// players' feet as they run. Drops fly on the GPU from where and when they
+// were thrown, so a splash costs only writing its few drops.
+const SPLASH_N = 192;
+function buildSplash(scene) {
+  const N = SPLASH_N;
+  const from = new Float32Array(N * 4), vel = new Float32Array(N * 4);
+  for (let i = 0; i < N; i++) from[i * 4 + 3] = -100;   // (thrown long ago: not drawn)
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  const aFrom = new THREE.BufferAttribute(from, 4), aVel = new THREE.BufferAttribute(vel, 4);
+  aFrom.setUsage(THREE.DynamicDrawUsage); aVel.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('drop0', aFrom); geo.setAttribute('dropV', aVel);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { time: { value: 0 }, px: { value: 400 } },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      attribute vec4 drop0, dropV; uniform float time, px; varying float vA;
+      void main() {
+        // drop0 = (x, y, z, when thrown), dropV = (vx, vy, vz, size); a drop lives 0.55 s at most
+        float t = time - drop0.w;
+        vec3 p = drop0.xyz + dropV.xyz * t + vec3(0.0, -4.9 * t * t, 0.0);
+        bool live = t >= 0.0 && t < 0.55 && p.y > -0.01;
+        vec4 mv = viewMatrix * vec4(p, 1.0);
+        vA = live ? (1.0 - t / 0.55) : 0.0;
+        gl_PointSize = live ? clamp(dropV.w * px / -mv.z, 1.5, 14.0) : 0.0;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      varying float vA;
+      void main() {
+        vec2 q = gl_PointCoord - 0.5;
+        float a = smoothstep(0.5, 0.15, length(q)) * vA;
+        gl_FragColor = vec4(vec3(0.75, 0.82, 0.95) * a * 1.1, 1.0);
+      }`,
+  });
+  const pts = new THREE.Points(geo, mat);
+  pts.frustumCulled = false;
+  pts.renderOrder = 2;
+  pts.visible = false;
+  scene.add(pts);
+  // and a ring spreading on the water where each splash lands
+  const RN = 16, ringAt = new Float32Array(RN * 4).fill(-100);
+  const rg = new THREE.InstancedBufferGeometry();
+  rg.copy(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2));
+  rg.instanceCount = RN;
+  const aRing = new THREE.InstancedBufferAttribute(ringAt, 4);
+  aRing.setUsage(THREE.DynamicDrawUsage);
+  rg.setAttribute('ring', aRing);
+  const rings = new THREE.Mesh(rg, new THREE.ShaderMaterial({
+    uniforms: mat.uniforms,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      attribute vec4 ring; uniform float time; varying vec2 vQ; varying float vT;
+      void main() {
+        // ring = (x, z, when, size): spreads to its size in 0.6 s
+        vT = (time - ring.z) / 0.6;
+        float s = vT >= 0.0 && vT < 1.0 ? ring.w * (0.25 + 0.75 * sqrt(vT)) : 0.0;
+        vQ = position.xz;
+        gl_Position = projectionMatrix * viewMatrix * vec4(ring.x + position.x * s, 0.03, ring.y + position.z * s, 1.0);
+      }`,
+    fragmentShader: `
+      varying vec2 vQ; varying float vT;
+      void main() {
+        float d = length(vQ);
+        float a = exp(-pow((d - 0.8) / 0.09, 2.0)) * (1.0 - vT) * (1.0 - vT);
+        gl_FragColor = vec4(vec3(0.7, 0.8, 0.95) * a * 0.8, 1.0);
+      }`,
+  }));
+  rings.frustumCulled = false;
+  rings.renderOrder = 2;
+  pts.add(rings);   // (shown and hidden with the drops)
+  let nextRing = 0;
+  let next = 0, seed = 5;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  return {
+    points: pts,
+    // a splash at game (x, y): n drops, up to `up` m/s high and `out` m/s
+    // outwards, pushed along (dx, dy) m/s (the ball's run, the player's step)
+    throw(t, x, y, n, up, out, dx = 0, dy = 0) {
+      const lo = next;
+      for (let k = 0; k < n; k++) {
+        const i = next, a = rnd() * Math.PI * 2, o = out * (0.35 + 0.65 * rnd());
+        const w = V(x + Math.cos(a) * 0.05, y + Math.sin(a) * 0.05, 0.01);
+        from.set([w.x, w.y, w.z, t], i * 4);
+        const vv = V(Math.cos(a) * o + dx, Math.sin(a) * o + dy, up * (0.45 + 0.55 * rnd()));
+        vel.set([vv.x, vv.y, vv.z, 0.04 + rnd() * 0.05], i * 4);
+        next = (next + 1) % N;
+      }
+      const w0 = V(x, y, 0);
+      ringAt.set([w0.x, w0.z, t, 0.3 + 0.25 * up], nextRing * 4);
+      aRing.addUpdateRange(nextRing * 4, 4); aRing.needsUpdate = true;
+      nextRing = (nextRing + 1) % RN;
+      // (only the drops just written go to the GPU)
+      for (const at of [aFrom, aVel]) {
+        if (next > lo) at.addUpdateRange(lo * 4, (next - lo) * 4);
+        else { at.addUpdateRange(lo * 4, (N - lo) * 4); if (next) at.addUpdateRange(0, next * 4); }
+        at.needsUpdate = true;
+      }
+    },
+  };
+}
+
+// Rain 3D's mist: a band of wet haze, lit violet by the city, over the
+// streets between the rooftop's far edge and the skyline (it was a black
+// band) and the city's foot; it thins out upwards and drifts. One ring of
+// a cylinder, behind everything on the roof (they hide it), in front of
+// the city. Rahul (2026-12-22): mist only, no nearer buildings.
+const MIST = { R: 190, Y0: -60, Y1: 30 };
+function buildMist(scene, hash) {
+  const noise = cloudTex(hash);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { noise: { value: noise }, sky: { value: null }, skyOn: { value: 0 }, time: { value: 0 }, flash: { value: 0 } },
+    transparent: true, depthWrite: false, side: THREE.BackSide,
+    vertexShader: `
+      varying vec2 vUv; varying vec3 vW;
+      void main() {
+        vUv = uv; vW = (modelMatrix * vec4(position, 1.0)).xyz;
+        gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+      }`,
+    fragmentShader: `
+      uniform sampler2D noise, sky; uniform float skyOn, time, flash;
+      varying vec2 vUv; varying vec3 vW;
+      void main() {
+        float y = vW.y;
+        // two layers of the cloud noise drifting past each other, in wisps
+        float n = texture2D(noise, vec2(vUv.x * 5.0 + time * 0.004, y / 50.0)).r * 0.6
+          + texture2D(noise, vec2(vUv.x * 14.0 - time * 0.007, y / 18.0 + 0.3)).r * 0.4;
+        // thickest just under the city's foot, gone a little above it
+        float a = (1.0 - smoothstep(-10.0, ${MIST.Y1.toFixed(1)}, y)) * mix(0.6, 1.0, n);
+        // lit from below by the streets: brightest near the city's foot, in
+        // the colours of the lights above it (the city strip, much blurred)
+        float lit = exp(-abs(y + 6.0) / 14.0) * (0.55 + 0.9 * n);
+        vec3 city = vec3(0.5, 0.3, 0.55);
+        if (skyOn > 0.5) city = textureLod(sky, vec2(atan(vW.x, -vW.z) / 6.2831853 + 0.5, 0.3), 6.0).rgb * 1.6 + 0.08;
+        vec3 col = vec3(0.05, 0.035, 0.09) + city * lit * 0.32;
+        gl_FragColor = vec4(col * (1.0 + flash * 2.5), a * 0.94);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const H = MIST.Y1 - MIST.Y0;
+  const ring = new THREE.Mesh(new THREE.CylinderGeometry(MIST.R, MIST.R, H, 64, 1, true), mat);
+  ring.position.y = MIST.Y0 + H / 2;
+  ring.renderOrder = -0.5;   // after the city strip (-1), before the transparent things on and round the roof
+  ring.frustumCulled = false;
+  ring.visible = false;
+  scene.add(ring);
+  return ring;
 }
 
 // Steel with worn grey paint over rust (Poly Haven's Rusty Metal 04, CC0),
