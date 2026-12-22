@@ -21,6 +21,7 @@ const SHELL = [
   './',
   'privacy.html',
   'manifest.webmanifest',
+  'js/news.js',
   'js/physics.js',
   'js/characters.js',
   'js/match.js',

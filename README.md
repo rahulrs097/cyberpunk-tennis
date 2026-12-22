@@ -59,7 +59,7 @@ The Play Store app is a Trusted Web Activity: a small Android wrapper, built wit
 
 ## Versions
 
-The game has a version number (`MAJOR.MINOR.PATCH`, in `package.json`), shown in Settings > About. `CHANGELOG.md` lists every release and says what each part of the number means. Each change adds a line under Unreleased there; `npm run bump patch` (or `minor`, `major`) turns those into a release and updates the number everywhere, and when it reaches `main`, GitHub Actions tags it `vX.Y.Z` and makes a GitHub release. The Play Store app's own version (set when the wrapper is built in PWABuilder) only changes when the wrapper is rebuilt; give it the same name as the game version it was built at.
+The game has a version number (`MAJOR.MINOR.PATCH`, in `package.json`), shown in Settings > About. `CHANGELOG.md` lists every release and says what each part of the number means. Its notes are written for players: the game shows them in What's new (Settings > About, and a notice on the menu after an update, `ct.news`), from `js/news.js`, which `tools/news.js` makes from the changelog. Each change adds a line under Unreleased there; `npm run bump patch` (or `minor`, `major`) turns those into a release and updates the number and `js/news.js`, and when it reaches `main`, GitHub Actions tags it `vX.Y.Z` and makes a GitHub release. The Play Store app's own version (set when the wrapper is built in PWABuilder) only changes when the wrapper is rebuilt; give it the same name as the game version it was built at.
 
 ## Tests
 

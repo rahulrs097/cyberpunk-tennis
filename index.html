@@ -465,7 +465,20 @@
   .slist .profile { padding: 0 14px 8px; background: var(--panel); border: 1px solid var(--line); border-width: 0 1px; }
   .slist .rules { margin: 0; padding: 0 14px 12px; background: var(--panel); border: 1px solid var(--line); border-top-width: 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
   .rules a { color: var(--cyan); }
-  .srow .ver { padding-right: 8px; font: 400 14px var(--ui); letter-spacing: 0.04em; color: var(--muted); }
+  button.srow { width: 100%; text-align: left; cursor: pointer; }
+  /* What's new: each release, newest first; the ones since you last looked are lit */
+  .news { display: grid; gap: 10px; }
+  .news .rel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+  .news .rel.fresh { border-color: var(--cyan); box-shadow: 0 0 14px rgba(37, 217, 255, 0.18); }
+  .news h3 { margin: 0 0 6px; display: flex; justify-content: space-between; gap: 8px; font: 700 14px var(--display); letter-spacing: 0.05em; color: var(--cyan); }
+  .news h3 small { font: 400 12px var(--ui); letter-spacing: 0.02em; color: var(--muted); }
+  .news ul { margin: 0; padding-left: 18px; display: grid; gap: 5px; font-size: 13px; line-height: 1.4; }
+  .news-note { display: grid; gap: 2px; text-align: left; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--ball);
+    background: rgba(228, 255, 74, 0.07); color: var(--ink); font-family: var(--ui); }
+  .news-note b { font: 700 12px var(--ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ball); }
+  .news-note span { font-size: 13px; line-height: 1.35; }
+  .news-note em { font-style: normal; font: 600 11px var(--ui); letter-spacing: 0.12em; text-transform: uppercase; color: var(--cyan); }
+  .news-note[hidden] { display: none; }
   .srow.link { text-decoration: none; padding-right: 20px; }
   .srow.link::after { content: '›'; color: var(--cyan); font: 600 24px var(--ui); line-height: 1; }
   /* in Settings: a list, one row each, with a switch on the right */
@@ -586,6 +599,8 @@
   <div class="sheet">
     <div class="title"><span>Cyberpunk</span> <b>Tennis</b></div>
     <p class="note" id="menuNote" role="alert" hidden></p>
+    <!-- after an update, until it's opened or a match is played -->
+    <button class="news-note" id="newsNote" hidden><b>New in <span id="newsNoteV"></span></b><span id="newsNoteText"></span><em>See what's new</em></button>
     <!-- until the tutorial is done or a match has been played -->
     <button class="start" id="tutBtn" hidden><i class="ico" aria-hidden="true">↑</i><div><b>Learn the swipe</b><span>11 short drills, a few minutes</span></div><em>Start here</em></button>
     <!-- you, and the court: small, a tap to switch -->
@@ -736,10 +751,17 @@
 
       <div class="shead">About</div>
       <!-- the game's version: tools/bump.js changes it (tests/version.test.js checks it matches package.json) -->
-      <div class="srow"><span>Version</span><span class="ver" id="appVersion">1.0.0</span></div>
+      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.1.0</span></small></span></button>
       <a class="srow link" href="privacy.html"><span>Privacy policy</span></a>
     </div>
     <button class="btn primary" id="settingsClose">Done</button>
+  </div>
+</div>
+<div class="overlay" id="news" hidden>
+  <div class="sheet">
+    <div class="title"><b>What's new</b></div>
+    <div class="news" id="newsList"></div>
+    <button class="btn primary" id="newsClose">Done</button>
   </div>
 </div>
 <div class="overlay" id="trophies" hidden>
@@ -926,6 +948,7 @@
 
 <!-- three.js, for the 3D graphics level (js/render3d.js, loaded only when it's picked) -->
 <script type="importmap">{ "imports": { "three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/addons/" } }</script>
+<script src="js/news.js"></script>
 <script src="js/physics.js"></script>
 <script src="js/characters.js"></script>
 <script src="js/match.js"></script>
