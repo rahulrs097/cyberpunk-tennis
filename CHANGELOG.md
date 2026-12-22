@@ -16,6 +16,16 @@ release from its notes.
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-22
+
+- Mistimed shots now change the ball's height, never by chance: early flies
+  long, late goes into the net, and a falling ball makes it worse. They drift
+  sideways less, and topspin leaves more room for error than a flat, fast shot.
+- Octopus waits 2.5 m behind the baseline and runs faster; Philosopher waits
+  1 m behind and, as the CPU, plays fewer drop shots.
+- Chill, Club and Pro retuned to match.
+- Online, the guest's copy of the ball no longer stops counting bounces at 99.
+
 ## 1.0.0 - 2026-12-22
 
 The first numbered version: the game as it stands on 22 December 2026.
