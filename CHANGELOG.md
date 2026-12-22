@@ -18,13 +18,14 @@ release from its notes.
 
 ## 1.1.0 - 2026-12-22
 
-- Mistimed shots now change the ball's height, never by chance: early flies
-  long, late goes into the net, and a falling ball makes it worse. They drift
-  sideways less, and topspin leaves more room for error than a flat, fast shot.
-- Octopus waits 2.5 m behind the baseline and runs faster; Philosopher waits
-  1 m behind and, as the CPU, plays fewer drop shots.
-- Chill, Club and Pro retuned to match.
-- Online, the guest's copy of the ball no longer stops counting bounces at 99.
+- Timing now changes how high the ball goes. Swipe early and it flies long,
+  swipe late and it drops into the net. The further off you are, the worse it
+  gets, and a falling ball is harder to time.
+- Topspin is safer: it forgives a mistimed swipe more than a flat, fast shot.
+- Octopus stands further back and runs faster. Philosopher stands a little
+  further back, and plays fewer drop shots as the CPU.
+- The CPU has been rebalanced at Chill, Club and Pro.
+- A small fix that keeps both phones in step in online matches.
 
 ## 1.0.0 - 2026-12-22
 
