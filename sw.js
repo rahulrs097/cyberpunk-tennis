@@ -32,6 +32,7 @@ const SHELL = [
   'js/vr.js',
   'js/music.js',
   'js/net.js',
+  'js/rating.js',
   'js/main.js',
   'img/billboard.jpg',
   'fonts/tektur-latin-500-normal.woff2',

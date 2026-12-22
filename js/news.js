@@ -10,8 +10,8 @@
       "notes": [
         "Swipe early and the ball flies long; swipe late and it drops into the net.",
         "Topspin forgives a mistimed swipe more than a flat, fast shot.",
-        "Octopus stands further back and runs faster.",
-        "Philosopher stands a little further back, and plays fewer drop shots as the CPU.",
+        "Octopus stands further back and runs faster. Come to the net against him and he hits hard passing shots.",
+        "Philosopher is more creative as the CPU: more drop shots and short angles, and a change of spin and pace from ball to ball.",
         "Chill, Club and Pro have been rebalanced.",
         "Both phones stay better in step in online matches."
       ]
