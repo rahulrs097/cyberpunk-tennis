@@ -2020,10 +2020,9 @@
   CT.viewBall = viewBall;
   CT.cancelPrediction = cancelPrediction;
   CT.createGame = createGame;
-  CT._computeShot = computeShot;
   CT._cpuHit = cpuHit;   // for tests
   CT._applyShot = applyShot;
-  CT._applyShot = applyShot;
+  CT._computeShot = computeShot;
   CT._netCover = netCover;
   CT._cpuRecover = cpuRecover;
   CT._cpuPlan = cpuPlan;

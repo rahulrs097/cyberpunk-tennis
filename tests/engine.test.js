@@ -827,14 +827,19 @@ test('feeding Pro soft balls does not beat it: it does not miss easy balls, so a
   }
 });
 
+// (points over a few sets: one set of each came down to luck)
 test('pushing every ball back down the middle is no better than mixing it up against Club', () => {
-  const games = {};
-  for (const style of [undefined, 'push']) {
-    const CT = loadEngine(101);
-    const r = playSet(CT, { p0: 'octopus', p1: 'philosopher', control: ['bot', 'cpu'], skill: 0.7, style, extra: levelOpts(CT, 'club') });
-    games[style || 'varied'] = r.games[0] - r.games[1];
+  const share = {};
+  for (const style of ['varied', 'push']) {
+    let won = 0, all = 0;
+    for (let i = 0; i < 3; i++) {
+      const CT = loadEngine(101 + i);
+      const r = playSet(CT, { p0: 'octopus', p1: 'philosopher', control: ['bot', 'cpu'], skill: 0.7, style: style === 'push' ? style : undefined, extra: levelOpts(CT, 'club') });
+      for (const k in r.stats.endings) { all += r.stats.endings[k]; if (k.split(':')[1] === '0') won += r.stats.endings[k]; }
+    }
+    share[style] = won / all;
   }
-  assert.ok(games.push <= games.varied, JSON.stringify(games));
+  assert.ok(share.push <= share.varied, JSON.stringify(share));
 });
 
 // (points, not games: over six sets the games won swing too much to tell a
@@ -1742,4 +1747,15 @@ test('the distance each player runs in rallies is a match stat, and carries on a
   r = CT.createGame({ ...opts, resume: saved.game, onEvent: (type, d) => ev(type, d) });
   for (let i = 0; i < 60 * 60 * 30 && !r.match.over; i++) CT.updateGame(r, 1 / 60);
   [t, u].forEach((x, i) => assert.ok(Math.abs(x.state().totals.distance - r.players[i].run) < 1e-6, 'still matches after the resume'));
+});
+
+test('a dead ball stops bouncing and rolls (no endless bounce sounds)', () => {
+  const CT = loadEngine();
+  const b = { pos: { x: 0, y: 5, z: 1 }, vel: { x: 0, y: 1, z: 0 }, spin: 0, side: 0, active: true, inFlight: true };
+  let n = 0, lastAt = 0;
+  for (let i = 0; i < 240 * 10; i++) if (CT.stepBall(b, 1 / 240) === 'bounce') { n++; lastAt = i; }
+  assert.ok(n > 3 && n < 20, `bounced ${n} times`);
+  assert.ok(lastAt < 240 * 6, 'bounces end within 6 s');
+  assert.equal(b.pos.z, CT.PHYS.R);
+  assert.equal(b.vel.z, 0);
 });

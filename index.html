@@ -221,25 +221,10 @@
      the sky billboard instead, and the guides on the court are gone too. */
   body.zen .board, body.zen #camBtn, body.zen #msg, body.zen #foot, body.zen #ghost { display: none !important; }
   body.zen #pauseBtn { margin-left: auto; }
-  /* VR: the canvas is two eyes side by side, and nothing else goes on top */
-  #pad { position: fixed; inset: 0; z-index: 30; background: #05040f; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; touch-action: none; user-select: none; -webkit-user-select: none; }
-  #pad[hidden] { display: none; }
-  #pad .pad-title { font: 900 28px var(--display); letter-spacing: 0.18em; text-transform: uppercase; color: var(--cyan); opacity: 0.6; }
-  #pad .lede { max-width: 300px; color: var(--ink); opacity: 0.85; }
-  #pad .warn { color: var(--ball); }
-  #pad .pad-link { font: 12px monospace; opacity: 0.6; }
-  #pad .pad-btns { display: flex; gap: 10px; position: absolute; bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); }
-  body.vr #menu { display: none !important; }
-  body.vr #pauseMenu, body.vr #end { background: transparent; backdrop-filter: none; }
-  body.vr #pauseMenu .sheet, body.vr #end .sheet { display: none; }
-  body.vr #hud, body.vr #msg, body.vr #foot, body.vr #ghost { display: none !important; }
   /* while the 3D rooftop loads the match waits, so no "Tap to toss" yet */
   body.loading3d #foot, body.loading3d #ghost, body.loading3d #msg { display: none !important; }
   /* the first visit's one point: no scoreboard */
   body.demo #hud .board, body.demo #hud .board * { visibility: hidden !important; }
-  /* a way out of VR by touch, for a phone that isn't in a headset: shown
-     while it's held upright, when the headset view can't be used anyway */
-  #vrExit { position: fixed; z-index: 20; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom, 0px) + 18%); width: auto; padding: 0 22px; flex: none; }
   .opts-sub { display: contents; }
   .opts-sub .lede { grid-column: 1 / 3; font-size: 13px; }
 
@@ -250,7 +235,7 @@
     display: grid; gap: 4px; min-width: 156px; padding: 6px 12px 7px; border-radius: 6px; pointer-events: none;
     background: rgba(9, 7, 24, 0.92); border: 1px solid var(--cyan); box-shadow: 0 0 14px rgba(37, 217, 255, 0.28);
     color: var(--ink); font: 700 11px var(--ui); letter-spacing: 0.14em; text-transform: uppercase; }
-  #update[hidden], body:has(#menu[hidden]) #update, body.vr #update { display: none; }
+  #update[hidden], body:has(#menu[hidden]) #update { display: none; }
   #update .row { display: flex; justify-content: space-between; gap: 12px; }
   #update .pct { color: var(--cyan); font-variant-numeric: tabular-nums; }
   #update .bar { height: 3px; border-radius: 2px; background: rgba(122, 92, 255, 0.25); overflow: hidden; }
@@ -446,21 +431,16 @@
     background: var(--panel); border: 1px solid var(--line); border-top-width: 0;
     font: 600 14px var(--ui); letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink);
   }
-  .shead + .srow, .shead + .vr-rows > .srow:first-child { border-top-width: 1px; }
+  .shead + .srow { border-top-width: 1px; }
   .shead + .seg.toggles.list { border-top-width: 1px; }
   .srow small { display: block; margin-top: 2px; font: 400 12px var(--ui); letter-spacing: 0.02em; text-transform: none; color: var(--muted); }
   .srow.choice { cursor: pointer; }
   .srow.choice .seg { display: none; }
   .pickval { display: flex; align-items: center; }
   .pickval b { min-width: 104px; text-align: center; color: var(--gold); font-weight: 600; letter-spacing: 0.06em; }
-  .pickval button, .stepper button { width: 40px; height: 40px; border: 0; background: transparent; color: var(--cyan); font: 600 24px var(--ui); line-height: 1; padding: 0; }
-  .stepper { display: flex; align-items: center; }
-  .stepper #vrLensVal { width: auto; min-width: 70px; font-size: 14px; color: var(--gold); letter-spacing: 0.06em; opacity: 1; }
+  .pickval button { width: 40px; height: 40px; border: 0; background: transparent; color: var(--cyan); font: 600 24px var(--ui); line-height: 1; padding: 0; }
   .acts { display: flex; gap: 6px; }
   .acts button { min-height: 38px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: 600 12px var(--ui); letter-spacing: 0.04em; text-transform: uppercase; }
-  .vr-rows { display: flex; flex-direction: column; }
-  .vr-rows[hidden] { display: none; }
-  .vr-rows > .lede { padding: 10px 14px; font-size: 13px; background: rgba(10, 8, 30, 0.6); border: 1px solid var(--line); border-top-width: 0; }
   .srow.profile-row { border-bottom-width: 0; }
   .slist .profile { padding: 0 14px 8px; background: var(--panel); border: 1px solid var(--line); border-width: 0 1px; }
   .slist .rules { margin: 0; padding: 0 14px 12px; background: var(--panel); border: 1px solid var(--line); border-top-width: 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
@@ -483,7 +463,7 @@
   .srow.link::after { content: '›'; color: var(--cyan); font: 600 24px var(--ui); line-height: 1; }
   /* in Settings: a list, one row each, with a switch on the right */
   .seg.toggles.list { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--line); background: var(--panel); }
-  .srow + .seg.toggles.list, .vr-rows + .seg.toggles.list { border-top-width: 0; }
+  .srow + .seg.toggles.list { border-top-width: 0; }
   .seg.toggles.list button {
     display: grid; grid-template-columns: 1fr auto; grid-auto-rows: min-content; align-content: center; align-items: center; column-gap: 12px;
     min-height: 50px; padding: 8px 14px; text-align: left; font-size: 14px; letter-spacing: 0.05em;
@@ -593,7 +573,6 @@
   <div id="shot" hidden></div>
   <div id="hint"></div>
 </div>
-<button class="btn" id="vrExit" hidden>Exit VR</button>
 
 <div class="overlay" id="menu">
   <div class="sheet">
@@ -606,7 +585,7 @@
     <!-- you, and the court: small, a tap to switch -->
     <div class="picks">
       <button class="pick" data-char="octopus" aria-pressed="false"><canvas class="portrait" data-char="octopus"></canvas><span class="txt"><span class="nm">Octopus</span><span class="af">Deep defender, longest reach</span></span></button>
-      <button class="pick" data-char="philosopher" aria-pressed="true"><canvas class="portrait" data-char="philosopher"></canvas><span class="txt"><span class="nm">Philosopher</span><span class="af">Topspin attacker, quick feet</span></span></button>
+      <button class="pick" data-char="philosopher" aria-pressed="true"><canvas class="portrait" data-char="philosopher"></canvas><span class="txt"><span class="nm">Philosopher</span><span class="af">Topspin attacker, quickest feet</span></span></button>
     </div>
     <button class="pill" id="courtPill" aria-label="Change court">Court: Rain 3D</button>
     <!-- the CPU block sits in the middle of the free space; online goes to the bottom -->
@@ -663,41 +642,8 @@
         <div class="seg">
           <button data-view="chase" aria-pressed="true">Chase</button>
           <button data-view="first" aria-pressed="false">First person</button>
-          <button data-view="vr" aria-pressed="false">VR</button>
         </div>
       </div>
-      <div id="vrOpts" class="vr-rows" hidden>
-        <p class="lede">For a Cardboard headset: Play starts in the headset view while VR is picked. Watch the ball and press the headset's button as it arrives: the shot is picked for you. Press early, hold and let go on time for a power shot. Or link a second phone and swipe on it.</p>
-        <div class="srow choice"><span>VR view</span>
-          <div class="seg">
-            <button data-vr-fov="wide" aria-pressed="false">Wide</button>
-            <button data-vr-fov="normal" aria-pressed="true">Normal</button>
-            <button data-vr-fov="close" aria-pressed="false">Close</button>
-          </div>
-        </div>
-        <div class="srow choice"><span>VR graphics</span>
-          <div class="seg">
-            <button data-vr-gfx="auto" aria-pressed="true">Auto</button>
-            <button data-vr-gfx="smooth" aria-pressed="false">Smooth</button>
-            <button data-vr-gfx="balanced" aria-pressed="false">Balanced</button>
-            <button data-vr-gfx="sharp" aria-pressed="false">Sharp</button>
-          </div>
-        </div>
-        <div class="srow"><span>VR lenses<small>Seeing double? Go down a few mm</small></span>
-          <div class="stepper">
-            <button data-vr-lens-step="-1" aria-label="Lenses closer">‹</button>
-            <button id="vrLensVal" disabled>64 mm</button>
-            <button data-vr-lens-step="1" aria-label="Lenses further apart">›</button>
-          </div>
-        </div>
-        <div class="srow"><span>Swipe pad<small id="padState"></small></span>
-          <div class="acts">
-            <button id="padHost">Link a phone</button>
-            <button id="padJoin">Be the pad</button>
-          </div>
-        </div>
-      </div>
-
       <div class="shead">Display</div>
       <div class="srow choice"><span>Theme</span>
         <div class="seg">
@@ -751,7 +697,7 @@
 
       <div class="shead">About</div>
       <!-- the game's version: tools/bump.js changes it (tests/version.test.js checks it matches package.json) -->
-      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.2.0</span></small></span></button>
+      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.3.0</span></small></span></button>
       <a class="srow link" href="privacy.html"><span>Privacy policy</span></a>
     </div>
     <button class="btn primary" id="settingsClose">Done</button>
@@ -830,21 +776,6 @@
       <div class="card text"><div><b>Level</b><span>Chill is slower and the CPU covers less court. Club is full pace against a steady CPU. Pro rarely misses.</span></div></div>
       <div class="card text"><div><b>Zen</b><span>Clears the screen: no scoreboard, hints, timing ring or landing X, just the pause button. The score goes up on the billboard, with calm music and real court sounds.</span></div></div>
       <div class="card text web-only"><div><b>Full screen</b><span>The game fills the screen when a match starts. If Safari on iPad stops the match with a "typing while in full screen" warning, switch it off. On iPhone and iPad, Add to Home Screen plays full screen anyway.</span></div></div>
-      <details class="card">
-        <summary>VR with a Cardboard headset</summary>
-        <ol class="steps">
-          <li>In Settings, pick VR under Camera, start a match and put the phone in the headset. The white line down the middle lines up with the headset's divider.</li>
-          <li>Look down the court and press the button to start.</li>
-          <li>Watch the ball and press as it arrives: where the shot goes is picked for you, and automove does the running. A small ring on the ball closes as it comes.</li>
-          <li>For a power shot, press early, hold, and let go as the ball arrives. The ring in the middle of your view fills when the hold is long enough.</li>
-          <li>If you look away, an arrow points to the ball.</li>
-          <li>On your serve, press to toss, then press again at the top.</li>
-          <li>Look down at your feet and press to pause. Turn to Exit VR on the left, Resume ahead or Quit on the right, and press. The end of a match works the same way.</li>
-          <li>Look straight up and press to recentre, then look down the court and press again.</li>
-          <li>For full swipe control, tap Link a phone under Swipe pad in Settings. On a second phone open Settings, pick VR, tap Be the pad and enter the code. Swipe on it as on the game screen; tap it with two fingers to recentre.</li>
-          <li>Not in a headset? Hold the phone upright and tap Exit VR. On a laptop the mouse is your head and the space bar is the button.</li>
-        </ol>
-      </details>
     </div>
     <div class="btns sticky">
       <button class="btn primary" id="helpTut">Try the tutorial</button>
@@ -854,15 +785,6 @@
   </div>
 </div>
 
-<div id="pad" hidden>
-  <div class="pad-title">Swipe pad</div>
-  <p class="lede">Swipe up to hit, as on the game screen. Tap to start, serve, carry on after a pause, or pause while you look at your feet. Tap with two fingers to recentre: the way you face becomes straight ahead.</p>
-  <p class="lede pad-link" id="padLink">Link to the headset: …</p>
-  <p class="lede warn" id="padLost" hidden>Lost the headset phone. Check it's still in the match.</p>
-  <div class="pad-btns">
-    <button class="btn" id="padLeave">Leave</button>
-  </div>
-</div>
 <div class="overlay" id="lobby" hidden>
   <div class="sheet">
     <div class="title"><b id="lobbyTitle">Online</b></div>
@@ -956,7 +878,6 @@
 <script src="js/input.js"></script>
 <script src="js/achievements.js"></script>
 <script src="js/render.js"></script>
-<script src="js/vr.js"></script>
 <script src="js/music.js"></script>
 <script src="js/net.js"></script>
 <script src="js/rating.js"></script>

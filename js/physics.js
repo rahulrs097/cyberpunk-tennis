@@ -26,6 +26,7 @@
     DT: 1 / 240,       // fixed simulation step
     // Bounce on a medium-pace hard court (ITF court pace rating ~35).
     E: 0.81,           // vertical coefficient of restitution
+    SETTLE: 0.5,       // m/s: a ball landing slower than this (a hop under ~1.3 cm) stops bouncing and rolls
     MU: 0.6,           // ball-court sliding friction
     ALPHA: 0.55,       // ball moment of inertia, I / (m R^2)
     K_AIR: 0.0363,     // rho * A / 2m: turns a lift coefficient into m^-1
@@ -126,8 +127,14 @@
     }
     if (p.z < PHYS.R && v.z < 0) {
       p.z = PHYS.R;
-      bounce(b);
-      if (ev !== 'net') ev = 'bounce';
+      if (-v.z < PHYS.SETTLE) {
+        // Too slow to leave the ground again: it rolls. Without this a dead
+        // ball kept "bouncing" every step, a 240 Hz buzz of bounce sounds.
+        v.z = 0;
+      } else {
+        bounce(b);
+        if (ev !== 'net') ev = 'bounce';
+      }
     }
     return ev;
   }

@@ -2,10 +2,10 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.2.0";
+  CT.VERSION = "1.3.0";
   CT.NEWS = [
     {
-      "v": "1.2.0",
+      "v": "1.3.0",
       "date": "2026-12-22",
       "notes": [
         "Swipe early and the ball flies long; swipe late and it drops into the net.",
@@ -15,11 +15,32 @@
         "Stretch Octopus and he floats the ball back instead of hitting the net.",
         "Philosopher's forehand kicks up higher, even at full pace.",
         "Philosopher is more creative as the CPU: he sneaks in to the net behind a heavy forehand, and mixes in drop shots and short angles.",
-        "The CPU finishes points at the net with wide volleys and smashes, instead of patting the ball back.",
+        "Octopus finishes points at the net too, instead of patting the ball back.",
         "With automove on, your player covers the passing angle between volleys.",
         "The CPU finds hard passing shots difficult to put away at the net.",
         "Chill, Club and Pro have been rebalanced.",
         "Both phones stay better in step in online matches."
+      ]
+    },
+    {
+      "v": "1.2.1",
+      "date": "2026-12-22",
+      "notes": [
+        "Philosopher as the CPU finishes points at the net with wide volleys and smashes, instead of patting the ball back."
+      ]
+    },
+    {
+      "v": "1.2.0",
+      "date": "2026-12-22",
+      "notes": [
+        "Cardboard VR is gone, along with its settings and the second-phone swipe pad. Your camera is back to Chase if VR was picked."
+      ]
+    },
+    {
+      "v": "1.1.3",
+      "date": "2026-12-22",
+      "notes": [
+        "A ball that has stopped bouncing now rolls quietly, instead of making a long buzz of bounce sounds after a point or at the end of a match."
       ]
     },
     {

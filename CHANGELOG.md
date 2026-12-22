@@ -22,7 +22,7 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
-## 1.2.0 - 2026-12-22
+## 1.3.0 - 2026-12-22
 
 - Swipe early and the ball flies long; swipe late and it drops into the net.
 - Topspin forgives a mistimed swipe more than a flat, fast shot.
@@ -34,12 +34,24 @@ makes a GitHub release from the same notes.
 - Philosopher's forehand kicks up higher, even at full pace.
 - Philosopher is more creative as the CPU: he sneaks in to the net behind a
   heavy forehand, and mixes in drop shots and short angles.
-- The CPU finishes points at the net with wide volleys and smashes, instead of
-  patting the ball back.
+- Octopus finishes points at the net too, instead of patting the ball back.
 - With automove on, your player covers the passing angle between volleys.
 - The CPU finds hard passing shots difficult to put away at the net.
 - Chill, Club and Pro have been rebalanced.
 - Both phones stay better in step in online matches.
+
+## 1.2.1 - 2026-12-22
+
+- Philosopher as the CPU finishes points at the net with wide volleys and
+  smashes, instead of patting the ball back.
+
+## 1.2.0 - 2026-12-22
+
+- Cardboard VR is gone, along with its settings and the second-phone swipe pad. Your camera is back to Chase if VR was picked.
+
+## 1.1.3 - 2026-12-22
+
+- A ball that has stopped bouncing now rolls quietly, instead of making a long buzz of bounce sounds after a point or at the end of a match.
 
 ## 1.1.2 - 2026-12-22
 
