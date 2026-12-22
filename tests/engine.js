@@ -19,7 +19,7 @@ function seeded(seed) {
 }
 
 // globals: extra globals for the sandbox (a fake localStorage, say);
-// extra: more js/ files to load after the engine (vr.js, say)
+// extra: more js/ files to load after the engine (achievements.js, say)
 function loadEngine(seed = 1, globals = {}, extra = []) {
   const math = Object.create(Math);
   math.random = seeded(seed);

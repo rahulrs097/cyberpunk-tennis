@@ -22,10 +22,14 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
-## 1.1.4 - 2026-12-22
+## 1.2.1 - 2026-12-22
 
 - Philosopher as the CPU finishes points at the net with wide volleys and
   smashes, instead of patting the ball back.
+
+## 1.2.0 - 2026-12-22
+
+- Cardboard VR is gone, along with its settings and the second-phone swipe pad. Your camera is back to Chase if VR was picked.
 
 ## 1.1.3 - 2026-12-22
 
