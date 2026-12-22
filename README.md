@@ -57,6 +57,10 @@ The Play Store app is a Trusted Web Activity: a small Android wrapper, built wit
 - **Menu and back button.** The front page keeps what you play from: player, Play vs CPU and its level, online play, the tutorial and help, achievements, stats and a Settings button. Settings is its own screen with the toggles, camera (and VR options) and the online name and picture. The phone's back button steps back inside the game: it closes a screen, cancels the online lobby, and pauses a match (back again resumes it). Only on the main menu does it leave the game. The game keeps one extra history entry while anything but the menu is showing (`syncBack` in `main.js`, checked every frame).
 - **Rooms.** A room takes one phone a side. While both are connected, the relay turns away anyone else with the code, so nobody can knock the guest out of a match. A phone that dropped out can take its own place again: each phone keeps a random id (`ct.phoneId` in localStorage) that it sends to the relay.
 
+## Versions
+
+The game has a version number (`MAJOR.MINOR.PATCH`, in `package.json`), shown in Settings > About. `CHANGELOG.md` lists every release and says what each part of the number means. Each change adds a line under Unreleased there; `npm run bump patch` (or `minor`, `major`) turns those into a release and updates the number everywhere, and when it reaches `main`, GitHub Actions tags it `vX.Y.Z` and makes a GitHub release. The Play Store app's own version (set when the wrapper is built in PWABuilder) only changes when the wrapper is rebuilt; give it the same name as the game version it was built at.
+
 ## Tests
 
 `npm test` runs the engine tests with Node's built-in test runner (Node 20+, nothing to install): scoring, the shot solver, timing penalties, whole CPU sets, the tutorial drills and online snapshots. GitHub Actions runs them on every push and pull request.

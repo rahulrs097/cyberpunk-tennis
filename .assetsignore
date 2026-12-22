@@ -8,3 +8,4 @@ node_modules
 tests
 package.json
 tools
+CHANGELOG.md
