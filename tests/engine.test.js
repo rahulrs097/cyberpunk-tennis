@@ -339,38 +339,64 @@ test("Philosopher's full-pace forehand keeps enough topspin to kick up", () => {
   assert.ok(spin('philosopher') > spin('octopus') * 2, `${spin('philosopher')} v ${spin('octopus')}`);
 });
 
-// a Pro CPU that has seen rally shots land at `u` (1 = its left sideline),
-// just before the player hits: where it heads
-function guessing(CT, u, level = 'pro') {
+// a Pro CPU at `cx`, that has seen the player's rally shots land at `u`
+// (1 = the x = SW sideline), just before the player hits from `px`
+function guessing(CT, { u = 0, cx = 0, px = 0, level = 'pro' }) {
   const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', ...levelOpts(CT, level), control: ['human', 'cpu'] });
   const [o, c] = g.players;
-  Object.assign(o, { x: 0, y: -13 }); Object.assign(c, { x: 0, y: 14, tx: 0, ty: 14 });
+  Object.assign(o, { x: px, y: -13, tx: px, ty: -13 }); Object.assign(c, { x: cx, y: 14, tx: cx, ty: 14 });
   g.scout[0].aim = { fh: { n: 5, u }, bh: { n: 5, u }, open: { n: 0, u: 0 } };
-  Object.assign(g.ball, { pos: { x: 0.5, y: -10, z: 1 }, vel: { x: 0, y: -15, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 1 });
+  Object.assign(g.ball, { pos: { x: px + 0.5, y: -10, z: 1 }, vel: { x: 0, y: -15, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 1 });
   g.phase = 'rally';
   for (let i = 0; i < 6; i++) CT.updateGame(g, 1 / 60);
-  return { g, c };
+  return { g, c, moved: c.tx - cx };
 }
 
-test('a thinking CPU sets off early for the side a player keeps hitting to, and not for a mixed one', () => {
+test('a CPU that has both sides covered waits for the shot, however one-sided the player has been', () => {
   const CT = loadEngine();
-  assert.ok(guessing(CT, 0.9).c.tx > 0.8);
-  assert.ok(guessing(CT, -0.9).c.tx < -0.8);
-  assert.equal(guessing(CT, 0.1).c.tx, 0);
-  assert.ok(guessing(CT, 0.9, 'chill').c.tx < 0.4, 'Chill barely reads it');
+  for (const u of [0.95, -0.95]) assert.equal(guessing(CT, { u }).moved, 0);
+});
+
+test('defending, a CPU that cannot cover both sides sets off for one of them', () => {
+  const CT = loadEngine();
+  assert.ok(guessing(CT, { cx: 4.5 }).moved < -1, 'the side it would lose');
+  assert.equal(guessing(CT, { cx: 4.5, u: 0.95 }).moved, 0, 'unless they always hit to the side it is on');
+  assert.equal(guessing(CT, { cx: 4.5, level: 'chill' }).moved, 0, 'Chill hardly thinks ahead');
+});
+
+test('attacking, it reads a clear habit of a player pulled wide', () => {
+  const CT = loadEngine();
+  assert.ok(guessing(CT, { px: -3.5, u: 0.9 }).moved > 1);
+  assert.equal(guessing(CT, { px: -3.5, u: 0.1 }).moved, 0, 'no habit, no guess');
 });
 
 test('guessing wrong leaves the CPU on the wrong foot; guessing right saves its reaction time', () => {
   const CT = loadEngine();
   const wait = (landX) => {
-    const { g, c } = guessing(CT, 0.9), p = g.players[0];
+    const { g, c } = guessing(CT, { cx: 4.5 }), p = g.players[0];
     Object.assign(g.ball.pos, { x: p.x + 0.6, y: p.y + 0.35, z: 1 });
     CT._applyShot(g, p, CT._computeShot(g, p, { aim: 0, landX, pace: 0.9, spinDir: 1, curve: 0, depth: 1 }, 0));
     return c.reactUntil - g.time;
   };
-  const right = wait(3.5), wrong = wait(-3.5);
+  const right = wait(-3.5), wrong = wait(3.9);
   assert.ok(right <= 0.01, `right ${right}`);
   assert.ok(wrong > right + 0.2, `wrong ${wrong}`);
+});
+
+test('a stretched CPU Octopus floats it back and hardly ever nets it', () => {
+  const CT = loadEngine(4);
+  let net = 0;
+  for (let i = 0; i < 100; i++) {
+    const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', ...levelOpts(CT, 'club'), control: ['human', 'cpu'] });
+    const [o, c] = g.players;
+    Object.assign(o, { x: 0, y: -13 });
+    Object.assign(c, { x: 3, y: 14, plan: { slack: 0 } });
+    Object.assign(g.ball, { pos: { x: 1.6, y: 13.65, z: 0.6 }, vel: { x: 4, y: 22, z: -1 }, bounces: 1, active: true, inFlight: true, lastHitter: 0 });
+    g.phase = 'rally';
+    CT._cpuHit(g, c);
+    if (CT.flight(g.ball.pos, g.ball.vel, g.ball.spin, g.ball.side).netClear < 0) net++;
+  }
+  assert.ok(net <= 15, `${net} of 100 in the net`);
 });
 
 test('a falling ball makes mistiming worse and a rising one milder', () => {

@@ -30,12 +30,15 @@
       // gets passed: hard, wide, well timed (passErr: share of his usual error)
       // and held until late (passHide: seconds before the net player can read
       // it), but only with time to set up. Rallies backhand to backhand from
-      // deep ('cage'). Takes the ball late and likes his backhand.
+      // deep ('cage'). At full stretch he
+      // floats it back high and deep, and rarely nets it (wall: how loose his timing is
+      // then, wallShort: how often it drops short).
+      // Takes the ball late and likes his backhand.
       tactics: {
         pace: [0.6, 0.8], safe: 0.75, slice: 0.08, weakWing: 0.35, openCourt: 0.4,
         approach: 0, sneak: 0, serveVolley: 0, lob: 0.04, fhPref: -0.05, late: 0.05,
         drop: 0.03, dropFrom: 11.5, angle: 0.08, pass: 1, passErr: 0.3, passHide: 0.25, early: 0, serveWide: 0.25, cross: 0.85,
-        patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, err: 1.08,
+        patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, err: 1.08, wall: 1.8, wallShort: 0.3,
       },
       colors: { main: '#8f5bff', glow: '#28f0d6', dark: '#2a1257', accent: '#ff3fa4' },
     },
@@ -71,7 +74,7 @@
         pace: [0.55, 0.9], safe: 0.85, slice: 0.12, weakWing: 0.3, openCourt: 0.6,
         approach: 0.7, sneak: 0.35, serveVolley: 0.3, lob: 0.15, fhPref: 0.08, late: 0,
         drop: 0.35, dropFrom: 13, angle: 0.45, pass: 0, passErr: 1, passHide: 0, early: 0.3, serveWide: 0.5, cross: 0.75,
-        patterns: ['heavy', 'heavy', 'mix', 'behind'], attack: 1.4, err: 1.2,
+        patterns: ['heavy', 'heavy', 'mix', 'behind'], attack: 1.4, err: 1.2, wall: 0,
       },
       colors: { main: '#ece6ff', glow: '#ffc23d', dark: '#3a2f63', accent: '#3fd2ff' },
     },

@@ -26,10 +26,11 @@ makes a GitHub release from the same notes.
 
 - Swipe early and the ball flies long; swipe late and it drops into the net.
 - Topspin forgives a mistimed swipe more than a flat, fast shot.
-- The CPU now reads your habits and starts running before you hit. Switch
-  sides to catch it on the wrong foot.
+- When you have the CPU stretched, it gambles on a side and starts running
+  before you hit. Hit behind it to catch it on the wrong foot.
 - Octopus stands further back, runs faster and rallies with his backhand. Come
   to the net against him and he hits hard passing shots.
+- Stretch Octopus and he floats the ball back instead of hitting the net.
 - Philosopher's forehand kicks up higher, even at full pace.
 - Philosopher is more creative as the CPU: he sneaks in to the net behind a
   heavy forehand, and mixes in drop shots and short angles.

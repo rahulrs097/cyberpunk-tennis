@@ -21,10 +21,15 @@
   const OUTER = 2.5;            // a swipe more than this many windows off whiffs
   const GUESS_LEAD = 0.4;       // how long before the opponent hits a Pro CPU sets off on a guess (s)
   const GUESS_STEP = 1.6;       // and how far it leans that way (m)
+  const FLOAT_SLACK = 0.1, FLOAT_CLEAR = 1.7;   // a defensive float: time to spare below which it's played (s), and height over the net (m)
   const PATIENCE = 7;           // shots of its own before a thinking CPU starts forcing a long rally
+  const TURN_ROOM = 0.1;        // and how much more than that an attacking guess must leave itself (s)
   const WRONG_FOOT = 0.15;      // time lost turning round after a wrong guess (s)
   const DROP_EDGE = 2;          // see dropRoom
   const GUESS_AFTER = 3;        // shots it needs to have seen first
+  const HABIT = 0.45;           // how one-sided their hitting has to be to count as a habit
+  const PULLED_WIDE = 2.5;      // an opponent this far off the middle has left a side open (m)
+  const DRIVE_SET = 19, DRIVE_RUN = 15;   // a good drive's average speed to the baseline, set and on the run (m/s)
   const OPEN_FROM = 0.8;        // this far off the middle, there is an open side (m)
   const REACT = 0.24;           // split-step: seconds before an auto-moving player can react to a shot
   // Until it has reacted to a shot the CPU can only block a ball that comes
@@ -977,25 +982,63 @@
     }
   }
 
-  // A thinking CPU doesn't wait for the shot: just before the opponent hits,
-  // it sets off for where they have been hitting from that wing, or for the
-  // open court if that's their habit. It never sees the swipe itself, so
-  // going the other way catches it moving the wrong way.
+  // How long c would have to spare (s; negative: can't get there) for a good
+  // drive into the corner on side `s`, if it only set off once it was hit.
+  // lead: the time until then, which c spends getting to where it's heading.
+  function cornerSpare(g, c, opp, s, lead) {
+    const speed = moveSpeed(c), go = c.tx - c.x;
+    const x = c.x + Math.sign(go) * Math.min(Math.abs(go), speed * lead);
+    const deep = Math.abs(opp.y) + Math.abs(c.y);
+    const at = opp.x + (s * (COURT.SW - 0.4) - opp.x) * deep / (Math.abs(opp.y) + COURT.HL * 0.85);
+    // (someone hitting on the run doesn't hit as hard)
+    const t = Math.hypot(at - opp.x, deep) / (opp.moving && opp.v > 3 ? DRIVE_RUN : DRIVE_SET);
+    return t - g.cpuReact - (c.ch.react || 0) - runTime(Math.max(0, Math.abs(at - x) - c.ch.reach), speed);
+  }
+
+  // Setting off before the opponent has hit is a gamble, and a CPU that did it
+  // all the time could be taught to leave a side open. So a thinking CPU
+  // guesses only when it's worth it, and otherwise waits for the shot:
+  // - defending: it can't cover both corners any more, but going early gets
+  //   it to one of them. It goes where they like to hit from that wing, or,
+  //   without a habit to go on, for the corner it would otherwise lose.
+  // - attacking: they're pulled wide, so reading the shot early sets up a
+  //   winner. Only on a clear habit, and only if it could still turn round
+  //   and get to the other corner.
+  // It never sees the swipe itself.
   function cpuAnticipate(g) {
     const b = g.ball;
     for (const c of g.players) {
-      const opp = g.players[1 - c.side], aim = g.scout[opp.side].aim;
-      if (g.control[c.side] !== 'cpu' || c.guess || c.atNet || g.drill || !aim || !incomingTo(g, opp)) continue;
+      const opp = g.players[1 - c.side];
+      if (g.control[c.side] !== 'cpu' || c.guess || c.atNet || g.drill || !incomingTo(g, opp)) continue;
       const gap = opp.fwd * b.pos.y - (opp.fwd * opp.y + CONTACT_AHEAD), v = -opp.fwd * b.vel.y;
-      if (gap <= 0 || v <= 0 || gap / v > GUESS_LEAD * g.cpuSmart) continue;
-      const w = aim[(b.pos.x - opp.x) * opp.fwd >= 0 ? 'fh' : 'bh'], open = aim.open;
-      let u = w.n >= GUESS_AFTER ? w.u : 0;
-      if (open.n >= GUESS_AFTER && Math.abs(c.x) > OPEN_FROM && Math.abs(open.u) > Math.abs(u)) u = -Math.sign(c.x) * open.u;
-      const sure = clamp((Math.abs(u) - 0.3) / 0.3, 0, 1) * g.cpuSmart;
-      if (!sure) continue;
-      c.guess = Math.sign(u);
-      c.tx = clamp(c.tx + c.guess * GUESS_STEP * sure, -COURT.SW, COURT.SW);
+      if (gap <= 0 || v <= 0) continue;
+      const lead = gap / v;
+      if (lead > GUESS_LEAD * g.cpuSmart) continue;
+      const spare = { '-1': cornerSpare(g, c, opp, -1, lead), 1: cornerSpare(g, c, opp, 1, lead) };
+      const worst = spare[1] < spare[-1] ? 1 : -1;
+      const habit = habitSide(g, c, opp);
+      if (spare[worst] < 0) {
+        const s = habit || worst;
+        const early = lead + g.cpuReact + (c.ch.react || 0);
+        // (already covered: stay. Too far gone even with a head start: stay)
+        if (spare[s] >= 0 || spare[s] + early < 0) continue;
+        c.guess = s; c.guessWhy = 'defend';
+      } else if (habit && Math.abs(opp.x) > PULLED_WIDE && spare[-habit] > 2 * lead + WRONG_FOOT + TURN_ROOM) {
+        c.guess = habit; c.guessWhy = 'attack';
+      } else continue;
+      c.tx = clamp(c.tx + c.guess * GUESS_STEP, -COURT.SW, COURT.SW);
     }
+  }
+
+  // Which side (-1, 1) opp has been hitting to from the wing this ball is on,
+  // or if it's more telling, whether they go for the open court; 0: no habit.
+  function habitSide(g, c, opp) {
+    const aim = g.scout[opp.side].aim;
+    if (!aim) return 0;
+    const w = aim[(g.ball.pos.x - opp.x) * opp.fwd >= 0 ? 'fh' : 'bh'], open = aim.open;
+    let u = w.n >= GUESS_AFTER ? w.u : 0;
+    if (open.n >= GUESS_AFTER && Math.abs(c.x) > OPEN_FROM && Math.abs(open.u) > Math.abs(u)) u = -Math.sign(c.x) * open.u;
+    return Math.abs(u) > HABIT ? Math.sign(u) : 0;
   }
 
   function cpuPlan(g, c) {
@@ -1248,6 +1291,10 @@
     // well ahead: a bit more margin
     if (!goFor && !touch && !pass && !highDeep) tx *= T.safe * (1 + 0.1 * Math.min(0, mood));
     if (slack < 0.2 && !lob && !pass) tx *= 0.5;           // stretched: play it back through the middle
+    // A wall (T.wall) at full stretch doesn't drive it: he floats it back
+    // high and deep, to buy time to get back.
+    const float = T.wall > 0 && slack < FLOAT_SLACK && !lob && !touch && !pass && !oppAtNet && b.pos.z < c.ch.overheadZ;
+    if (float) { pace = Math.min(pace, 0.25); depth = Math.random() < T.wallShort ? 0.45 : 0.9; if (depth < 0.5) tx *= 0.4; }
     // A short ball with time to spare: hit an approach and follow it in.
     let approach = !lob && !touch && !pass && T.approach > 0 && fromNet < 11 && slack > 0.15 + APPROACH_SLACK * smart && b.pos.z > 0.6 &&
       Math.random() < T.approach;
@@ -1270,7 +1317,7 @@
     let input = null;
     for (let i = 0; i < 6; i++) {
       // the CPU plays with a safe margin over the net
-      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: pass ? 0.35 : 0.8, depth, roll: highDeep, steady: pass ? lerp(1, T.passErr, set) : 1, pass, hide: pass ? T.passHide * set * smart : 0, memo: {} };
+      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: pass ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep, steady: pass ? lerp(1, T.passErr, set) : float ? T.wall : 1, pass, hide: pass ? T.passHide * set * smart : 0, memo: {} };
       const lands = (err) => {
         const shot = computeShot(g, c, input, err);
         const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side), land = fl.land;
