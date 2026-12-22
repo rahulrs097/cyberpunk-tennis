@@ -36,7 +36,7 @@
       tactics: {
         pace: [0.6, 0.8], safe: 0.75, slice: 0.08, weakWing: 0.35, openCourt: 0.4,
         approach: 0, sneak: 0, serveVolley: 0, lob: 0.04, fhPref: -0.05, late: 0.05,
-        drop: 0.03, dropFrom: 11.5, angle: 0.08, pass: 1, passErr: 0.1, passRush: 0.65, early: 0, serveWide: 0.25, cross: 0.85,
+        drop: 0.03, dropFrom: 11.5, angle: 0.08, pass: 1, passErr: 0.1, passRush: 0.5, early: 0, serveWide: 0.25, cross: 0.85,
         patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, err: 1.1, wall: 1.8, wallShort: 0.3, finish: 0.9,
       },
       colors: { main: '#8f5bff', glow: '#28f0d6', dark: '#2a1257', accent: '#ff3fa4' },
