@@ -2,7 +2,8 @@
 // Releases a new version of the game: `npm run bump patch|minor|major`, or
 // `npm run bump 1.4.0`. It sets the version in package.json and in Settings >
 // About (index.html), and moves CHANGELOG.md's Unreleased notes under the new
-// version with today's date. Commit the result; on main, GitHub Actions
+// version with today's date, and rewrites js/news.js (What's new). Commit
+// the result; on main, GitHub Actions
 // (.github/workflows/release.yml) tags it and makes the GitHub release.
 const fs = require('fs');
 const path = require('path');
@@ -40,4 +41,5 @@ const shown = /(<span class="ver" id="appVersion">)[^<]*(<\/span>)/;
 if (!shown.test(html)) throw new Error('index.html: #appVersion not found');
 fs.writeFileSync(file('index.html'), html.replace(shown, `$1${to}$2`));
 
+require('./news').write();
 console.log(`${from} -> ${to}`);
