@@ -175,8 +175,8 @@ test('a download the phone killed part way is never opened', async () => {
   const sw = worker(siteOf('b1'));
   await sw.start();
   // (no BUILD_KEY: the worker was stopped before it could tidy up)
-  const url = 'https://game.test/', part = 'ct-6 ' + (Date.now() + 1000);
-  assert.ok([...sw.stores.keys()][0].startsWith('ct-6 '), 'the VERSION this test names');
+  const url = 'https://game.test/', part = 'ct-7 ' + (Date.now() + 1000);
+  assert.ok([...sw.stores.keys()][0].startsWith('ct-7 '), 'the VERSION this test names');
   sw.stores.set(part, new Map([[url, new Response('half b2')]]));
   const again = worker(null, sw.stores);   // the worker starts afresh, offline
   assert.equal(await again.open('/'), './ b1');

@@ -23,3 +23,20 @@ test('CHANGELOG.md has notes for this version, newest first, under Unreleased', 
   assert.equal(heads[0], 'Unreleased');
   assert.match(heads[1] || '', new RegExp(`^${version.replace(/\./g, '\\.')} - \\d{4}-\\d{2}-\\d{2}$`), `CHANGELOG.md's newest release should be ${version}`);
 });
+
+test("the game's What's new copy (js/news.js) matches CHANGELOG.md", () => {
+  const news = require('../tools/news');
+  assert.equal(read('js/news.js'), news.source(read('CHANGELOG.md'), version), 'js/news.js is out of date: run node tools/news.js');
+  const rel = news.releases(read('CHANGELOG.md'));
+  assert.equal(rel[0].v, version);
+  for (const r of rel) {
+    assert.ok(r.notes.length, `${r.v} has no notes for players`);
+    for (const n of r.notes) assert.ok(!/#\d|\bPR\b|\.js\b|`/.test(n), `${r.v}: "${n}" reads like a developer note; players see this`);
+  }
+});
+
+test('notes that wrap onto a second line stay one note', () => {
+  const { releases } = require('../tools/news');
+  const r = releases('## Unreleased\n\n- soon\n\n## 1.2.3 - 2027-01-02\n\nIntro.\n\n- First line\n  goes on.\n- **Second** `one`\n\n## 1.2.2 - 2027-01-01\n\n- Old\n');
+  assert.deepEqual(r, [{ v: '1.2.3', date: '2027-01-02', notes: ['First line goes on.', 'Second one'] }, { v: '1.2.2', date: '2027-01-01', notes: ['Old'] }]);
+});

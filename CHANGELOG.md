@@ -8,38 +8,47 @@ and shows in Settings > About. Versions are `MAJOR.MINOR.PATCH`:
 - **MAJOR** (1.0.0 → 2.0.0): a change that breaks online play between old and
   new builds, or wipes saved progress.
 
-Each pull request that changes the game adds a line under **Unreleased**.
-To release, run `npm run bump patch` (or `minor`, `major`): it moves those
-lines under the new version and updates `package.json` and `index.html`.
-When that reaches `main`, GitHub Actions tags it `vX.Y.Z` and makes a GitHub
-release from its notes.
+Players read these notes in the game (Settings > About > What's new, and a
+notice on the menu after an update), so write each line for them: what they
+will notice, in plain words, with no code names, file names or PR numbers.
+One short sentence each, starting with what changed ("Slices stay lower").
+
+Each pull request that changes the game adds its lines under **Unreleased**
+and runs `npm run bump patch` (or `minor`, `major`) before it merges, so
+every merge is a release. The bump moves the lines under the new version,
+updates `package.json` and `index.html`, and rewrites `js/news.js`, the copy
+the game shows. When it reaches `main`, GitHub Actions tags it `vX.Y.Z` and
+makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.2.0 - 2026-12-22
+
+- Swipe early and the ball flies long; swipe late and it drops into the net.
+- Topspin forgives a mistimed swipe more than a flat, fast shot.
+- Octopus stands further back and runs faster.
+- Philosopher stands a little further back, and plays fewer drop shots as the
+  CPU.
+- Chill, Club and Pro have been rebalanced.
+- Both phones stay better in step in online matches.
+
 ## 1.1.0 - 2026-12-22
 
-- Timing now changes how high the ball goes. Swipe early and it flies long,
-  swipe late and it drops into the net. The further off you are, the worse it
-  gets, and a falling ball is harder to time.
-- Topspin is safer: it forgives a mistimed swipe more than a flat, fast shot.
-- Octopus stands further back and runs faster. Philosopher stands a little
-  further back, and plays fewer drop shots as the CPU.
-- The CPU has been rebalanced at Chill, Club and Pro.
-- A small fix that keeps both phones in step in online matches.
+- What's new shows what changed in each update. Tap a notice like this one on
+  the menu, or find it any time in Settings.
 
 ## 1.0.0 - 2026-12-22
 
 The first numbered version: the game as it stands on 22 December 2026.
 
-- Octopus and Philosopher, swipe to hit and tap to move, with Automove on by
-  default.
-- CPU at Chill, Club and Pro, with tiebreak, one-set and best-of-three
-  matches, and Resume after leaving a CPU match.
-- Online play by room code or Quick match, through the Cloudflare relay.
-- Tutorial and Practice for every shot.
-- Neon, Concrete 3D and Rain 3D themes, Auto/Smooth/Balanced/Sharp/Max
-  graphics, chase and first-person cameras, zen mode.
-- Cardboard VR with a second phone as a swipe pad.
-- Achievements, stats and match history.
-- Installable app with offline CPU play and background updates; Android app on
-  Google Play.
+- Play as Octopus or Philosopher: swipe to hit, tap to move, or let Automove
+  run for you.
+- Play the CPU at Chill, Club or Pro, in a tiebreak, one set or best of three,
+  and pick up where you left off with Resume.
+- Play online with a friend by room code, or anyone with Quick match.
+- Learn every shot in the Tutorial, then drill them in Practice.
+- Three courts (Cyberpunk, Concrete 3D and Rain 3D), two cameras and zen mode.
+- Cardboard VR, with a second phone as the swipe pad.
+- Trophies, stats and your match history.
+- Install it as an app and play the CPU offline; updates download by
+  themselves.
