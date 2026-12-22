@@ -1912,11 +1912,78 @@
     }
   }
 
+  // ?bench: a speed test of the flat (Cyberpunk) court on this phone. The
+  // menu's CPU-v-CPU rally plays with the menu hidden, at the Graphics level
+  // and camera set in Settings, while each part of the scene is left out in
+  // turn; then a table shows the frame rate (uncapped, so a 120 Hz screen
+  // can show up to 120), the slowest frames and the drawing calls' time.
+  // A part whose removal lifts the frame rate a lot is what to speed up.
+  // (Frame rate, not the calls' time, is what counts in Chrome on Android:
+  // its graphics chip does the real drawing after the calls return.)
+  const BENCH = /[?&]bench\b/.test(location.search);
+  let bench = null;
+  const BENCH_STEPS = [
+    ['Everything', []], ['No sky', ['sky']], ['No billboard', ['board']], ['No roof and court paint', ['ground']],
+    ['No court lines', ['lines']], ['No cars', ['cars']], ['No lamps', ['lamps']], ['No players', ['players']],
+    ['No net', ['net']], ['No ball', ['ball']], ['Sky only', ['board', 'ground', 'lines', 'cars', 'lamps', 'players', 'net', 'ball']],
+    ['Everything again', []],
+  ];
+  const BENCH_SETTLE = 1000, BENCH_TIME = 3000;
+  function runBench() {
+    document.body.classList.add('bench');
+    $('menu').hidden = true;
+    const box = document.createElement('div');
+    box.id = 'benchBox';
+    document.body.appendChild(box);
+    const rows = [];
+    // (the 3D courts are drawn by three.js, not in parts: just their total)
+    const steps = theme === 'cyberpunk' ? BENCH_STEPS : [['Everything', []], ['Everything again', []]];
+    let i = -1, from = 0, gaps = [], draw = 0, last = 0;
+    const next = (now) => {
+      i++; gaps = []; draw = 0; last = 0; from = now + BENCH_SETTLE;
+      if (i >= steps.length) { finish(); return; }
+      renderer.skip = new Set(steps[i][1]);
+      box.textContent = `Speed test ${i + 1}/${steps.length}: ${steps[i][0]}`;
+    };
+    const finish = () => {
+      bench = null; renderer.skip = null;
+      const head = `Speed test · ${theme} · Graphics ${gfx}${renderer.auto ? ' (level ' + renderer.quality + ')' : ''} · ${view} · x${renderer.dpr} · ${innerWidth}x${innerHeight} · ${(navigator.userAgent.match(/(Chrome|Firefox|Version)\/[\d.]+/) || [''])[0]}`;
+      box.innerHTML = '';
+      const h = document.createElement('div'); h.textContent = head; box.appendChild(h);
+      const t = document.createElement('table');
+      t.innerHTML = '<tr><th></th><th>fps</th><th>slow 5%</th><th>calls</th></tr>' + rows.map((r) =>
+        `<tr><td>${r.name}</td><td>${r.fps.toFixed(0)}</td><td>${r.slow.toFixed(1)} ms</td><td>${r.draw.toFixed(1)} ms</td></tr>`).join('');
+      box.appendChild(t);
+      const b = document.createElement('button'); b.className = 'pill'; b.textContent = 'Run again';
+      b.addEventListener('click', () => location.reload());
+      box.appendChild(b);
+      console.log(head + '\n' + rows.map((r) => `${r.name}\t${r.fps.toFixed(1)} fps\t${r.slow.toFixed(1)} ms\t${r.draw.toFixed(2)} ms`).join('\n'));
+    };
+    bench = {
+      tick(now, ms) {
+        // (waits for a 3D court to load and for Auto graphics to pick its level)
+        if (CT.loading3d(renderer) || renderer.calib) { if (i >= 0) { i--; next(now); } return; }
+        if (i < 0) { next(now); return; }
+        if (now < from) return;
+        if (last) { gaps.push(now - last); draw += ms; }
+        last = now;
+        if (now - from >= BENCH_TIME && gaps.length > 10) {
+          const total = gaps.reduce((a, b) => a + b, 0);
+          const sorted = gaps.slice().sort((a, b) => b - a);
+          const worst = sorted.slice(0, Math.max(1, Math.round(sorted.length * 0.05)));
+          rows.push({ name: steps[i][0], fps: (1000 * gaps.length) / total, slow: worst.reduce((a, b) => a + b, 0) / worst.length, draw: draw / gaps.length });
+          next(now);
+        }
+      },
+    };
+  }
+
   function frame(now) {
     animatePortraits(now);
     // 60 frames a second at most: a 90 or 120 Hz phone would otherwise draw
     // the whole scene up to twice as often for little gain
-    if (now < frameDue - 2) { requestAnimationFrame(frame); return; }
+    // (?bench times the drawing uncapped, to see how much room is left)
+    if (now < frameDue - 2 && !bench) { requestAnimationFrame(frame); return; }
     // After a late frame the next one still waits most of a frame: on a 120 Hz
     // screen, catching up at once would show frames 25 ms then 8 ms apart.
     frameDue = now - frameDue > 50 ? now + FRAME_MS : Math.max(frameDue + FRAME_MS, now + FRAME_MS - 4);
@@ -1948,7 +2015,9 @@
       const info = paused ? null : CT.incomingInfo(game, me), ball = game.ball;
       const land = paused || zenOn() ? null : CT.landingFor(game, me, info);
       game.ball = CT.viewBall(game);
+      const t0 = bench ? performance.now() : 0;
       try { CT.renderGame(renderer, game, me, info, land); } finally { game.ball = ball; }
+      if (bench) bench.tick(now, performance.now() - t0);
       placeListener();
     }
     requestAnimationFrame(frame);
@@ -2599,7 +2668,8 @@
     showMenu();
     let demoDone = true;
     try { demoDone = localStorage.getItem('ct.demo') === '1'; } catch (e) { /* storage is optional */ }
-    if (!seen && !demoDone && !loadSaved() && !new URLSearchParams(location.search).has('menu')) startDemo();
+    if (BENCH) runBench();
+    else if (!seen && !demoDone && !loadSaved() && !new URLSearchParams(location.search).has('menu')) startDemo();
     setZen(zen);
     setFull(fullOn);
     const fontsReady = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();

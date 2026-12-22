@@ -236,6 +236,12 @@
     background: rgba(9, 7, 24, 0.92); border: 1px solid var(--cyan); box-shadow: 0 0 14px rgba(37, 217, 255, 0.28);
     color: var(--ink); font: 700 11px var(--ui); letter-spacing: 0.14em; text-transform: uppercase; }
   #update[hidden], body:has(#menu[hidden]) #update { display: none; }
+  /* ?bench: the speed test's progress, then its results (main.js runBench) */
+  #benchBox { position: fixed; z-index: 60; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); padding: 8px 10px;
+    border-radius: 6px; background: rgba(9, 7, 24, 0.94); border: 1px solid var(--cyan); color: var(--ink); font: 600 12px var(--ui); }
+  #benchBox table { width: 100%; margin: 6px 0; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  #benchBox td, #benchBox th { padding: 2px 4px; text-align: right; }
+  #benchBox td:first-child { text-align: left; }
   #update .row { display: flex; justify-content: space-between; gap: 12px; }
   #update .pct { color: var(--cyan); font-variant-numeric: tabular-nums; }
   #update .bar { height: 3px; border-radius: 2px; background: rgba(122, 92, 255, 0.25); overflow: hidden; }

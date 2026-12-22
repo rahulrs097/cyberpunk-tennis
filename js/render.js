@@ -1576,11 +1576,13 @@
     ctx.restore();
   }
 
-  function drawCourt(ctx, r) {
+  function drawCourt(ctx, r, paint = true, lineOn = true) {
     const D = COURT.DW, L = COURT.HL, S = COURT.SW;
     // opaque paint (pre-blended over the asphalt) is much cheaper to fill
-    fillPoly(ctx, r, [[-D - 1.2, -L - 2.5], [D + 1.2, -L - 2.5], [D + 1.2, L + 2.5], [-D - 1.2, L + 2.5]], '#17294a');
-    fillPoly(ctx, r, [[-S, -L], [S, -L], [S, L], [-S, L]], '#1b3a66');
+    if (paint) {
+      fillPoly(ctx, r, [[-D - 1.2, -L - 2.5], [D + 1.2, -L - 2.5], [D + 1.2, L + 2.5], [-D - 1.2, L + 2.5]], '#17294a');
+      fillPoly(ctx, r, [[-S, -L], [S, -L], [S, L], [-S, L]], '#1b3a66');
+    }
     const lines = [
       [-D, -L, D, -L], [-D, L, D, L],
       [-D, -L, -D, L], [D, -L, D, L],
@@ -1594,7 +1596,7 @@
     // put as you move or turn. Far away a strip is kept at least a pixel or
     // so wide; long lines are cut into short pieces so that width can change
     // along them. All the pieces of a pass are filled in one go.
-    for (const pass of [0, 1]) {
+    for (const pass of lineOn ? [0, 1] : []) {
       const half = pass ? 0.04 : 0.15, minPx = pass ? 0.6 : 2;
       const hw = (x, y) => Math.max(half, minPx / sizeAt(r, x, y, 0));
       ctx.beginPath();
@@ -2132,10 +2134,13 @@
   }
 
   function drawScene(ctx, r, g, human, info, land) {
-    drawSky(ctx, r);
-    drawBillboard(ctx, r);
-    drawLot(ctx, r);
-    drawCourt(ctx, r);
+    // (r.skip: the parts main.js's ?bench test leaves out, to see what each costs)
+    const sk = r.skip, on = (part) => !sk || !sk.has(part);
+    if (on('sky')) drawSky(ctx, r);
+    else { ctx.fillStyle = '#02030a'; ctx.fillRect(0, 0, r.W, r.H); }
+    if (on('board')) drawBillboard(ctx, r);
+    if (on('ground')) drawLot(ctx, r);
+    drawCourt(ctx, r, on('ground'), on('lines'));
 
     for (const m of g.marks) {
       ctx.strokeStyle = `rgba(228,255,74,${(1 - m.age / 1.2) * 0.8})`;
@@ -2166,11 +2171,11 @@
     }
     for (let i = 0; i < sceneN; i++) {
       const it = scene[i], o = it.o;
-      if (it.kind === CAR) drawCar(ctx, r, o);
-      else if (it.kind === LAMP) drawLamp(ctx, r, o);
-      else if (it.kind === PLAYER) drawPlayer(ctx, r, g, o);
-      else if (it.kind === NET) drawNet(ctx, r);
-      else drawBall(ctx, r, g);
+      if (it.kind === CAR) { if (on('cars')) drawCar(ctx, r, o); }
+      else if (it.kind === LAMP) { if (on('lamps')) drawLamp(ctx, r, o); }
+      else if (it.kind === PLAYER) { if (on('players')) drawPlayer(ctx, r, g, o); }
+      else if (it.kind === NET) { if (on('net')) drawNet(ctx, r); }
+      else if (on('ball')) drawBall(ctx, r, g);
       it.o = null;
     }
     if (r.view === 'first') {
