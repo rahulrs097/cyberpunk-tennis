@@ -76,7 +76,7 @@ test('assetlinks.json ties the Play app to this site', () => {
 // phone already holds ({ name: Map of url to Response }).
 function worker(site, stores = new Map()) {
   const scope = 'https://game.test/', on = {}, net = { site };
-  const urlOf = (r) => new URL(typeof r === 'string' ? r : r.url, scope).href;
+  const urlOf = (r) => new URL(r.url || r, scope).href;
   const cache = (name) => {
     if (!stores.has(name)) stores.set(name, new Map());
     const m = stores.get(name);
@@ -96,10 +96,10 @@ function worker(site, stores = new Map()) {
     addEventListener: (type, f) => { on[type] = f; },
   };
   vm.runInNewContext(read('sw.js'), {
-    self, URL, Response, Headers, Blob,
+    self, URL, Response, Headers, Blob, AbortController, setTimeout, clearTimeout,
     caches: { open: async (n) => cache(n), keys: async () => [...stores.keys()], delete: async (n) => stores.delete(n) },
     fetch: async (r) => {
-      if (!net.site) throw new TypeError('no connection');
+      if (!net.site || net.left-- <= 0) throw new TypeError('no connection');
       const text = net.site[new URL(urlOf(r)).pathname];
       return text === undefined ? new Response('not found', { status: 404 }) : new Response(text);
     },
@@ -153,4 +153,40 @@ test('an ad taken down does not stop phones that have seen it from updating', as
   sw.net.site = siteOf('b3');
   delete sw.net.site['/js/main.js'];
   assert.deepEqual({ ...(await sw.update('b3')) }, { t: 'update', failed: true });
+});
+
+test('an update cut off at any file leaves the old build whole, and the next try finishes it', async () => {
+  for (let left = 0; left <= shell().length; left += 3) {
+    const sw = worker(siteOf('b1'));
+    await sw.start();
+    sw.net.site = siteOf('b2');
+    sw.net.left = left;
+    assert.equal((await sw.update('b2')).failed, true, `cut after ${left}`);
+    for (const p of shell()) assert.equal(await sw.open(p), `${p} b1`, `${p}, cut after ${left}`);
+    assert.equal(JSON.parse(await sw.open('/sw-build')).v, 'b1');
+    assert.equal(sw.stores.size, 1, 'the part download is thrown away');
+    sw.net.left = undefined;
+    assert.equal((await sw.update('b2')).done, true);
+    for (const p of shell()) assert.equal(await sw.open(p), `${p} b2`);
+  }
+});
+
+test('a download the phone killed part way is never opened', async () => {
+  const sw = worker(siteOf('b1'));
+  await sw.start();
+  // (no BUILD_KEY: the worker was stopped before it could tidy up)
+  const url = 'https://game.test/', part = 'ct-6 ' + (Date.now() + 1000);
+  assert.ok([...sw.stores.keys()][0].startsWith('ct-6 '), 'the VERSION this test names');
+  sw.stores.set(part, new Map([[url, new Response('half b2')]]));
+  const again = worker(null, sw.stores);   // the worker starts afresh, offline
+  assert.equal(await again.open('/'), './ b1');
+});
+
+test('two tabs asking for an update share one download, and both hear it is done', async () => {
+  const sw = worker(siteOf('b1'));
+  await sw.start();
+  sw.net.site = siteOf('b2');
+  const said = await Promise.all([sw.update('b2'), sw.update('b2')]);
+  assert.deepEqual(said.map((m) => m.done), [true, true]);
+  assert.equal(sw.stores.size, 1);
 });

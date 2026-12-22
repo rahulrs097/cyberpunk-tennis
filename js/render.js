@@ -599,12 +599,18 @@
 
   // The 3D view is a separate module (and three.js), fetched the first time
   // it's picked. Until it's ready, or if the phone has no WebGL, the flat
-  // view carries on.
+  // view carries on. (Once the code is in, render3d.js has its own limit on
+  // waiting for the pictures: LOAD_WAIT.)
+  const CODE_WAIT = 8000;   // ms: longer than this, and play starts on the flat court (r.late)
   function load3d(r) {
     if (r.three || r.threeFailed) return;
     r.three = { ready: false };
+    const timer = setTimeout(() => { r.late = true; }, CODE_WAIT);
     import(new URL('js/render3d.js', document.baseURI).href)
+      .then((m) => (r.late ? new Promise((go) => { r.lateGo = () => go(m); }) : m))
       .then((m) => {
+        clearTimeout(timer);
+        r.late = false;
         r.three = m.create3d(r, CT.R2D);
         // the 3D picture and the clear canvas for the guides sit over the
         // flat one, and let touches through to it
@@ -615,7 +621,7 @@
         r.canvas.after(r.three.canvas, r.ov);
         if (r.args) resize(r, ...r.args);
       })
-      .catch((e) => { console.warn('3D view unavailable', e); r.three = null; r.threeFailed = true; });
+      .catch((e) => { console.warn('3D view unavailable', e); clearTimeout(timer); r.three = null; r.threeFailed = true; });
   }
 
   function show3d(r, on) {
@@ -2224,6 +2230,9 @@
   }
   function draw(r, g, human, info, land, now, dt) {
 
+    // (3D that came after play had started on the flat court waits for the
+    // match to end, so the view never changes under a point)
+    if (r.lateGo && !g.control.some((k) => k !== 'cpu')) { r.lateGo(); r.lateGo = null; }
     const ctx = r.ctx;
     ctx.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
     const d3 = !r.vr && r.want3d && r.three && r.three.ready && r.three.loaded() ? r.three : null;
@@ -2264,7 +2273,7 @@
   // true while the loading sky covers the court (main.js holds the match
   // and ignores touches meanwhile, as nothing of it can be seen)
   function loading3d(r) {
-    return !r.vr && !!r.want3d && !r.threeFailed && !(r.three && r.three.ready && r.three.loaded() && !r.calib);
+    return !r.vr && !!r.want3d && !r.threeFailed && !r.late && !(r.three && r.three.ready && r.three.loaded() && !r.calib);
   }
 
   // what shows while the 3D theme loads: the night sky's colours and a thin
