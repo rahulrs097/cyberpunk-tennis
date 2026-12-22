@@ -120,6 +120,46 @@
     seen = true;
     try { localStorage.setItem('ct.seen', '1'); } catch (e) { /* storage is optional */ }
   }
+  // What's new (CT.NEWS, from CHANGELOG.md): the notes since the version you
+  // last looked at ('ct.news') show as a notice on the menu until you open
+  // them or start a match. New players never get the notice: everything is
+  // new to them. Someone who played before versions began counts as on 1.0.0.
+  const verNum = (v) => String(v || '0.0.0').split('.').map(Number);
+  const newer = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+  let newsSeen = null;
+  try { newsSeen = localStorage.getItem('ct.news'); } catch (e) { /* storage is optional */ }
+  if (!newsSeen) newsSeen = seen ? '1.0.0' : CT.VERSION;
+  const freshNews = () => (CT.NEWS || []).filter((r) => newer(r.v, newsSeen) && r.notes.length);
+  function markNewsSeen() {
+    newsSeen = CT.VERSION;
+    try { localStorage.setItem('ct.news', newsSeen); } catch (e) { /* storage is optional */ }
+    $('newsNote').hidden = true;
+  }
+  function newsNote() {
+    const fresh = freshNews();
+    $('newsNote').hidden = !fresh.length;
+    if (!fresh.length) return;
+    const notes = fresh.flatMap((r) => r.notes);
+    $('newsNoteV').textContent = fresh[0].v;
+    $('newsNoteText').textContent = notes[0] + (notes.length > 1 ? ` (and ${notes.length - 1} more)` : '');
+  }
+  function showNews() {
+    const fresh = new Set(freshNews().map((r) => r.v)), list = $('newsList');
+    list.replaceChildren();
+    for (const r of CT.NEWS || []) {
+      const box = document.createElement('section'), h = document.createElement('h3'), when = document.createElement('small'), ul = document.createElement('ul');
+      box.className = 'rel' + (fresh.has(r.v) ? ' fresh' : '');
+      h.textContent = r.v;
+      when.textContent = new Date(r.date + 'T12:00:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+      h.append(when);
+      for (const n of r.notes) { const li = document.createElement('li'); li.textContent = n; ul.append(li); }
+      box.append(h, ul);
+      list.append(box);
+    }
+    markNewsSeen();
+    $('news').hidden = false;
+    $('news').scrollTop = 0;
+  }
   const TIPS = ['Swipe down to slice', 'A short swipe is a drop shot', 'Swipe towards a corner to aim there', 'A slow, long swipe up is a lob',
     'Flick fast for pace. Too hard and it flies long', 'Tap the court to run there yourself', 'At the net, swipe before the ball bounces',
     'The bar under your name is stamina: running and power shots drain it'];
@@ -2125,7 +2165,7 @@
   }
   function reloadIfNewBuild() {
     if (!newBuild || !fetched || document.hidden) return;
-    const quiet = ['lobby', 'pad', 'trophies', 'help', 'settings', 'end', 'pauseMenu'].every((id) => $(id).hidden);
+    const quiet = ['lobby', 'pad', 'trophies', 'help', 'news', 'settings', 'end', 'pauseMenu'].every((id) => $(id).hidden);
     // (not while a name or room code is being typed)
     const el = document.activeElement, typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
     if ($('menu').hidden || !quiet || typing) return;
@@ -2167,6 +2207,7 @@
     setDemo(false);
     retireSaved();
     clearSaved();
+    if (!$('newsNote').hidden) markNewsSeen();
     savedLevel = lv;
     canSave = true;
     const cpuChar = humanChar === 'octopus' ? 'philosopher' : 'octopus';
@@ -2275,7 +2316,7 @@
   // (back from the privacy policy, the page may start again on that entry)
   let backEntry = !!(history.state && history.state.ct === 'back'), dropping = false;
   function backCloses() {
-    return $('menu').hidden || ['settings', 'trophies', 'help', 'practice'].some((id) => !$(id).hidden);
+    return $('menu').hidden || ['news', 'settings', 'trophies', 'help', 'practice'].some((id) => !$(id).hidden);
   }
   function syncBack() {
     if (dropping) return;
@@ -2287,7 +2328,8 @@
     if (dropping) { dropping = false; return; }   // our own step back
     backEntry = false;
     const open = (id) => !$(id).hidden;
-    if (open('settings')) $('settingsClose').click();
+    if (open('news')) $('newsClose').click();
+    else if (open('settings')) $('settingsClose').click();
     else if (open('trophies')) $('achClose').click();
     else if (open('help')) $('helpClose').click();
     else if (open('practice')) $('practiceClose').click();
@@ -2717,7 +2759,7 @@
     checkBuild();
     setInterval(() => { if (!document.hidden) checkBuild(); }, 5 * 60 * 1000);
     // closing the trophies or help sheet lands back on the menu
-    for (const id of ['trophies', 'help', 'settings', 'practice']) new MutationObserver(reloadIfNewBuild).observe($(id), { attributes: true, attributeFilter: ['hidden'] });
+    for (const id of ['trophies', 'help', 'news', 'settings', 'practice']) new MutationObserver(reloadIfNewBuild).observe($(id), { attributes: true, attributeFilter: ['hidden'] });
     document.querySelectorAll('.pick').forEach((b) => b.addEventListener('click', () => pickChar(b.dataset.char)));
     // the chips picked, and what Play will start
     const litTile = () => {
@@ -2903,6 +2945,10 @@
     $('achClose').addEventListener('click', () => { $('trophies').hidden = true; });
     $('settingsBtn').addEventListener('click', () => { $('settings').hidden = false; $('settings').scrollTop = 0; });
     $('settingsClose').addEventListener('click', () => { $('settings').hidden = true; });
+    $('newsBtn').addEventListener('click', showNews);
+    $('newsNote').addEventListener('click', showNews);
+    $('newsClose').addEventListener('click', () => { $('news').hidden = true; });
+    newsNote();
     window.addEventListener('popstate', onBack);
     document.querySelectorAll('[data-stats]').forEach((b) => b.addEventListener('click', () => showStats(b.dataset.stats)));
     $('histNewer').addEventListener('click', () => showHistory(statMode, histPage - 1));
