@@ -309,6 +309,70 @@ test('the CPU Octopus passes a net player hard and wide', () => {
   assert.ok(oc > 60, `${oc} of 120 were hard and wide`);
 });
 
+test('a surprise approach gets a weaker pass out of Octopus than one he saw coming', () => {
+  const CT = loadEngine(4);
+  const hidden = (slack) => {
+    const n = [];
+    for (let i = 0; i < 60; i++) {
+      const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', ...levelOpts(CT, 'pro'), control: ['human', 'cpu'] });
+      const [o, c] = g.players;
+      Object.assign(o, { x: 0, y: -3.2, moving: false });
+      Object.assign(c, { x: 0, y: 14, plan: { slack } });
+      Object.assign(g.ball, { pos: { x: -0.7, y: 13.65, z: 1 }, vel: { x: 0, y: 12, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 0 });
+      g.phase = 'rally';
+      o.reactUntil = 0;
+      g.autoMove[0] = true;
+      CT._cpuHit(g, c);
+      n.push(o.reactUntil - g.time);
+    }
+    return Math.max(...n);
+  };
+  assert.ok(hidden(0.6) > hidden(0.1) + 0.1, 'with time he hides it, rushed he cannot');
+});
+
+test("Philosopher's full-pace forehand keeps enough topspin to kick up", () => {
+  const CT = loadEngine();
+  const spin = (id) => {
+    const { g, p } = atContact(CT, id, -1.5, -12.5, 1);
+    return Math.abs(CT._computeShot(g, p, { aim: 0, landX: 0, pace: 1, spinDir: 1, curve: 0, depth: 1 }, 0).spin);
+  };
+  assert.ok(spin('philosopher') > spin('octopus') * 2, `${spin('philosopher')} v ${spin('octopus')}`);
+});
+
+// a Pro CPU that has seen rally shots land at `u` (1 = its left sideline),
+// just before the player hits: where it heads
+function guessing(CT, u, level = 'pro') {
+  const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', ...levelOpts(CT, level), control: ['human', 'cpu'] });
+  const [o, c] = g.players;
+  Object.assign(o, { x: 0, y: -13 }); Object.assign(c, { x: 0, y: 14, tx: 0, ty: 14 });
+  g.scout[0].aim = { fh: { n: 5, u }, bh: { n: 5, u }, open: { n: 0, u: 0 } };
+  Object.assign(g.ball, { pos: { x: 0.5, y: -10, z: 1 }, vel: { x: 0, y: -15, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 1 });
+  g.phase = 'rally';
+  for (let i = 0; i < 6; i++) CT.updateGame(g, 1 / 60);
+  return { g, c };
+}
+
+test('a thinking CPU sets off early for the side a player keeps hitting to, and not for a mixed one', () => {
+  const CT = loadEngine();
+  assert.ok(guessing(CT, 0.9).c.tx > 0.8);
+  assert.ok(guessing(CT, -0.9).c.tx < -0.8);
+  assert.equal(guessing(CT, 0.1).c.tx, 0);
+  assert.ok(guessing(CT, 0.9, 'chill').c.tx < 0.4, 'Chill barely reads it');
+});
+
+test('guessing wrong leaves the CPU on the wrong foot; guessing right saves its reaction time', () => {
+  const CT = loadEngine();
+  const wait = (landX) => {
+    const { g, c } = guessing(CT, 0.9), p = g.players[0];
+    Object.assign(g.ball.pos, { x: p.x + 0.6, y: p.y + 0.35, z: 1 });
+    CT._applyShot(g, p, CT._computeShot(g, p, { aim: 0, landX, pace: 0.9, spinDir: 1, curve: 0, depth: 1 }, 0));
+    return c.reactUntil - g.time;
+  };
+  const right = wait(3.5), wrong = wait(-3.5);
+  assert.ok(right <= 0.01, `right ${right}`);
+  assert.ok(wrong > right + 0.2, `wrong ${wrong}`);
+});
+
 test('a falling ball makes mistiming worse and a rising one milder', () => {
   const CT = loadEngine(), one = { ids: ['philosopher'], paces: [1], landXs: [0] };
   const drop = (vz) => mistimed(CT, 0, { ...one, vz }).up[0] - mistimed(CT, 1, { ...one, vz }).up[0];

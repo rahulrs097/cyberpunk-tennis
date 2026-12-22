@@ -14,10 +14,18 @@
   // forgiven and a big one isn't. Set with full-pace swipes, so that a player
   // with average timing misses them long, into the net and wide.
   const MISS_TILT = 1 * Math.PI / 180;   // radians up (early) or down (late), at one window off
+  const VOLLEY_TILT = 0.4;      // share of it on a volley, which is a punch and not a rising swing
   const SWING_RISE = 6.6;       // m/s: how fast a racket is rising as it meets the ball (measured: jssm.org, 16, 505)
   const MISS_DRIFT = 0.5;       // share of a serve's or a lob's sideways drift
   const MISS_PACE = 0.2;        // share of their loss of pace
   const OUTER = 2.5;            // a swipe more than this many windows off whiffs
+  const GUESS_LEAD = 0.4;       // how long before the opponent hits a Pro CPU sets off on a guess (s)
+  const GUESS_STEP = 1.6;       // and how far it leans that way (m)
+  const PATIENCE = 7;           // shots of its own before a thinking CPU starts forcing a long rally
+  const WRONG_FOOT = 0.15;      // time lost turning round after a wrong guess (s)
+  const DROP_EDGE = 2;          // see dropRoom
+  const GUESS_AFTER = 3;        // shots it needs to have seen first
+  const OPEN_FROM = 0.8;        // this far off the middle, there is an open side (m)
   const REACT = 0.24;           // split-step: seconds before an auto-moving player can react to a shot
   // Until it has reacted to a shot the CPU can only block a ball that comes
   // at its body (within BLOCK_REACH m); its full reach comes back over the
@@ -36,6 +44,8 @@
   const OVERHIT = 0.3;          // input.over from which the shot callout says Overhit
   const EASY = 0.6;             // share of the CPU's mistiming that an easy ball takes away
   // A smart CPU only follows a ball in when it had this much more time (s) to set up for it.
+  const SNEAK_SET = 0.25;       // how set a passer is against someone who sneaked in, as a share of the usual
+  const BASELINER_ZONE = 4.5;   // how close in (m) a CPU that never approaches must be to stay at the net
   const APPROACH_SLACK = 0.3;
   const NET_COVER = 3.2;        // how far off the net (m) a player at the net stands
   const LOB_COVER = 1.3;        // how much further back (m) a smart CPU stands against someone who lobs it
@@ -92,7 +102,7 @@
       stamina: 100, cap: 100, run: 0, rest: 0, streak: 0,
       swing: -1, swingWing: 'fh', moving: false, anim: side * 1.7,
       prevRel: null, cross: null, pending: null, plan: null,
-      v: 0, dirX: 0, dirY: 0, reactUntil: 0, speedF: 1,
+      v: 0, dirX: 0, dirY: 0, reactUntil: 0, guess: 0, speedF: 1,
     };
   }
 
@@ -214,7 +224,8 @@
     const legs = (p) => Array.isArray(p) && p.length >= 2 && p.length <= 4 && pair(p.slice(0, 2), (v) => Number.isFinite(v) && v >= 0 && v <= 100) &&
       p.slice(2).every((v) => Number.isFinite(v) && v >= 0) && (p.length < 4 || p[3] <= p[2]);
     if (!pair(s.game.stamina, legs)) return false;
-    if (!pair(s.game.scout, (sc) => !!sc && wing(sc.fh) && wing(sc.bh) && Number.isFinite(sc.points) && Number.isFinite(sc.net))) return false;
+    if (!pair(s.game.scout, (sc) => !!sc && wing(sc.fh) && wing(sc.bh) && Number.isFinite(sc.points) && Number.isFinite(sc.net) &&
+      (sc.aim == null || ['fh', 'bh', 'open'].every((k) => sc.aim[k] && Number.isFinite(sc.aim[k].n) && Number.isFinite(sc.aim[k].u))))) return false;
     return s.game.lastGames == null || Number.isFinite(s.game.lastGames);
   }
   const own = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
@@ -224,6 +235,11 @@
   function autoMoves(g, side) { return g.control[side] === 'cpu' || !!g.autoMove[side]; }
 
   function emit(g, type, data) { g.onEvent(type, data || {}); }
+  // Where a player's rally shots have been landing, recent ones counting most:
+  // for each wing (u: -1 one sideline, +1 the other), and how often they go
+  // away from where the opponent stood (open: +1 always, -1 always behind them).
+  const newAimScout = () => ({ fh: { n: 0, u: 0 }, bh: { n: 0, u: 0 }, open: { n: 0, u: 0 } });
+  const noteAim = (a, u) => { a.u += (clamp(u, -1, 1) - a.u) * (a.n ? 0.3 : 1); a.n++; };
   const newServeScout = () => ({ deuce: { n: 0, u: 0 }, ad: { n: 0, u: 0 } });
   function staminaF(p) { return p.stamina / 100; }
   // Tired legs: top speed falls to 55% on empty.
@@ -268,7 +284,7 @@
     }
     for (const p of g.players) {
       p.tx = p.x; p.ty = p.y; p.swing = -1; p.pending = null; p.plan = null;
-      p.cross = null; p.prevRel = null; p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null;
+      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null;
       p.pattern = null; p.shotN = 0; p.lastTx = 0; p.seenAtNet = false; p.parked = false;
       if (!fresh) p.stamina = Math.min(p.cap, p.stamina + (p.cap - p.stamina) * (changeover ? STAMINA_CHANGEOVER : STAMINA_POINT));
     }
@@ -549,7 +565,8 @@
     } else {
       speed = lerp(ch.paceMin, ch.pace[wing], pace) * capF;
       const sm = ch.spin[wing];
-      spin = lerp(sm, sm * 0.12, pace);
+      // (hit hard, a drive flattens out; Philosopher's forehand keeps more: spinHold)
+      spin = lerp(sm, sm * (ch.spinHold ? ch.spinHold[wing] : 0.12), pace);
       // A slice keeps real backspin even when swiped fast (a flat topspin
       // drive loses its spin with pace, but a hard slice still skids and stays
       // low), and comes off a little slower.
@@ -632,7 +649,7 @@
       if (!isLob && kind !== 'overhead') {
         const v = sol.vel, flat = Math.hypot(v.x, v.y), spd1 = Math.hypot(flat, v.z) * (1 - (1 - powerF) * MISS_PACE);
         const pass = clamp(1 - b.vel.z / SWING_RISE, 0.3, 2);
-        const up = Math.atan2(v.z, flat) - e * Math.abs(e) * MISS_TILT * pass, turn = Math.atan2(v.x, v.y) + drift * MISS_DRIFT;
+        const up = Math.atan2(v.z, flat) - e * Math.abs(e) * MISS_TILT * pass * (/volley/i.test(kind) ? VOLLEY_TILT : 1), turn = Math.atan2(v.x, v.y) + drift * MISS_DRIFT;
         const vel = { x: Math.sin(turn) * Math.cos(up) * spd1, y: Math.cos(turn) * Math.cos(up) * spd1, z: Math.sin(up) * spd1 };
         return { pos, vel, spin, side, kind, wing, err, e, powerF, lob: false, note, over };
       }
@@ -701,6 +718,7 @@
     const fl = CT.flight(b.pos, b.vel, b.spin, b.side);
     g.predLand = fl.land;
     const other = g.players[1 - p.side];
+    g.aimFrom = shot.kind === 'serve' ? null : { wing: shot.wing, x: other.x };
     // auto-moving players need a moment to read the shot; a human moving
     // themselves already has their own reaction time
     // (returners split-step as the server swings, so they react faster)
@@ -708,6 +726,12 @@
     if (autoMoves(g, other.side)) {
       other.reactUntil = g.time + (b.isServe ? 0.08 : (g.control[other.side] === 'cpu' ? g.cpuReact : REACT) + (other.ch.react || 0)) + (shot.hide || 0);
       cpuPlan(g, other);
+      // guessed right and already running: no time lost reading the shot.
+      // Guessed wrong: caught on the wrong foot, with the weight to turn round
+      const way = other.guess ? other.guess * (other.tx - other.x) : 0;
+      if (way > 0.3 && !shot.hide) other.reactUntil = g.time;
+      else if (way < -0.3) other.reactUntil += WRONG_FOOT;
+      other.guess = 0;
     }
     if (autoMoves(g, p.side)) cpuRecover(g, p);
     // (for the hero shot) a ball that lands in and that the other player
@@ -920,7 +944,9 @@
     // and cover the passing angle, rather than turning back halfway.
     // Lobbed back past COMMIT, it settles at the baseline instead.
     const fromNet = -c.fwd * c.y;
-    if (c.netSpot || fromNet < NET_ZONE || (c.atNet && fromNet < NET_COMMIT)) {
+    // (a baseliner drawn in by a short ball goes back unless he's right on the net)
+    const zone = cpu && !c.ch.tactics.approach ? BASELINER_ZONE : NET_ZONE;
+    if (c.netSpot || fromNet < zone || (c.atNet && fromNet < NET_COMMIT)) {
       c.netSpot = null;
       c.atNet = true;
       const s = netCover(g, c);
@@ -948,6 +974,27 @@
       const d = Math.min(Math.hypot(p.tx - p.x, p.ty - p.y), p.moving ? 0.5 : 0);
       p.tx = p.x + p.dirX * d; p.ty = p.y + p.dirY * d;
       p.plan = null;
+    }
+  }
+
+  // A thinking CPU doesn't wait for the shot: just before the opponent hits,
+  // it sets off for where they have been hitting from that wing, or for the
+  // open court if that's their habit. It never sees the swipe itself, so
+  // going the other way catches it moving the wrong way.
+  function cpuAnticipate(g) {
+    const b = g.ball;
+    for (const c of g.players) {
+      const opp = g.players[1 - c.side], aim = g.scout[opp.side].aim;
+      if (g.control[c.side] !== 'cpu' || c.guess || c.atNet || g.drill || !aim || !incomingTo(g, opp)) continue;
+      const gap = opp.fwd * b.pos.y - (opp.fwd * opp.y + CONTACT_AHEAD), v = -opp.fwd * b.vel.y;
+      if (gap <= 0 || v <= 0 || gap / v > GUESS_LEAD * g.cpuSmart) continue;
+      const w = aim[(b.pos.x - opp.x) * opp.fwd >= 0 ? 'fh' : 'bh'], open = aim.open;
+      let u = w.n >= GUESS_AFTER ? w.u : 0;
+      if (open.n >= GUESS_AFTER && Math.abs(c.x) > OPEN_FROM && Math.abs(open.u) > Math.abs(u)) u = -Math.sign(c.x) * open.u;
+      const sure = clamp((Math.abs(u) - 0.3) / 0.3, 0, 1) * g.cpuSmart;
+      if (!sure) continue;
+      c.guess = Math.sign(u);
+      c.tx = clamp(c.tx + c.guess * GUESS_STEP * sure, -COURT.SW, COURT.SW);
     }
   }
 
@@ -1112,16 +1159,21 @@
     const oppAtNet = -opp.fwd * opp.y < NET_ZONE;
     const oppDeep = -opp.fwd * opp.y > 12.5;
     const fromNet = -fwd * c.y;
+    // how far they'd have to come for a drop shot: a smart CPU only plays one
+    // when that's well over its own distance from the net
+    const dropRoom = -opp.fwd * opp.y + 0.8 * Math.abs(opp.x);
     // a tired opponent gets run from side to side
     const oppTired = staminaF(opp) < 0.4;
     if (c.pattern === null) c.pattern = Math.random() < smart * 0.8 ? T.patterns[Math.floor(Math.random() * T.patterns.length)] : '';
     const sc = g.scout[opp.side];
     // someone who keeps coming in gets lobbed more
     const netRate = sc.points > 4 ? sc.net / sc.points : 0;
+    // a rally that drags on: it stops waiting for a miss and goes after it
+    const drag = clamp((c.shotN - PATIENCE) / PATIENCE, 0, 1) * smart;
     let tx, lob = false, depth = g.cpuDepth, touch = false, pass = false;
     if (oppAtNet) {
       // they're at the net: lob over them or pass them
-      if (Math.random() < T.lob + smart * netRate * 0.4) { lob = true; tx = rand(-1.5, 1.5); }
+      if (Math.random() < T.lob * (1 + 2 * smart * netRate)) { lob = true; tx = rand(-1.5, 1.5); }
       else if (T.pass && b.pos.z > 0.3) {
         // a real passer: hard and flat, into whichever gap will be bigger by
         // the time the ball gets level with them
@@ -1131,7 +1183,7 @@
         const line = edge * rand(0.92, 1);
         tx = gap(line) > gap(-line) ? line : -line;
       } else { tx = away * edge * rand(0.75, 1); pace = Math.max(pace, 0.7); }
-    } else if (oppDeep && fromNet < T.dropFrom && slack > 0.3 && b.pos.z > 0.6 && Math.random() < T.drop * (0.4 + smart)) {
+    } else if (oppDeep && fromNet < T.dropFrom && dropRoom > fromNet + DROP_EDGE * smart && slack > 0.3 && b.pos.z > 0.6 && Math.random() < T.drop * (0.4 + smart) + 0.12 * drag) {
       // they're camped deep and this ball is close enough in: drop it short
       touch = true; depth = 0.12; pace = 0.15; spinDir = -1; tx = away * rand(0.5, 2);
     } else if (Math.abs(c.x) > 2.2 && slack > 0.25 && b.pos.z > 0.5 && Math.random() < T.angle * (0.4 + smart)) {
@@ -1143,6 +1195,14 @@
       const k = c.shotN % 3;
       if (k === 1) { spinDir = -1; pace = T.pace[0]; } else { spinDir = 1; pace = k === 2 ? T.pace[1] * g.cpuPace : pace; }
       tx = (k === 2 ? away : -(Math.sign(c.lastTx) || -weakSide)) * edge * rand(0.6, 0.85);
+    } else if (c.pattern === 'heavy' && slack > 0.15 && Math.random() >= drag) {
+      // his big forehand, heavy and high into the weaker wing, until it earns
+      // a way in to the net
+      tx = weakSide * edge * rand(0.6, 0.85); spinDir = 1; pace = Math.max(pace, 0.7 * g.cpuPace);
+    } else if (c.pattern === 'cage' && Math.abs(opp.x) <= 3 && Math.random() < 0.8 * (1 - drag)) {
+      // backhand to backhand, over and over, until they go for too much
+      const bhSide = -opp.fwd;
+      tx = bhSide * edge * rand(0.55, 0.8);
     } else if (Math.abs(opp.x) > (oppTired ? 1 : 1.8) && Math.random() < T.openCourt + (oppTired ? 0.3 : 0)) {
       tx = away * edge * rand(0.7, 1);            // into the open court
     } else if (c.pattern === 'pressure') {
@@ -1179,7 +1239,7 @@
     if (goFor) { pace = Math.max(pace, T.pace[1] * g.cpuPace); tx = away * edge * 0.85; }
     // Stronger levels also finish points: a ball with time to set up, or an
     // opponent pulled out of position, gets hit near the line away from them.
-    const attack = g.cpuAttack * T.attack * (Math.abs(opp.x) > 1.8 ? 1.5 : 1) * (1 + 0.3 * mood);
+    const attack = g.cpuAttack * T.attack * (Math.abs(opp.x) > 1.8 ? 1.5 : 1) * (1 + 0.3 * mood) * (1 + 2 * drag);
     if (!lob && !touch && !pass && !goFor && !highDeep && slack > 0.3 && b.pos.z > 0.6 && Math.random() < attack) {
       goFor = true;
       pace = Math.max(pace, Math.min(1, T.pace[1] + 0.15));
@@ -1189,15 +1249,28 @@
     if (!goFor && !touch && !pass && !highDeep) tx *= T.safe * (1 + 0.1 * Math.min(0, mood));
     if (slack < 0.2 && !lob && !pass) tx *= 0.5;           // stretched: play it back through the middle
     // A short ball with time to spare: hit an approach and follow it in.
-    const approach = !lob && !touch && !pass && T.approach > 0 && fromNet < 11 && slack > 0.15 + APPROACH_SLACK * smart && b.pos.z > 0.6 &&
+    let approach = !lob && !touch && !pass && T.approach > 0 && fromNet < 11 && slack > 0.15 + APPROACH_SLACK * smart && b.pos.z > 0.6 &&
       Math.random() < T.approach;
-    if (approach) { pace = Math.max(pace, 0.75); tx = (Math.random() < 0.5 ? weakSide : away) * edge * 0.85; spinDir = 1; depth = 1; }
+    // Or sneak in from further back, when they're pinned deep or stretched
+    // and too busy with the ball to see it coming.
+    const oppFrom = -opp.fwd * opp.y;
+    const sneak = !approach && !lob && !touch && !pass && !oppAtNet && T.sneak > 0 && c.shotN > 0 && fromNet < 13.5 && slack > 0.2 && b.pos.z > 0.6 &&
+      (oppFrom > 13.5 || Math.abs(opp.x) > 2) && Math.random() < T.sneak;
+    if (sneak) {
+      approach = true;
+      pace = Math.max(pace, 0.75 * g.cpuPace); tx = (Math.abs(opp.x) > 2 ? away : weakSide) * edge * rand(0.75, 0.9); spinDir = 1; depth = 1;
+    } else if (approach) { pace = Math.max(pace, 0.75); tx = (Math.random() < 0.5 ? weakSide : away) * edge * 0.85; spinDir = 1; depth = 1; }
     const curve = touch ? 0 : rand(-0.25, 0.25);
     const wing = (b.pos.x - c.x) * fwd >= -0.05 ? 'fh' : 'bh';
+    // 0..1: how set a passer is. Rushed by a good approach, he can't hide
+    // the shot or time it so well.
+    // Someone who sneaked in is seen late, so that pass is hurried too.
+    const set = clamp((slack - 0.1) / 0.3, 0, 1) * (opp.sneaked ? SNEAK_SET : 1);
+    c.sneaked = sneak;
     let input = null;
     for (let i = 0; i < 6; i++) {
       // the CPU plays with a safe margin over the net
-      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: pass ? 0.35 : 0.8, depth, roll: highDeep, steady: pass ? T.passErr : 1, pass, memo: {} };
+      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: pass ? 0.35 : 0.8, depth, roll: highDeep, steady: pass ? lerp(1, T.passErr, set) : 1, pass, hide: pass ? T.passHide * set * smart : 0, memo: {} };
       const lands = (err) => {
         const shot = computeShot(g, c, input, err);
         const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side), land = fl.land;
@@ -1327,7 +1400,8 @@
       shot = computeShot(g, c, { ...input, memo: undefined, depth: 0.45, pace: input.pace * 0.6, landX: input.landX * 0.3 }, err * 0.3);
     }
     // a good passer holds the shot, so the net player reads it later
-    if (input.pass) { shot.hide = c.ch.tactics.passHide * g.cpuSmart; }
+    // (only with time to set up: input.hide)
+    if (input.pass) shot.hide = input.hide;
     applyShot(g, c, shot);
   }
 
@@ -1417,6 +1491,12 @@
       if (!CT.inSingles(b.pos.x, b.pos.y)) { pointTo(g, r, 'Out'); return; }
       if (g.drill && h === 0) { drillEnd(g, true, 'In', b.pos); return; }
       b.bounces = 1;
+      // (for the opponent's anticipation: cpuAnticipate)
+      if (g.aimFrom) {
+        const sc = g.scout[h], a = sc.aim || (sc.aim = newAimScout()), from = g.aimFrom;
+        noteAim(a[from.wing], b.pos.x / COURT.SW);
+        if (Math.abs(from.x) > OPEN_FROM) noteAim(a.open, -Math.sign(from.x) * b.pos.x / COURT.SW);
+      }
       return;
     }
     b.bounces++;
@@ -1529,6 +1609,7 @@
   function stepOnce(g, dt) {
     if (g.remote) { stepRemote(g, dt); return; }
     g.time += dt;
+    cpuAnticipate(g);
     updatePlayers(g, dt);
     const b = g.ball;
     if (g.ballWait > 0) g.ballWait -= dt;   // the guest's shot waiting on the racket (SHOT_SHARE)
@@ -1874,6 +1955,7 @@
   CT.createGame = createGame;
   CT._computeShot = computeShot;
   CT._cpuHit = cpuHit;   // for tests
+  CT._applyShot = applyShot;
   CT._applyShot = applyShot;
   CT._netCover = netCover;
   CT._cpuRecover = cpuRecover;

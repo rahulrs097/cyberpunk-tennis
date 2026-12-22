@@ -22,6 +22,20 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.2.0 - 2026-12-22
+
+- Swipe early and the ball flies long; swipe late and it drops into the net.
+- Topspin forgives a mistimed swipe more than a flat, fast shot.
+- The CPU now reads your habits and starts running before you hit. Switch
+  sides to catch it on the wrong foot.
+- Octopus stands further back, runs faster and rallies with his backhand. Come
+  to the net against him and he hits hard passing shots.
+- Philosopher's forehand kicks up higher, even at full pace.
+- Philosopher is more creative as the CPU: he sneaks in to the net behind a
+  heavy forehand, and mixes in drop shots and short angles.
+- Chill, Club and Pro have been rebalanced.
+- Both phones stay better in step in online matches.
+
 ## 1.1.1 - 2026-12-22
 
 - Online, when both players pick the same character, messages say "You" and
