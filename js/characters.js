@@ -37,8 +37,8 @@
       tactics: {
         pace: [0.6, 0.8], safe: 0.75, slice: 0.08, weakWing: 0.35, openCourt: 0.4,
         approach: 0, sneak: 0, serveVolley: 0, lob: 0.04, fhPref: -0.05, late: 0.05,
-        drop: 0.03, dropFrom: 11.5, angle: 0.08, pass: 1, passErr: 0.3, passHide: 0.25, early: 0, serveWide: 0.25, cross: 0.85,
-        patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, err: 1.08, wall: 1.8, wallShort: 0.3,
+        drop: 0.03, dropFrom: 11.5, angle: 0.08, pass: 1, passErr: 0.2, passHide: 0.4, early: 0, serveWide: 0.25, cross: 0.85,
+        patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, err: 1.08, wall: 1.8, wallShort: 0.3, finish: 0.7,
       },
       colors: { main: '#8f5bff', glow: '#28f0d6', dark: '#2a1257', accent: '#ff3fa4' },
     },
@@ -65,16 +65,17 @@
       // How the CPU plays him: aggressive and creative. Heavy forehands into
       // the weaker wing ('heavy'; he runs around his backhand), then in behind
       // one that has the other player stretched or pinned deep (sneak). Goes
-      // for winners early, serves and volleys. Drop shots when they'd have far
+      // for winners early, serves and volleys, and puts volleys and smashes
+      // away (finish: how often he goes for it). Drop shots when they'd have far
       // to run,  from as far back as his own
       // baseline (dropFrom: m from the net), short angles, hitting behind you,
       // and a 'mix' of slices, flat drives and heavy topspin. Takes the ball
       // early to rush you (early). More winners, and more errors.
       tactics: {
         pace: [0.55, 0.9], safe: 0.85, slice: 0.12, weakWing: 0.3, openCourt: 0.6,
-        approach: 0.7, sneak: 0.35, serveVolley: 0.3, lob: 0.15, fhPref: 0.08, late: 0,
+        approach: 0.55, sneak: 0.2, serveVolley: 0.3, lob: 0.15, fhPref: 0.08, late: 0,
         drop: 0.35, dropFrom: 13, angle: 0.45, pass: 0, passErr: 1, passHide: 0, early: 0.3, serveWide: 0.5, cross: 0.75,
-        patterns: ['heavy', 'heavy', 'mix', 'behind'], attack: 1.4, err: 1.2, wall: 0,
+        patterns: ['heavy', 'heavy', 'mix', 'behind'], attack: 1.4, err: 1.3, wall: 0, finish: 0.85,
       },
       colors: { main: '#ece6ff', glow: '#ffc23d', dark: '#3a2f63', accent: '#3fd2ff' },
     },

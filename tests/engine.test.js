@@ -383,6 +383,32 @@ test('guessing wrong leaves the CPU on the wrong foot; guessing right saves its 
   assert.ok(wrong > right + 0.2, `wrong ${wrong}`);
 });
 
+test('a Pro Philosopher at the net finishes the point off an easy ball', () => {
+  let won = 0, wide = 0, smashed = 0;
+  const n = 24;
+  for (let i = 0; i < n; i++) {
+    const CT = loadEngine(40 + i), high = i % 2 === 1;
+    let first = null, over = null;
+    const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', control: ['human', 'cpu'], autoMove: [true, false], ...levelOpts(CT, 'pro'),
+      onEvent: (t, d) => { if (t === 'hit' && d.side === 1 && !first) first = d; if (t === 'point') over = d; } });
+    const [o, c] = g.players;
+    Object.assign(o, { x: 0, y: -13, tx: 0, ty: -13 });
+    Object.assign(c, { x: 0, y: 3.2, tx: 0, ty: 3.2, atNet: true });
+    Object.assign(g.ball, { pos: { x: 0.5, y: -12.6, z: 1 }, vel: { x: 0, y: -15, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 1 });
+    g.phase = 'rally';
+    CT._applyShot(g, o, CT._computeShot(g, o, { aim: 0, landX: (i % 5 - 2) * 0.9, curve: 0, depth: 1, pace: 0.3, spinDir: 1, clear: high ? 2.5 : 0.3 }, 0));
+    for (let k = 0; k < 480 && !first; k++) CT.updateGame(g, 1 / 120);
+    if (first.kind === 'overhead') smashed++;
+    if (Math.abs(CT.flight(g.ball.pos, g.ball.vel, g.ball.spin, g.ball.side).land.x) > 2.2) wide++;
+    const bot = makeBot(CT, g, 0, 0.5, CT.rand);
+    for (let k = 0; k < 3600 && !over; k++) { bot(); CT.updateGame(g, 1 / 60); }
+    if (over && over.winner === 1) won++;
+  }
+  assert.equal(smashed, n / 2, 'every high ball is smashed');
+  assert.ok(wide > n * 0.6, `${wide} of ${n} put away wide`);
+  assert.ok(won > n * 0.75, `${won} of ${n} points won`);
+});
+
 test('a stretched CPU Octopus floats it back and hardly ever nets it', () => {
   const CT = loadEngine(4);
   let net = 0;

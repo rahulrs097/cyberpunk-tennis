@@ -22,6 +22,8 @@
   const GUESS_LEAD = 0.4;       // how long before the opponent hits a Pro CPU sets off on a guess (s)
   const GUESS_STEP = 1.6;       // and how far it leans that way (m)
   const FLOAT_SLACK = 0.1, FLOAT_CLEAR = 1.7;   // a defensive float: time to spare below which it's played (s), and height over the net (m)
+  const FINISH_ERR = 0.6;       // share of its usual mistiming on a volley or smash it means to finish with (a punch, not a full swing)
+  const RUSHED = 22;            // a ball coming at a volleyer faster than this is hard to do much with (m/s)
   const PATIENCE = 7;           // shots of its own before a thinking CPU starts forcing a long rally
   const TURN_ROOM = 0.1;        // and how much more than that an attacking guess must leave itself (s)
   const WRONG_FOOT = 0.15;      // time lost turning round after a wrong guess (s)
@@ -50,7 +52,7 @@
   const EASY = 0.6;             // share of the CPU's mistiming that an easy ball takes away
   // A smart CPU only follows a ball in when it had this much more time (s) to set up for it.
   const SNEAK_SET = 0.25;       // how set a passer is against someone who sneaked in, as a share of the usual
-  const BASELINER_ZONE = 4.5;   // how close in (m) a CPU that never approaches must be to stay at the net
+  const BASELINER_ZONE = 8;     // how close in (m) a CPU that never approaches must be to stay at the net: drawn in by a drop shot, he stays to finish
   const APPROACH_SLACK = 0.3;
   const NET_COVER = 3.2;        // how far off the net (m) a player at the net stands
   const LOB_COVER = 1.3;        // how much further back (m) a smart CPU stands against someone who lobs it
@@ -949,7 +951,7 @@
     // and cover the passing angle, rather than turning back halfway.
     // Lobbed back past COMMIT, it settles at the baseline instead.
     const fromNet = -c.fwd * c.y;
-    // (a baseliner drawn in by a short ball goes back unless he's right on the net)
+    // (a baseliner drawn in by a short ball stays: turning back halfway got him passed)
     const zone = cpu && !c.ch.tactics.approach ? BASELINER_ZONE : NET_ZONE;
     if (c.netSpot || fromNet < zone || (c.atNet && fromNet < NET_COMMIT)) {
       c.netSpot = null;
@@ -1307,7 +1309,25 @@
       approach = true;
       pace = Math.max(pace, 0.75 * g.cpuPace); tx = (Math.abs(opp.x) > 2 ? away : weakSide) * edge * rand(0.75, 0.9); spinDir = 1; depth = 1;
     } else if (approach) { pace = Math.max(pace, 0.75); tx = (Math.random() < 0.5 ? weakSide : away) * edge * 0.85; spinDir = 1; depth = 1; }
-    const curve = touch ? 0 : rand(-0.25, 0.25);
+    // At the net with a ball out of the air: finish the point (T.finish)
+    // instead of keeping it in play. Firm and right out wide: that beats
+    // anyone off the middle, and drags someone in the middle wide enough for
+    // the next one. Now and then a low one is dropped dead over the net. A hard ball at the body is only blocked.
+    const finish = T.finish > 0 && b.bounces === 0 && fromNet < NET_COMMIT && !oppAtNet && !lob &&
+      Math.random() < T.finish * (0.4 + 0.6 * smart) * (Math.hypot(b.vel.x, b.vel.y) > RUSHED && slack < 0 ? 0.5 : 1);
+    if (finish) {
+      const smash = b.pos.z >= c.ch.overheadZ;
+      // behind someone on the run, else away from them; someone standing in
+      // the middle has to guess
+      const to = opp.moving && Math.abs(opp.dirX) > 0.6 && opp.v > 2.5 && Math.random() < 0.35 ? -Math.sign(opp.dirX)
+        : Math.abs(opp.x) < 0.7 ? (Math.random() < 0.5 ? -1 : 1) : away;
+      touch = pass = false; approach = false; spinDir = 1; tx = to * edge * rand(0.95, 1);
+      if (smash) { pace = 1; depth = rand(0.5, 0.9); }
+      else if (b.pos.z >= POWER_Z) { pace = 1; depth = rand(0.5, 0.8); }
+      else if (oppDeep && Math.random() < 0.2) { touch = true; pace = 0.1; depth = 0.02; spinDir = -1; tx = to * edge * rand(0.4, 0.8); }
+      else { pace = rand(0.75, 1); depth = rand(0.35, 0.8); }
+    }
+    const curve = touch || finish ? 0 : rand(-0.25, 0.25);
     const wing = (b.pos.x - c.x) * fwd >= -0.05 ? 'fh' : 'bh';
     // 0..1: how set a passer is. Rushed by a good approach, he can't hide
     // the shot or time it so well.
@@ -1317,7 +1337,7 @@
     let input = null;
     for (let i = 0; i < 6; i++) {
       // the CPU plays with a safe margin over the net
-      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: pass ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep, steady: pass ? lerp(1, T.passErr, set) : float ? T.wall : 1, pass, hide: pass ? T.passHide * set * smart : 0, memo: {} };
+      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: pass || finish ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep, steady: pass ? lerp(1, T.passErr, set) : float ? T.wall : finish ? FINISH_ERR : 1, pass, hide: pass ? T.passHide * set * smart : 0, memo: {} };
       const lands = (err) => {
         const shot = computeShot(g, c, input, err);
         const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side), land = fl.land;
@@ -1330,13 +1350,13 @@
       // easier it is, the more of its own error the CPU allows for, so it
       // can't be beaten by feeding it soft balls and waiting for a miss.
       // And a smart CPU plays within itself when it's tired.
-      const guard = Math.max(goFor || punish || approach || pass ? 0.4 + 0.3 * smart : 0, cpuEase(g, c) * (0.7 + 0.3 * smart),
+      const guard = Math.max(goFor || punish || approach || pass || finish ? 0.4 + 0.3 * smart : 0, cpuEase(g, c) * (0.7 + 0.3 * smart),
         smart * (1 - staminaF(c)));
       const e = guard * input.steady * cpuTimingError(g, c, wing, pace);
       if (lands(0) && (!e || (lands(e) && lands(-e)))) break;
       // (a pass is no use through the middle: give up pace before width)
-      pace = Math.max(0.15, pace - (pass ? 0.08 : 0.12));
-      tx *= pass ? 0.94 : 0.7;
+      pace = Math.max(finish && touch ? 0 : 0.15, pace - (pass || finish ? 0.08 : 0.12));
+      tx *= pass || finish ? 0.94 : 0.7;
     }
     c.shotN++;
     c.lastTx = tx;
