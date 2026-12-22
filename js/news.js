@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.1.1";
+  CT.VERSION = "1.1.2";
   CT.NEWS = [
+    {
+      "v": "1.1.2",
+      "date": "2026-12-22",
+      "notes": [
+        "The rain in Rain 3D keeps a steady sound when the ball is hit or bounces."
+      ]
+    },
     {
       "v": "1.1.1",
       "date": "2026-12-22",
