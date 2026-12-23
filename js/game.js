@@ -22,6 +22,7 @@
   const GUESS_LEAD = 0.4;       // how long before the opponent hits a Pro CPU sets off on a guess (s)
   const GUESS_STEP = 1.6;       // and how far it leans that way (m)
   const FLOAT_SLACK = 0.1, FLOAT_CLEAR = 1.7;   // a defensive float: time to spare below which it's played (s), and height over the net (m)
+  const LOW_VOLLEY = 0.6;       // share of its speed a volley at the net keeps when dug up from the shoelaces (all of it from 1 m up)
   const FINISH_ERR = 0.6;       // share of its usual mistiming on a volley or smash it means to finish with (a punch, not a full swing)
   const RUSHED = 18, BLOCK = 0.2;   // a volleyer can't do much with a ball coming faster than this (m/s), least of all a low one: how often it still tries to finish
   const PATIENCE = 7;           // shots of its own before a thinking CPU starts forcing a long rally
@@ -30,6 +31,7 @@
   const DROP_EDGE = 2;          // see dropRoom
   const GUESS_AFTER = 3;        // shots it needs to have seen first
   const HABIT = 0.45;           // how one-sided their hitting has to be to count as a habit
+  const STRICT = 0.2;           // and how much more so before a good reader (tactics.read) trusts it
   const PULLED_WIDE = 2.5;      // an opponent this far off the middle has left a side open (m)
   const DRIVE_SET = 19, DRIVE_RUN = 15;   // a good drive's average speed to the baseline, set and on the run (m/s)
   const OPEN_FROM = 0.8;        // this far off the middle, there is an open side (m)
@@ -584,7 +586,11 @@
         // A high ball can be driven down hard and flat.
         speed *= 1.22; spin *= spin > 0 ? 0.5 : 0.8; margin *= 0.7;
       }
-      if (kind === 'volley') { speed *= 0.72; spin *= 0.3; }
+      if (kind === 'volley') {
+        speed *= 0.72; spin *= 0.3;
+        // dug up from the feet, a volley at the net can only be lifted back
+        if (!input.lob && fwd * pos.y > -NET_ZONE) speed *= lerp(LOW_VOLLEY, 1, clamp((pos.z - 0.3) / 0.7, 0, 1));
+      }
       // a volley above power height can be punched down hard
       if (kind === 'powerVolley') { speed *= 1.1; spin *= 0.3; margin *= 0.7; }
       // a topspin lob: up over a player at the net and down deep
@@ -1011,6 +1017,8 @@
   // - attacking: they're pulled wide, so reading the shot early sets up a
   //   winner. Only on a clear habit, and only if it could still turn round
   //   and get to the other corner.
+  // A counter-puncher (tactics.read) reads people better: he sets off sooner,
+  // and is harder to fool about their habits (habitSide).
   // It never sees the swipe itself.
   function cpuAnticipate(g) {
     const b = g.ball;
@@ -1020,7 +1028,7 @@
       const gap = opp.fwd * b.pos.y - (opp.fwd * opp.y + CONTACT_AHEAD), v = -opp.fwd * b.vel.y;
       if (gap <= 0 || v <= 0) continue;
       const lead = gap / v;
-      if (lead > GUESS_LEAD * g.cpuSmart) continue;
+      if (lead > GUESS_LEAD * g.cpuSmart * (1 + c.ch.tactics.read)) continue;
       const spare = { '-1': cornerSpare(g, c, opp, -1, lead), 1: cornerSpare(g, c, opp, 1, lead) };
       const worst = spare[1] < spare[-1] ? 1 : -1;
       const habit = habitSide(g, c, opp);
@@ -1044,8 +1052,13 @@
     if (!aim) return 0;
     const w = aim[(g.ball.pos.x - opp.x) * opp.fwd >= 0 ? 'fh' : 'bh'], open = aim.open;
     let u = w.n >= GUESS_AFTER ? w.u : 0;
-    if (open.n >= GUESS_AFTER && Math.abs(c.x) > OPEN_FROM && Math.abs(open.u) > Math.abs(u)) u = -Math.sign(c.x) * open.u;
-    return Math.abs(u) > HABIT ? Math.sign(u) : 0;
+    const read = c.ch.tactics.read;
+    if (open.n >= GUESS_AFTER && Math.abs(open.u) > Math.abs(u)) {
+      if (Math.abs(c.x) > OPEN_FROM) u = -Math.sign(c.x) * open.u;
+      // (a good reader knows that this one plays the gap, and there's none now)
+      else if (read) u = 0;
+    }
+    return Math.abs(u) > HABIT + STRICT * read ? Math.sign(u) : 0;
   }
 
   function cpuPlan(g, c) {
@@ -1220,18 +1233,32 @@
     const netRate = sc.points > 4 ? sc.net / sc.points : 0;
     // a rally that drags on: it stops waiting for a miss and goes after it
     const drag = clamp((c.shotN - PATIENCE) / PATIENCE, 0, 1) * smart;
-    let tx, lob = false, depth = g.cpuDepth, touch = false, pass = false;
+    let tx, lob = false, depth = g.cpuDepth, touch = false, pass = false, feet = false;
     if (oppAtNet) {
       // they're at the net: lob over them or pass them
       if (Math.random() < T.lob * (1 + 2 * smart * netRate)) { lob = true; tx = rand(-1.5, 1.5); }
       else if (T.pass && b.pos.z > 0.3) {
-        // a real passer: hard and flat, into whichever gap will be bigger by
-        // the time the ball gets level with them
-        pass = true; spinDir = 1; pace = T.pass * g.cpuPace * (b.pos.z < 0.5 ? 0.7 : 1);
-        const ahead = opp.x + (opp.moving ? opp.dirX * 0.8 : 0);
-        const gap = (x) => Math.abs(c.x + (x - c.x) * (opp.y - c.y) / (fwd * COURT.HL * 0.85 - c.y) - ahead);
-        const line = edge * rand(0.92, 1);
-        tx = gap(line) > gap(-line) ? line : -line;
+        // a passer means one of two things by it (they differ in intention
+        // only, never in timing). Low, dropping at the feet (T.feet), at
+        // someone still on the way in: they have to dig it up, and the next
+        // ball is the pass.
+        const from = -opp.fwd * opp.y, coming = clamp((from - 3.5) / 2, 0, 1);
+        pass = true; spinDir = 1;
+        if (Math.random() < T.feet * coming) {
+          feet = true; pace = 0.9; tx = opp.x + (opp.moving ? opp.dirX * 0.5 : 0) + rand(-0.4, 0.4);
+          depth = clamp((from + 0.8 - 3.2) / (COURT.HL - 2.1 - 3.2), 0, 1);
+        } else {
+          // Or hard and wide, into whichever gap will be bigger by the time
+          // the ball gets level with them, far enough inside the line to
+          // survive his own timing. In a hurry he takes pace off, so that it
+          // dips instead.
+          depth = lerp(0.45, 0.85, clamp((slack - 0.1) / 0.3, 0, 1));
+          pace = T.pass * g.cpuPace * (b.pos.z < 0.5 ? 0.7 : 1);
+          const ahead = opp.x + (opp.moving ? opp.dirX * 0.8 : 0);
+          const gap = (x) => Math.abs(c.x + (x - c.x) * (opp.y - c.y) / (fwd * COURT.HL * 0.85 - c.y) - ahead);
+          const line = edge * rand(0.87, 0.95);
+          tx = gap(line) > gap(-line) ? line : -line;
+        }
       } else { tx = away * edge * rand(0.75, 1); pace = Math.max(pace, 0.7); }
     } else if (oppDeep && fromNet < T.dropFrom && dropRoom > fromNet + DROP_EDGE * smart && slack > 0.3 && b.pos.z > 0.6 && Math.random() < T.drop * (0.4 + smart) + 0.12 * drag) {
       // they're camped deep and this ball is close enough in: drop it short
@@ -1334,13 +1361,10 @@
     }
     const curve = touch || finish ? 0 : rand(-0.25, 0.25);
     const wing = (b.pos.x - c.x) * fwd >= -0.05 ? 'fh' : 'bh';
-    // 0..1: how set a passer is. Rushed by a good approach, he can't time
-    // the pass so well.
-    const set = clamp((slack - 0.1) / 0.3, 0, 1);
     let input = null;
     for (let i = 0; i < 6; i++) {
       // the CPU plays with a safe margin over the net
-      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: pass || finish ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep, steady: pass ? lerp(T.passRush, T.passErr, set) : float ? T.wall : finish ? FINISH_ERR : 1, pass, memo: {} };
+      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: feet ? 0.12 : pass || finish ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep, steady: float ? T.wall : finish ? FINISH_ERR : 1, pass, memo: {} };
       const lands = (err) => {
         const shot = computeShot(g, c, input, err);
         const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side), land = fl.land;
@@ -1353,7 +1377,7 @@
       // easier it is, the more of its own error the CPU allows for, so it
       // can't be beaten by feeding it soft balls and waiting for a miss.
       // And a smart CPU plays within itself when it's tired.
-      const guard = Math.max(goFor || punish || approach || pass || finish ? 0.4 + 0.3 * smart : 0, cpuEase(g, c) * (0.7 + 0.3 * smart),
+      const guard = Math.max(pass ? 0.4 + 0.6 * smart : 0, goFor || punish || approach || finish ? 0.4 + 0.3 * smart : 0, cpuEase(g, c) * (0.7 + 0.3 * smart),
         smart * (1 - staminaF(c)));
       const e = guard * input.steady * cpuTimingError(g, c, wing, pace);
       if (lands(0) && (!e || (lands(e) && lands(-e)))) break;

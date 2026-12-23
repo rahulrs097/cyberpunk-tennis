@@ -309,6 +309,33 @@ test('the CPU Octopus passes a net player hard and wide', () => {
   assert.ok(oc > 60, `${oc} of 120 were hard and wide`);
 });
 
+test('the CPU Octopus drops it at the feet of a player still coming in', () => {
+  const CT = loadEngine(4);
+  const low = (y) => cpuAnswers(CT, 'octopus', 14, 0, y).filter((s) => Math.abs(s.x) < 1.5 && Math.abs(s.y) < 8).length;
+  const coming = low(-6), there = low(-3.2);
+  assert.ok(coming > 35, `${coming} of 120 at someone 6 m from the net`);
+  assert.ok(there < 10, `${there} of 120 at someone already there`);
+});
+
+test('a pass is a different choice of shot, never better timing', () => {
+  const mistimed = (oppY) => {
+    const CT = loadEngine(4);
+    let sum = 0;
+    for (let i = 0; i < 300; i++) {
+      const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', ...levelOpts(CT, 'pro'), control: ['human', 'cpu'], onEvent: (t, d) => { if (t === 'hit') sum += Math.abs(d.errMs); } });
+      const [o, c] = g.players;
+      Object.assign(o, { x: 0, y: oppY, moving: false });
+      Object.assign(c, { x: 0, y: 14, plan: { slack: 0.5 } });
+      Object.assign(g.ball, { pos: { x: -0.7, y: 13.65, z: 1 }, vel: { x: 0, y: 12, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 0 });
+      g.phase = 'rally';
+      CT._cpuHit(g, c);
+    }
+    return sum / 300;
+  };
+  const pass = mistimed(-3.2), rally = mistimed(-13);
+  assert.ok(rally > 0 && pass >= rally * 0.95, `pass ${pass}, rally ${rally}`);
+});
+
 test('no shot hides: a player on automove reads a pass as fast as any other shot', () => {
   const CT = loadEngine(4);
   for (const slack of [0.1, 0.6]) for (let i = 0; i < 20; i++) {
@@ -355,6 +382,16 @@ test('defending, a CPU that cannot cover both sides sets off for one of them', (
   assert.ok(guessing(CT, { cx: 4.5 }).moved < -1, 'the side it would lose');
   assert.equal(guessing(CT, { cx: 4.5, u: 0.95 }).moved, 0, 'unless they always hit to the side it is on');
   assert.equal(guessing(CT, { cx: 4.5, level: 'chill' }).moved, 0, 'Chill hardly thinks ahead');
+});
+
+test('Octopus reads habits better: a half-marked one fools Philosopher, not him', () => {
+  const CT = loadEngine();
+  const octo = CT.CHARACTERS.octopus.tactics, read = octo.read;
+  assert.ok(read > CT.CHARACTERS.philosopher.tactics.read);
+  assert.equal(guessing(CT, { px: -3.5, u: 0.5 }).moved, 0);
+  octo.read = 0;
+  assert.ok(guessing(CT, { px: -3.5, u: 0.5 }).moved > 1, 'without it he goes for it');
+  octo.read = read;
 });
 
 test('attacking, it reads a clear habit of a player pulled wide', () => {
