@@ -24,9 +24,10 @@
   // Philosopher's drop volley (ch.dropVolley): a short backspin swipe (depth
   // under DROP_DEPTH) within DROP_REACH of the net lands DROP_PAST beyond it,
   // DROP_CLEAR over the tape, with enough backspin (DROP_SPIN) to check. (m)
-  const DROP_DEPTH = 0.35, DROP_REACH = 6, DROP_PAST = 1.5, DROP_CLEAR = 0.2, DROP_SPIN = -0.5;
+  const DROP_DEPTH = 0.35, DROP_REACH = 6, DROP_PAST = 1.5, DROP_CLEAR = 0.25, DROP_SPIN = -0.5;
   // It takes touch: so slow a ball, mistimed, tilts this many times further.
   const DROP_TILT = 3;
+  const CARRY = 0.8, CARRY_SPARE = 1.12;   // the least pace a soft shot is hit with: steepest lift, and what it has to spare
   const FLOAT_SLACK = 0.1, FLOAT_CLEAR = 1.7;   // a defensive float: time to spare below which it's played (s), and height over the net (m)
   // The shoelace volley: a ball dipping at someone still on the way in to the
   // net when it was hit. (Already there, there's time to step up to it.)
@@ -651,6 +652,10 @@
       } else {
         target = lerp(3.2, target, depth);
         speed *= lerp(0.5, 1, depth);
+        // however softly it's meant, a clean hit has the legs to get over
+        // the net (lifted at most at slope CARRY), and mistiming costs the rest
+        const room = CARRY * toNet - (COURT.NET_C + minClear - pos.z);
+        if (!isLob && toNet > 2.5 && room > 0.5) speed = Math.max(speed, CARRY_SPARE * toNet * Math.sqrt(CT.PHYS.G / (2 * room)));
       }
       // The swipe angle picks a spot between the sidelines (straight = the
       // middle), so a well-timed angled shot stays in wherever it's hit from.

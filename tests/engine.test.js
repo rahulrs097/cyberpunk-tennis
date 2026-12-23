@@ -336,6 +336,20 @@ test('a pass is a different choice of shot, never better timing', () => {
   assert.ok(rally > 0 && pass >= rally * 0.95, `pass ${pass}, rally ${rally}`);
 });
 
+test('a clean soft shot always reaches the far side, however low and far out it is hit', () => {
+  const CT = loadEngine();
+  for (const who of ['philosopher', 'octopus']) for (const bounces of [0, 1]) for (const spinDir of [1, -1])
+    for (const y of [-2, -4, -6, -7, -8, -10, -12]) for (const z of [0.15, 0.4, 0.7, 1.1]) for (const depth of [0, 0.2, 0.5]) {
+      const g = CT.createGame({ p0: who, p1: 'octopus', control: ['human', 'cpu'] }), p = g.players[0];
+      Object.assign(p, { x: 0, y, from: 11, moving: false });
+      Object.assign(g.ball, { pos: { x: 0.75, y, z }, vel: { x: 0, y: -15, z: -1 }, bounces, active: true, inFlight: true, lastHitter: 1 });
+      g.phase = 'rally';
+      const shot = CT._computeShot(g, p, { aim: 0, landX: 0, pace: 0.1, spinDir, curve: 0, depth }, 0);
+      const f = CT.flight(shot.pos, shot.vel, shot.spin, shot.side);
+      assert.ok(f.netClear > 0 && f.land.y > 0 && f.land.y < CT.COURT.HL, `${who} ${shot.kind} from ${-y} m, ${z} m up, depth ${depth}: lands at ${f.land.y}`);
+    }
+});
+
 test("Philosopher's backspin drop volley drops just past the net and dies there", () => {
   const CT = loadEngine();
   const drop = (who, y, z, e = 0) => {
@@ -355,7 +369,7 @@ test("Philosopher's backspin drop volley drops just past the net and dies there"
   };
   for (const y of [-2, -3.5, -5]) for (const z of [0.5, 0.9, 1.25]) {
     const d = drop('philosopher', y, z);
-    assert.ok(!d.netted && d.overNet < 1.3, `skims the tape from ${-y} m, ${z} m up`);
+    assert.ok(!d.netted && d.overNet < 1.4, `skims the tape from ${-y} m, ${z} m up`);
     assert.ok(d.lands[0] < 2.8 && d.lands[1] < 4.2, `and dies there, not at ${d.lands}`);
   }
   assert.ok(drop('octopus', -3.5, 0.9).lands[1] > 5, 'Octopus has no such touch');
