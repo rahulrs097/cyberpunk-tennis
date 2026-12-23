@@ -44,3 +44,10 @@ test('the privacy policy is linked from Settings and says what Google Play asks 
   assert.match(html, /email address on the game's <a href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.almirahgames\.cyberpunktennis">/);
   assert.ok(!/[\w.+-]+@[\w-]+\.\w+/.test(html), 'no email address in the page itself');
 });
+
+test('every 3D players choice in Settings is one main.js knows, and Cyberpunk is the default', () => {
+  const picks = [...read('index.html').matchAll(/data-models="(\w+)" aria-pressed="(\w+)"/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(picks, [['real', 'false'], ['neon', 'true'], ['off', 'false']]);
+  const known = /const MODELS = \{([^}]+)\}/.exec(read('js/main.js'))[1];
+  for (const [p] of picks) assert.match(known, new RegExp(`\\b${p}: '`));
+});

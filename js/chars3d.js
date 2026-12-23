@@ -8,8 +8,11 @@
 //
 // The rooftop is baked and has no live lights, so the skin is lit by a
 // painted matcap (key light from the lamps above) with a cyan rim, like
-// the steel posts. Nothing here feeds back into the game.
+// the steel posts. Set to Real, the same models have true surfaces (wet
+// skin, cloth, metal) lit by the lamps instead: js/real3d.js.
+// Nothing here feeds back into the game.
 import * as THREE from 'three';
+import { litMat } from './real3d.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const CT = window.CT;
@@ -81,6 +84,16 @@ function skinMat(rim, rimK = 1) {
 const glowMat = (hex, k) => new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k), toneMapped: false });
 // glowing parts merged by bake(): each part's colour is in its vertices
 const glowsMat = () => new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+// The surfaces for Real, in place of the matcap (vertex colours as before)
+const WET = { color: 0x8a8a8a, roughness: 0.27, metalness: 0 };   // the Octopus's skin
+const HUMAN = { roughness: 0.62, metalness: 0 };
+const CLOTH = { roughness: 0.92, metalness: 0 };
+const HAIR = { roughness: 0.5, metalness: 0 };
+const PAINT = { roughness: 0.28, metalness: 0.35 };           // racket frames
+const METAL = { roughness: 0.3, metalness: 0.95 };            // greaves and gauntlet
+const realMat = (surface, rim, rimK, more) => litMat({ vertexColors: true, color: 0xb8b8b8, ...surface, ...more }, rim, rimK);
+// a part that throws a shadow in Real (js/real3d.js LampShadows)
+const casts = (...ms) => { for (const m of ms) m.userData.casts = true; };
 const glowCol = (hex, k) => new THREE.Color(hex).multiplyScalar(k);
 
 // One mesh from several fixed parts that share a material: each part's
@@ -124,7 +137,9 @@ const at = (pos, rot, scale) => ({
 // that share a material live in one TubeBatch: one geometry, one draw call
 // and one upload a frame for all of them.
 class TubeBatch {
-  constructor(mat) { this.mat = mat; this.tubes = []; }
+  // out: triangles facing outwards. The first look's face inwards (you see
+  // each limb's far wall, which its matcap hides); real light would show it.
+  constructor(mat, out = false) { this.mat = mat; this.out = out; this.tubes = []; }
   add(n, rad, top, under) { const t = new Tube(n, rad, top, under, this); this.tubes.push(t); return t; }
   // once every tube is added
   build() {
@@ -139,6 +154,7 @@ class TubeBatch {
       t.fill(idx, io, col.subarray(t.v0 * 3, (t.v0 + t.nv) * 3));
       io += t.ni;
     }
+    if (this.out) for (let i = 0; i < ni; i += 3) { const k = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = k; }
     const geo = new THREE.BufferGeometry();
     this.pos = new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage);
     this.nor = new THREE.BufferAttribute(nor, 3).setUsage(THREE.DynamicDrawUsage);
@@ -215,9 +231,9 @@ function cubicPt(out, a, b, c, d, t) {
 }
 
 // ---------------- the racket ----------------
-function buildRacket(glow) {
+function buildRacket(glow, real) {
   const g = new THREE.Group();
-  const dark = new THREE.MeshBasicMaterial({ color: 0x1a1530 });
+  const dark = real ? litMat({ color: 0x15121c, roughness: 0.8 }) : new THREE.MeshBasicMaterial({ color: 0x1a1530 });
   const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.017, 0.3, 8), dark);
   handle.position.y = 0.09;
   // the frame (throat and head) as one mesh
@@ -225,7 +241,8 @@ function buildRacket(glow) {
     { geo: new THREE.CylinderGeometry(0.009, 0.011, 0.16, 6), at: at([-0.04, 0.3, 0], [0, 0, 0.32]) },
     { geo: new THREE.CylinderGeometry(0.009, 0.011, 0.16, 6), at: at([0.04, 0.3, 0], [0, 0, -0.32]) },
     { geo: new THREE.TorusGeometry(0.135, 0.011, 6, 32), at: at([0, 0.53, 0], null, [0.95, 1.25, 1]) },
-  ]), glowMat(glow, 1.6));
+  ]), real ? litMat({ color: new THREE.Color(glow).multiplyScalar(0.7), emissive: new THREE.Color(glow).multiplyScalar(0.1), ...PAINT }) : glowMat(glow, 1.6));
+  casts(handle, frame);
   const stringTex = paintedTex(64, (c) => {
     c.strokeStyle = 'rgba(160,255,240,0.55)'; c.lineWidth = 1.5;
     for (let i = 4; i < 64; i += 6) { c.beginPath(); c.moveTo(i, 0); c.lineTo(i, 64); c.moveTo(0, i); c.lineTo(64, i); c.stroke(); }
@@ -287,11 +304,11 @@ const mk = () => ({ h: new THREE.Vector3(), d: new THREE.Vector3(), n: new THREE
 const A0 = mk(), A1 = mk();
 
 // ---------------- the Octopus ----------------
-function buildOctopus3d(colors) {
+function buildOctopus3d(colors, real) {
   const c = colors;
   const root = new THREE.Group();
   const purple = new THREE.Color(c.main).multiplyScalar(1.25), pale = new THREE.Color('#e7b8ff');
-  const skin = skinMat(c.glow, 0.9);
+  const skin = real ? realMat(WET, c.glow, 0.3) : skinMat(c.glow, 0.9);
 
   // mantle: a lathe of the drawing's outline, darker towards the tentacles
   const body = new THREE.Group();
@@ -312,6 +329,7 @@ function buildOctopus3d(colors) {
   const mantle = new THREE.Mesh(mg, skin);
   mantle.scale.set(1, 1, 0.9);
   body.add(mantle);
+  casts(mantle);
   // A point on the mantle's skin at height y, round by az (0 = front),
   // pushed out by off along the surface (the lathe is 0.9 deep front to back)
   const radAt = (y) => {
@@ -348,7 +366,7 @@ function buildOctopus3d(colors) {
     vg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     vg.setIndex(idx);
     vg.computeVertexNormals();
-    const visor = new THREE.Mesh(vg, new THREE.MeshMatcapMaterial({ matcap, color: 0x231a38, toneMapped: false, side: THREE.DoubleSide }));
+    const visor = new THREE.Mesh(vg, real ? litMat({ color: 0x07050c, roughness: 0.08, side: THREE.DoubleSide }) : new THREE.MeshMatcapMaterial({ matcap, color: 0x231a38, toneMapped: false, side: THREE.DoubleSide }));
     body.add(visor);
   }
   // (both eyes in one draw)
@@ -376,16 +394,17 @@ function buildOctopus3d(colors) {
   // tentacles: six to walk on, two arms
   const N = 12, RAD = 9;
   // (all eight in one mesh)
-  const tubes = new TubeBatch(skin);
+  const tubes = new TubeBatch(skin, real);
   const legs = [-2.75, -1.75, -0.6, 0.6, 1.75, 2.75].map((az, i) => ({ az, i, tube: tubes.add(N, RAD, purple, pale), pts: Array.from({ length: N }, () => new THREE.Vector3()) }));
   const arms = [1, -1].map((s) => ({ s, tube: tubes.add(N, RAD, purple, pale), pts: Array.from({ length: N }, () => new THREE.Vector3()) }));
   root.add(tubes.build());
+  casts(tubes.mesh);
   // glowing suckers: one instanced mesh for all of them
   const SUCK = [0.3, 0.48, 0.66, 0.82], ARM_SUCK = [0.45, 0.65, 0.85];
-  const suckers = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), glowMat(c.glow, 1.7), legs.length * SUCK.length + arms.length * 3);
+  const suckers = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), real ? litMat({ color: 0xf0c4e4, roughness: 0.3, emissive: new THREE.Color(c.glow).multiplyScalar(0.25) }) : glowMat(c.glow, 1.7), legs.length * SUCK.length + arms.length * 3);
   suckers.frustumCulled = false;
   root.add(suckers);
-  const racket = buildRacket(c.glow);
+  const racket = buildRacket(c.glow, real);
   root.add(racket);
 
   // scratch
@@ -904,14 +923,14 @@ function limbPts(pts, a, j, c) {
   return pts;
 }
 
-function buildPhilosopher3d(colors) {
+function buildPhilosopher3d(colors, real) {
   const c = colors;
   const root = new THREE.Group();
   const SKIN = new THREE.Color('#d49a74').multiplyScalar(1.15), HAIR = new THREE.Color('#d6dae3'), BEARD = new THREE.Color('#bcc1cc');   // silver (Rahul)
-  const skin = skinMat(c.glow, 0.35);
-  const cloth = skinMat(c.glow, 0.5);
+  const skin = real ? realMat(HUMAN, c.glow, 0.12) : skinMat(c.glow, 0.35);
+  const cloth = real ? realMat(CLOTH, c.glow, 0.15) : skinMat(c.glow, 0.5);
   // matcap without the rim, its colour in the vertices (merged parts)
-  const flat = () => new THREE.MeshMatcapMaterial({ matcap, vertexColors: true, toneMapped: false, side: THREE.DoubleSide });
+  const flat = () => real ? realMat(HAIR, 0, 0, { side: THREE.DoubleSide }) : new THREE.MeshMatcapMaterial({ matcap, vertexColors: true, toneMapped: false, side: THREE.DoubleSide });
   const colorGeo = (geo, fn) => {
     const p = geo.attributes.position, col = new Float32Array(p.count * 3), cc = new THREE.Color();
     for (let i = 0; i < p.count; i++) { fn(cc, p.getX(i), p.getY(i), p.getZ(i)); col.set([cc.r, cc.g, cc.b], i * 3); }
@@ -932,11 +951,15 @@ function buildPhilosopher3d(colors) {
   tunic.material.side = THREE.DoubleSide;
   tunic.scale.set(1, 1, 0.72);
   body.add(tunic);
+  casts(tunic);
+  // (lit, the front of a skirt that thighs poke through shows: give it room)
+  const flare = (y) => (real ? 1 + 0.62 * smooth(clamp01((-0.02 - y) / 0.2)) : 1);
+  if (real) { const p = tg.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) * flare(p.getY(i))); tg.computeVertexNormals(); }
   // the glowing trim, one mesh: belt, hem, and the drape over the left
   // shoulder, across the chest to the right hip (and down the back)
   body.add(new THREE.Mesh(bake([
     { geo: new THREE.TorusGeometry(0.168, 0.016, 6, 32), color: glowCol(c.accent, 1.5), at: at([0, -0.06, 0], [Math.PI / 2, 0, 0], [1, 0.72, 1]) },
-    { geo: new THREE.TorusGeometry(0.253, 0.012, 6, 40), color: glowCol(c.glow, 1.5), at: at([0, -0.245, 0], [Math.PI / 2, 0, 0], [1, 0.72, 1]) },
+    { geo: new THREE.TorusGeometry(0.253, 0.012, 6, 40), color: glowCol(c.glow, 1.5), at: at([0, -0.245, 0], [Math.PI / 2, 0, 0], [1, 0.72 * flare(-0.245), 1]) },
     { geo: new THREE.TubeGeometry(new THREE.CatmullRomCurve3([L(-0.17, 0.57, 0.0), L(-0.1, 0.48, 0.15), L(0.04, 0.3, 0.15), L(0.15, 0.08, 0.13), L(0.18, -0.06, 0.1)]), 20, 0.016, 5), color: glowCol(c.glow, 1.4) },
     { geo: new THREE.TubeGeometry(new THREE.CatmullRomCurve3([L(-0.17, 0.57, 0.0), L(-0.08, 0.45, -0.15), L(0.06, 0.25, -0.15), L(0.15, 0.08, -0.13), L(0.18, -0.06, -0.1)]), 20, 0.016, 5), color: glowCol(c.glow, 1.4) },
   ]), glowsMat()));
@@ -950,6 +973,7 @@ function buildPhilosopher3d(colors) {
   const face = new THREE.Mesh(solid(new THREE.SphereGeometry(1, 22, 16), SKIN), skin);
   face.scale.set(0.108, 0.135, 0.118);
   head.add(face);
+  casts(face);
   // hair: a cap over the top and the back, falling to the shoulders; the
   // beard on the lower face; and brows (one mesh)
   head.add(new THREE.Mesh(bake([
@@ -979,7 +1003,8 @@ function buildPhilosopher3d(colors) {
   const pts6 = () => Array.from({ length: 6 }, () => new THREE.Vector3());
   // (the skin of both legs and both arms is one mesh, the greaves and the
   // gauntlet another)
-  const skinTubes = new TubeBatch(skin), glowTubes = new TubeBatch(glowMat(c.accent, 1.4)), clothTubes = new TubeBatch(cloth);
+  const greaves = real ? litMat({ color: new THREE.Color(c.accent).lerp(white, 0.3), emissive: new THREE.Color(c.accent).multiplyScalar(0.12), ...METAL }) : glowMat(c.accent, 1.4);
+  const skinTubes = new TubeBatch(skin, real), glowTubes = new TubeBatch(greaves, real), clothTubes = new TubeBatch(cloth, real);
   const legs = [1, -1].map((s) => ({ s, thigh: skinTubes.add(6, 12, SKIN, SKIN), shin: skinTubes.add(6, 12, SKIN, SKIN), greave: glowTubes.add(4, 10, white, white), tp: pts6(), sp: pts6(), g: Array.from({ length: 4 }, () => new THREE.Vector3()) }));
   // the pairs of knees, hands, feet and sandals: one draw for each pair
   const pair = (geo, mat) => { const m = new THREE.InstancedMesh(geo, mat, 2); m.frustumCulled = false; root.add(m); return m; };
@@ -991,16 +1016,18 @@ function buildPhilosopher3d(colors) {
   ]), flat());
   const sandal = new THREE.Object3D();
   const THIGH = 0.44, SHIN = 0.42, ANKLE = 0.075;
-  const thighR = (u) => lerp(0.078, 0.054, u);
+  // (slimmer inside the skirt when lit, so it doesn't poke through)
+  const thighR = (u) => lerp(0.078, 0.054, u) * (real ? lerp(0.45, 1, smooth(clamp01((u - 0.1) / 0.5))) : 1);
   const shinR = (u) => 0.042 + 0.016 * Math.sin(Math.PI * Math.min(1, u * 1.6)) * (1 - u * 0.4) - 0.008 * u;   // the calf
   const greaveR = (u) => shinR(lerp(0.22, 0.8, u)) + 0.008;
   const arms = [1, -1].map((s) => ({ s, tube: skinTubes.add(10, 10, SKIN, SKIN), pts: Array.from({ length: 10 }, () => new THREE.Vector3()) }));
   const gaunt = glowTubes.add(4, 8, white, white), gpts = Array.from({ length: 4 }, () => new THREE.Vector3());
   const sleeve = clothTubes.add(4, 10, white, white), spts = Array.from({ length: 4 }, () => new THREE.Vector3());
   root.add(skinTubes.build(), glowTubes.build(), clothTubes.build());
+  casts(skinTubes.mesh, clothTubes.mesh);
   const hands = pair(solid(new THREE.SphereGeometry(1, 10, 8).scale(0.045, 0.045, 0.045), SKIN), skin);
   const m4 = new THREE.Matrix4();
-  const racket = buildRacket(c.glow);
+  const racket = buildRacket(c.glow, real);
   root.add(racket);
 
   const hip = new THREE.Vector3(), knee = new THREE.Vector3(), foot = new THREE.Vector3(), hint = new THREE.Vector3();
@@ -1065,7 +1092,7 @@ function buildPhilosopher3d(colors) {
         hands.setMatrixAt(i, m4.makeTranslation(hand));
         if (i === 0) {
           for (let k = 0; k < 4; k++) gpts[k].lerpVectors(el, hand, lerp(0.35, 0.95, k / 3));
-          gaunt.update(gpts, 0.05, 0.046, hint.set(0, 1, 0));
+          gaunt.update(gpts, real ? 0.057 : 0.05, real ? 0.05 : 0.046, hint.set(0, 1, 0));
         } else {
           for (let k = 0; k < 4; k++) spts[k].lerpVectors(S[1], el, lerp(-0.1, 0.5, k / 3));
           sleeve.update(spts, 0.07, 0.06, hint.set(0, 1, 0));
@@ -1078,7 +1105,10 @@ function buildPhilosopher3d(colors) {
   };
 }
 
-// one of the two players as a 3D model: { root, id, update(pose, dirRx, dirFw) }
-export function buildCharacter3d(id, colors) {
-  return id === 'octopus' ? buildOctopus3d(colors) : buildPhilosopher3d(colors);
+// one of the two players as a 3D model: { root, id, real, update(pose, dirRx, dirFw) }
+// real: true surfaces lit by the lamps (Settings > 3D players > Real)
+export function buildCharacter3d(id, colors, real = false) {
+  const m = id === 'octopus' ? buildOctopus3d(colors, real) : buildPhilosopher3d(colors, real);
+  m.real = real;
+  return m;
 }

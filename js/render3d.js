@@ -18,6 +18,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { buildCharacter3d, repaintChars3d } from './chars3d.js';
+import { LampShadows, lightFrame, setLamps } from './real3d.js';
 
 const CT = window.CT;
 const V = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
@@ -120,7 +121,9 @@ export function create3d(r, R) {
     Promise.race([Promise.all(loads), new Promise((res) => setTimeout(res, LOAD_WAIT))]).then(() => { complete = true; });
   }
   const board = buildBoard(scene, R);
-  const players = [0, 1].map(() => buildPlayer(scene, R.LAMPS));
+  setLamps(R.LAMPS, V);
+  const lampShadows = new LampShadows(scene);   // (3D players set to Real)
+  const players = [0, 1].map((i) => buildPlayer(scene, R.LAMPS, lampShadows, i));
   const ball = buildBall(scene);
 
   const cam = new THREE.PerspectiveCamera(50, 1, 0.3, 2400);
@@ -244,6 +247,10 @@ export function create3d(r, R) {
       ball.update(r, g, cam);
       makeWet(!!r.wet, now, r);
       storm.update(r, now, f, sky.stars, !!r.wet);
+      if (r.chars3d && r.realPlayers) {
+        lightFrame(cam, storm.flash());
+        lampShadows.render(gl);
+      }
       if (composer) composer.render(); else gl.render(scene, cam);
       if (complete) warm = true;
     },
@@ -500,6 +507,7 @@ function buildStorm(scene, cam, hash) {
 
   let cur = null, lastT = 0;
   return {
+    flash: () => (grp.visible ? u.flash.value : 0),
     update(r, now, f, stars, on) {
       const s = r.storm;
       grp.visible = on && !!s && (s.cover > 0.005 || s.clouds > 0 || !!cur);
@@ -1082,7 +1090,7 @@ function buildBoard(scene, R) {
 // the metre, feet at (CW/2, FEET), and shown on a card standing at their
 // feet, turned to face the camera, like the flat view's sprite.
 const PPM = 80, CARD_W = 3.6, CARD_UP = 3.0, CARD_DOWN = 0.4;
-function buildPlayer(scene, LAMPS) {
+function buildPlayer(scene, LAMPS, lampShadows, index) {
   const cv = document.createElement('canvas');
   cv.width = Math.round(CARD_W * PPM); cv.height = Math.round((CARD_UP + CARD_DOWN) * PPM);
   // (in ordinary memory, not on the graphics chip: Chrome on a phone can
@@ -1126,11 +1134,15 @@ function buildPlayer(scene, LAMPS) {
     update(r, g, p, hidden, cam) {
       card.visible = shadow.visible = ring.visible = casts[0].pivot.visible = casts[1].pivot.visible = !hidden;
       const as3d = !!r.chars3d && (p.ch.id === 'octopus' || p.ch.id === 'philosopher');
-      if (as3d && (!model || model.id !== p.ch.id)) {
+      const real = as3d && !!r.realPlayers;   // lit by the lamps, with their real shadows
+      if (as3d && (!model || model.id !== p.ch.id || model.real !== real)) {
         if (model) { scene.remove(model.root); dispose(model.root); }
-        model = buildCharacter3d(p.ch.id, p.ch.colors);
+        model = buildCharacter3d(p.ch.id, p.ch.colors, real);
         scene.add(model.root);
+        lampShadows.setModel(index, model);
       }
+      if (real) casts[0].pivot.visible = casts[1].pivot.visible = false;
+      if (!real || hidden) lampShadows.hide(index);
       if (model) model.root.visible = as3d && !hidden;
       if (hidden) return;
       const R = CT.R2D;
@@ -1143,6 +1155,7 @@ function buildPlayer(scene, LAMPS) {
         model.root.rotation.y = f > 0 ? Math.PI : 0;
         model.root.scale.setScalar(R.SPRITE_SCALE);
         model.update(pose, run * (p.dirX || 0) * f, run * (p.dirY || 0) * f, { g, p });
+        if (real) lampShadows.place(index, model.root.position);
       }
       // the drawing (and its upload) at 30 fps; the card still moves every frame
       const t = performance.now();

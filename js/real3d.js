@@ -1,0 +1,227 @@
+// Settings > 3D players > Real: the 3D players lit by the rooftop's own
+// lamps, with their real shadows on the court.
+//
+// The rooftop is baked and has no live lights, so adding three.js lights
+// (and shadow maps the whole court must read) would cost a phone dearly.
+// Instead: 1) litMat() adds the six lamps, the night sky and the city's
+// glow to the players' own material, nothing else in the scene pays for
+// it; 2) LampShadows draws each player's outline as the two strongest
+// lamps throw it on the ground into one small picture, laid on the court.
+// Nothing here feeds back into the game.
+import * as THREE from 'three';
+
+export const LAMP_H = 7.37;     // the lamp heads' height (m)
+const LAMP_I = 190;             // how bright a lamp is
+const AMBIENT = 1.15;           // what else lights the ground, against the lamps: no shadow is black
+const NL = 6;
+
+// one set for every lit material: the lamps where the camera sees them
+const U = {
+  rLamp: { value: Array.from({ length: NL }, () => new THREE.Vector3()) },
+  rLampC: { value: Array.from({ length: NL }, () => new THREE.Color()) },
+  rUp: { value: new THREE.Vector3(0, 1, 0) },
+  rFlash: { value: 0 },
+};
+let lampsAt = [];
+
+// lamps: render.js LAMPS, [x, y, colour]; V turns game metres into three's
+export function setLamps(lamps, V) {
+  lampsAt = lamps.map(([x, y]) => V(x * 0.75, y, LAMP_H));
+  lamps.forEach(([, , c], i) => {
+    // (amber as baked; the pink and cyan paled, as their pools on the ground are)
+    const k = new THREE.Color(c);
+    U.rLampC.value[i].copy(/ffb04a/i.test(c) ? k.lerp(new THREE.Color(1, 0.94, 0.85), 0.45) : k.lerp(new THREE.Color(1, 1, 1), 0.5)).multiplyScalar(LAMP_I);
+  });
+}
+// once a frame, before drawing; flash: how bright the lightning is (0..1)
+export function lightFrame(cam, flash = 0) {
+  cam.updateMatrixWorld();
+  lampsAt.forEach((p, i) => U.rLamp.value[i].copy(p).applyMatrix4(cam.matrixWorldInverse));
+  U.rUp.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
+  U.rFlash.value = flash;
+}
+
+const HEAD = `
+uniform vec3 rLamp[${NL}]; uniform vec3 rLampC[${NL}]; uniform vec3 rUp; uniform float rFlash; uniform vec3 rRim;
+// the night round the rooftop, blurred by r: dark sky, the city's glow
+// along the horizon, the wet lamp-lit ground below
+vec3 rNight(vec3 d, float r) {
+  float y = dot(d, rUp);
+  vec3 c = mix(vec3(0.12, 0.085, 0.07), vec3(0.075, 0.07, 0.15), smoothstep(-0.25 - r, 0.25 + r, y));
+  float w = 0.09 + 0.5 * r;
+  c += vec3(0.42, 0.26, 0.5) * exp(-y * y / (w * w)) * (0.16 / w);
+  return c + rFlash * vec3(0.75, 0.8, 1.1) * smoothstep(-0.4, 1.0, y);
+}
+`;
+const LIGHT = `
+#include <lights_fragment_begin>
+for (int i = 0; i < ${NL}; i++) {
+  vec3 l = rLamp[i] - geometryPosition;
+  float d2 = dot(l, l);
+  directLight.direction = l / sqrt(d2);
+  // (the heads shine down in a wide cone)
+  directLight.color = rLampC[i] / (d2 + 4.0) * smoothstep(0.1, 0.55, dot(directLight.direction, rUp));
+  directLight.visible = true;
+  RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+}
+{
+  reflectedLight.indirectDiffuse += rNight(geometryNormal, 0.9) * 1.1 * material.diffuseColor;
+  vec3 sp = EnvironmentBRDF(geometryNormal, geometryViewDir, material.specularColor, material.specularF90, material.roughness);
+  reflectedLight.indirectSpecular += rNight(reflect(-geometryViewDir, geometryNormal), material.roughness) * 1.9 * sp;
+}
+`;
+// A PBR material (three's MeshStandardMaterial settings) lit as above.
+// rim: a faint glow round the edge in the character's colour
+export function litMat(params, rim = 0x000000, rimK = 0) {
+  const m = new THREE.MeshStandardMaterial(params);
+  const c = new THREE.Color(rim).multiplyScalar(rimK);
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, U, { rRim: { value: c } });
+    s.fragmentShader = HEAD + s.fragmentShader
+      .replace('#include <lights_fragment_begin>', LIGHT)
+      .replace('#include <opaque_fragment>', 'float fr = 1.0 - abs(dot(normal, normalize(vViewPosition)));\noutgoingLight += rRim * fr * fr * fr;\n#include <opaque_fragment>');
+  };
+  m.customProgramCacheKey = () => 'real3d';
+  return m;
+}
+
+// ---------------- the shadows ----------------
+// A patch of ground for each player and lamp, its long side pointing away
+// from the lamp: BACK behind the feet, as far ahead as a raised racket's
+// shadow reaches (place), WIDE across. The outline is thrown flat on the ground from the lamp's position, seen from
+// straight above, into one cell of a 2 x 2 picture.
+const CELL = 256, BACK = 1.4, WIDE = 3.8;
+const BLACK = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, fog: false, toneMapped: false, depthTest: false, depthWrite: false });
+const PATCH = (() => {   // metres across x, 0..1 along z (the shader stretches it); uv in the cell
+  const g = new THREE.BufferGeometry();
+  const w = WIDE / 2;
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-w, 0, 0, w, 0, 0, -w, 0, 1, w, 0, 1], 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2));
+  g.setIndex([0, 2, 1, 1, 2, 3]);
+  return g;
+})();
+
+export class LampShadows {
+  constructor(scene) {
+    this.rt = new THREE.WebGLRenderTarget(CELL * 2, CELL * 2, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+    this.rt.scissorTest = true;
+    this.cam = new THREE.Camera();
+    this.cam.matrixAutoUpdate = this.cam.matrixWorldAutoUpdate = false;
+    this.cells = [0, 1, 2, 3].map((i) => {
+      const mat = new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false,
+        uniforms: { map: { value: this.rt.texture }, cell: { value: new THREE.Vector2((i % 2) * 0.5, i > 1 ? 0.5 : 0) }, k: { value: 0 }, len: { value: 1 } },
+        vertexShader: `uniform float len; varying vec2 vUv;
+          void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position.x, 0.0, position.z * len - ${BACK.toFixed(1)}, 1.0); }`,
+        // Sharp at the feet, softer the further it falls (a lamp head is
+        // wide), from the picture's blurred copies
+        fragmentShader: `uniform sampler2D map; uniform vec2 cell; uniform float k, len; varying vec2 vUv;
+          float at(vec2 p, float lod) { return textureLod(map, cell + clamp(p, 0.012, 0.988) * 0.5, lod).r; }
+          void main() {
+            // (most of the patch is empty ground: one look at a tiny copy settles it)
+            if (at(vUv, 4.0) < 0.004) discard;
+            float far = max(0.0, vUv.y * len - ${BACK.toFixed(1)}), r = 0.018 + 0.024 * far, lod = 0.4 + 0.55 * far;
+            vec2 s = r / vec2(${WIDE.toFixed(1)}, len);
+            float a = (at(vUv + s * vec2(1.0, 0.4), lod) + at(vUv + s * vec2(-0.4, 1.0), lod) + at(vUv + s * vec2(-1.0, -0.4), lod) + at(vUv + s * vec2(0.4, -1.0), lod)) * 0.25;
+            vec2 e = smoothstep(0.0, 0.06, vUv) * smoothstep(0.0, 0.06, 1.0 - vUv);
+            gl_FragColor = vec4(0.006, 0.004, 0.014, a * k * e.x * e.y);
+            #include <colorspace_fragment>
+          }`,
+      });
+      const mesh = new THREE.Mesh(PATCH, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      return { mesh, view: new THREE.Matrix4(), proj: new THREE.Matrix4(), i };
+    });
+    this.casters = [null, null];   // a scene of stand-ins for each player
+  }
+
+  // the parts of a player that throw the shadow: they share its shapes
+  setModel(pi, model) {
+    const s = new THREE.Scene();
+    s.matrixWorldAutoUpdate = false;
+    s.userData.pairs = [];
+    model.root.traverse((o) => {
+      if (!o.isMesh || !o.userData.casts) return;
+      const c = o.isSkinnedMesh ? new THREE.SkinnedMesh(o.geometry, BLACK) : o.isInstancedMesh ? new THREE.InstancedMesh(o.geometry, BLACK, 0) : new THREE.Mesh(o.geometry, BLACK);
+      if (o.isSkinnedMesh) { c.skeleton = o.skeleton; c.bindMatrix = o.bindMatrix; c.bindMatrixInverse = o.bindMatrixInverse; }
+      if (o.isInstancedMesh) { c.instanceMatrix = o.instanceMatrix; c.count = o.count; }
+      c.matrixWorld = o.matrixWorld;
+      c.matrixAutoUpdate = c.matrixWorldAutoUpdate = false;
+      c.frustumCulled = false;
+      s.add(c);
+      s.userData.pairs.push([o, c]);
+    });
+    this.casters[pi] = s;
+  }
+
+  hide(pi) { for (let j = 0; j < 2; j++) this.cells[pi * 2 + j].mesh.visible = false; }
+
+  // where player pi's shadows fall this frame, feet at pos (three.js
+  // metres): from the two strongest lamps there
+  place(pi, pos) {
+    // each lamp's light on the ground at the feet. A shadow fades out as the
+    // third brightest lamp catches up, so it never jumps between lamps
+    const e = lampsAt.map((p) => {
+      const d2 = (p.x - pos.x) ** 2 + (p.z - pos.z) ** 2 + p.y * p.y;
+      return { p, e: LAMP_I * (p.y / Math.sqrt(d2)) / (d2 + 4) };
+    }).sort((a, b) => b.e - a.e);
+    const sum = e.reduce((a, b) => a + b.e, 0) + AMBIENT;
+    for (let j = 0; j < 2; j++) {
+      const c = this.cells[pi * 2 + j], { p, e: el } = e[j];
+      const fade = Math.min(1, Math.max(0, (el - e[2].e) / (0.25 * el)));
+      c.mesh.material.uniforms.k.value = Math.min(0.85, 2.1 * el / sum) * fade;
+      c.mesh.visible = fade > 0.01;
+      const len = BACK + Math.min(5, 1.7 + 0.5 * Math.hypot(pos.x - p.x, pos.z - p.z));
+      c.mesh.material.uniforms.len.value = len;
+      const yaw = Math.atan2(pos.x - p.x, pos.z - p.z);   // +z of the patch points away from the lamp
+      c.mesh.position.set(pos.x, 0.013 - j * 0.001, pos.z);
+      c.mesh.rotation.y = yaw;
+      // thrown from the lamp on to the ground (y = 0), then into the patch's own frame
+      const M = c.view, s = Math.sin(yaw), k = Math.cos(yaw), h = p.y;
+      // ground point g = (q - o) of world q: X = (h x - y lx) / (h - y), the same for Z
+      // patch: a = X' cos - Z' sin (across), b = X' sin + Z' cos (along), from the feet
+      const fx = pos.x, fz = pos.z;
+      M.set(
+        k * h, -(k * p.x - s * p.z) + (k * fx - s * fz), -s * h, -h * (k * fx - s * fz),
+        s * h, -(s * p.x + k * p.z) + (s * fx + k * fz), k * h, -h * (s * fx + k * fz),
+        0, 0, 0, 0,
+        0, -1, 0, h);
+      // across -WIDE/2..WIDE/2, along -BACK..len - BACK, to -1..1
+      c.proj.set(
+        2 / WIDE, 0, 0, 0,
+        0, 2 / len, 0, -1 + 2 * BACK / len,
+        0, 0, 0, 0,
+        0, 0, 0, 1);
+    }
+  }
+
+  // draw the outlines (after the models have moved, before the view)
+  render(gl) {
+    const on = this.cells.filter((c) => c.mesh.visible && this.casters[c.i >> 1]);
+    if (!on.length) return;
+    const was = gl.getRenderTarget(), auto = gl.autoClear, col = gl.getClearColor(new THREE.Color()), al = gl.getClearAlpha();
+    gl.setClearColor(0x000000, 1);
+    gl.autoClear = false;
+    const { rt, cam } = this;
+    rt.viewport.set(0, 0, CELL * 2, CELL * 2); rt.scissor.copy(rt.viewport);
+    // (the blurred copies are made once, after the last cell)
+    rt.texture.generateMipmaps = false;
+    gl.setRenderTarget(rt);
+    gl.clear(true, false, false);
+    on.forEach((c, n) => {
+      const s = this.casters[c.i >> 1];
+      for (const [o, d] of s.userData.pairs) { d.visible = o.visible; if (o.isInstancedMesh) d.count = o.count; }
+      rt.viewport.set((c.i % 2) * CELL, c.i > 1 ? CELL : 0, CELL, CELL); rt.scissor.copy(rt.viewport);
+      cam.matrixWorldInverse.copy(c.view);
+      cam.projectionMatrix.copy(c.proj);
+      if (n === on.length - 1) rt.texture.generateMipmaps = true;
+      gl.setRenderTarget(rt);
+      gl.render(s, cam);
+    });
+    gl.setRenderTarget(was);
+    gl.setClearColor(col, al);
+    gl.autoClear = auto;
+  }
+}

@@ -69,13 +69,16 @@
   // play, and rain that starts after the first winner's thunder. Off: no rain at all.
   let stormOn = true;
   try { stormOn = localStorage.getItem('ct.storm') !== '0'; } catch (e) { /* storage is optional */ }
-  // Settings' 3D players toggle (Concrete 3D and Rain 3D): the players as 3D
-  // models (js/chars3d.js) instead of drawn cards; on unless switched off. ?chars=3d / ?chars=flat set it too.
-  let models3d = true;
+  // Settings' 3D players (Concrete 3D and Rain 3D): 'neon' models (js/chars3d.js),
+  // 'real' ones lit by the lamps with their real shadows (js/real3d.js), or
+  // 'off' for the drawn cards. Neon unless changed. ?chars=3d / real / flat set it too.
+  const MODELS = { off: '0', neon: '1', real: 'real' };   // (as saved in ct.chars3d)
+  let models3d = 'neon';
   try {
-    const m = /[?&]chars=(3d|flat)\b/.exec(location.search);
-    if (m) localStorage.setItem('ct.chars3d', m[1] === '3d' ? '1' : '0');
-    models3d = localStorage.getItem('ct.chars3d') !== '0';
+    const m = /[?&]chars=(3d|real|flat)\b/.exec(location.search);
+    if (m) localStorage.setItem('ct.chars3d', MODELS[{ '3d': 'neon', flat: 'off' }[m[1]] || m[1]]);
+    const v = localStorage.getItem('ct.chars3d');
+    models3d = Object.keys(MODELS).find((k) => MODELS[k] === v) || 'neon';
   } catch (e) { /* storage is optional */ }
   let ballLook = 'neon';
   try { if (localStorage.getItem('ct.ball') === 'real') ballLook = 'real'; } catch (e) { /* storage is optional */ }
@@ -2169,7 +2172,7 @@
     updateRain();
     // settings that only a 3D theme uses are greyed out under the others
     document.querySelectorAll('[data-storm]').forEach((b) => { b.disabled = value !== 'rain'; });
-    document.querySelectorAll('[data-models]').forEach((b) => { b.disabled = value === 'cyberpunk'; });
+    document.querySelectorAll('[data-models]').forEach((b) => { b.disabled = value === 'cyberpunk'; b.closest('.srow').classList.toggle('na', b.disabled); });
   }
 
   function setStorm(on) {
@@ -2189,11 +2192,12 @@
     CT.setBall(renderer, value);
   }
 
-  function setModels(on) {
-    models3d = on;
-    try { localStorage.setItem('ct.chars3d', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
-    document.querySelectorAll('[data-models]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
-    renderer.chars3d = on;
+  function setModels(value) {
+    models3d = value;
+    try { localStorage.setItem('ct.chars3d', MODELS[value]); } catch (e) { /* storage is optional */ }
+    document.querySelectorAll('[data-models]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.models === value)));
+    renderer.chars3d = value !== 'off';
+    renderer.realPlayers = value === 'real';
     if (theme) CT.setTheme(renderer, theme);   // (Auto graphics keeps a level for each: see render.js autoSlot)
   }
 
@@ -2495,7 +2499,7 @@
     setBall(ballLook);
     document.querySelectorAll('[data-storm]').forEach((b) => b.addEventListener('click', () => setStorm(!stormOn)));
     setStorm(stormOn);
-    document.querySelectorAll('[data-models]').forEach((b) => b.addEventListener('click', () => setModels(!models3d)));
+    document.querySelectorAll('[data-models]').forEach((b) => b.addEventListener('click', () => setModels(b.dataset.models)));
     setModels(models3d);
     $('resume').addEventListener('click', () => setPaused(false));
     // Restart: the same players and level from 0–0. The match so far goes in

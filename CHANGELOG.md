@@ -22,6 +22,11 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.3.0 - 2026-12-23
+
+- 3D players can be set to Real in Settings: lit by the court's lamps, with
+  their real shadows.
+
 ## 1.2.1 - 2026-12-22
 
 - Philosopher as the CPU finishes points at the net with wide volleys and
