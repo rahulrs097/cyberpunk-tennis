@@ -78,6 +78,62 @@ function skinMat(rim, rimK = 1) {
   };
   return m;
 }
+
+// ---------------- realistic trial (scratch, not for main) ----------------
+// Lit materials in place of the matcap: real lamp light and shadows,
+// reflections of the rooftop (an environment map captured once), and
+// procedural surface detail (bump) in the model's own space.
+const REALS = [];
+const NOISE = `
+varying vec3 vObj;
+uniform float uBump; uniform vec3 uFreq; uniform float uMot; uniform float uMotF; uniform float uFold; uniform vec3 uRim;
+float h31(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float n3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h31(i), h31(i + vec3(1,0,0)), f.x), mix(h31(i + vec3(0,1,0)), h31(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(h31(i + vec3(0,0,1)), h31(i + vec3(1,0,1)), f.x), mix(h31(i + vec3(0,1,1)), h31(i + vec3(1,1,1)), f.x), f.y), f.z); }
+float fbm(vec3 p){ return 0.55 * n3(p) + 0.3 * n3(p * 2.1) + 0.15 * n3(p * 4.3); }
+`;
+const KINDS = {
+  //            colour k, roughness, metal, clearcoat, ccRough, sheen, sheenCol, sheenRough, bump (m), freq (x, y, z per m), fold, rim, envK
+  octo:    { k: 0.95, roughness: 0.38, clearcoat: 0.5, clearcoatRoughness: 0.06, bump: 0.0005, freq: [40, 40, 40], fold: 0, rim: 0.22, env: 1.0, mot: 0.3, motF: 14 },
+  skin:    { k: 0.85, roughness: 0.58, sheen: 0.6, sheenColor: '#ff8f70', sheenRoughness: 0.5, bump: 0.0005, freq: [160, 160, 160], fold: 0, mot: 0.1, motF: 25, rim: 0.1, env: 0.45, clearcoat: 0.25, clearcoatRoughness: 0.35 },
+  cloth:   { k: 0.82, roughness: 0.9, sheen: 1, sheenColor: '#ffffff', sheenRoughness: 0.4, bump: 0, freq: [300, 300, 300], fold: 0.012, mot: 0.08, motF: 6, rim: 0.12, env: 0.35 },
+  hair:    { k: 0.85, roughness: 0.42, sheen: 1, sheenColor: '#ffffff', sheenRoughness: 0.25, bump: 0.0012, freq: [600, 14, 600], fold: 0, rim: 0.1, env: 0.6 },
+  leather: { k: 0.9, roughness: 0.62, clearcoat: 0.4, clearcoatRoughness: 0.4, bump: 0.0006, freq: [220, 220, 220], fold: 0, rim: 0, env: 0.4 },
+};
+function realMat(kind, rim, extra = {}) {
+  const K = KINDS[kind];
+  const m = new THREE.MeshPhysicalMaterial({
+    vertexColors: true, roughness: K.roughness, metalness: 0,
+    clearcoat: K.clearcoat || 0, clearcoatRoughness: K.clearcoatRoughness || 0,
+    sheen: K.sheen || 0, sheenColor: new THREE.Color(K.sheenColor || '#000'), sheenRoughness: K.sheenRoughness || 1,
+    iridescence: K.iridescence || 0, iridescenceIOR: 1.6, iridescenceThicknessRange: [250, 500],
+    envMapIntensity: K.env, color: new THREE.Color(K.k, K.k, K.k), ...extra,
+  });
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uBump = { value: K.bump }; s.uniforms.uFreq = { value: new THREE.Vector3(...K.freq) };
+    s.uniforms.uFold = { value: K.fold }; s.uniforms.uMot = { value: K.mot || 0 }; s.uniforms.uMotF = { value: K.motF || 10 }; s.uniforms.uRim = { value: new THREE.Color(rim || '#000').multiplyScalar(K.rim) };
+    s.vertexShader = 'varying vec3 vObj;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position;');
+    s.fragmentShader = NOISE + s.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= 1.0 - uMot + 1.6 * uMot * fbm(vObj * uMotF);')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      {
+        float hh = fbm(vObj * uFreq) * uBump + n3(vObj * vec3(9.0, 1.6, 9.0)) * uFold;
+        vec2 dH = vec2(dFdx(hh), dFdy(hh));
+        vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
+        vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
+        float det = dot(sx, r1) * faceDirection;
+        vec3 gr = sign(det) * (dH.x * r1 + dH.y * r2);
+        normal = normalize(abs(det) * normal - gr);
+      }`)
+      .replace('#include <opaque_fragment>', `{ float fr = 1.0 - abs(dot(normal, normalize(vViewPosition))); outgoingLight += uRim * fr * fr * fr; }
+      #include <opaque_fragment>`);
+  };
+  REALS.push(m);
+  return m;
+}
+export function setRealEnv(tex) { for (const m of REALS) { m.envMap = tex; m.needsUpdate = true; } }
+
 const glowMat = (hex, k) => new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k), toneMapped: false });
 // glowing parts merged by bake(): each part's colour is in its vertices
 const glowsMat = () => new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
@@ -217,7 +273,7 @@ function cubicPt(out, a, b, c, d, t) {
 // ---------------- the racket ----------------
 function buildRacket(glow) {
   const g = new THREE.Group();
-  const dark = new THREE.MeshBasicMaterial({ color: 0x1a1530 });
+  const dark = new THREE.MeshPhysicalMaterial({ color: 0x15121c, roughness: 0.75, clearcoat: 0.3 });
   const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.017, 0.3, 8), dark);
   handle.position.y = 0.09;
   // the frame (throat and head) as one mesh
@@ -225,7 +281,8 @@ function buildRacket(glow) {
     { geo: new THREE.CylinderGeometry(0.009, 0.011, 0.16, 6), at: at([-0.04, 0.3, 0], [0, 0, 0.32]) },
     { geo: new THREE.CylinderGeometry(0.009, 0.011, 0.16, 6), at: at([0.04, 0.3, 0], [0, 0, -0.32]) },
     { geo: new THREE.TorusGeometry(0.135, 0.011, 6, 32), at: at([0, 0.53, 0], null, [0.95, 1.25, 1]) },
-  ]), glowMat(glow, 1.6));
+  ]), new THREE.MeshPhysicalMaterial({ color: new THREE.Color(glow).multiplyScalar(0.55), roughness: 0.22, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.05, emissive: new THREE.Color(glow).multiplyScalar(0.12), envMapIntensity: 1 }));
+  REALS.push(frame.material);
   const stringTex = paintedTex(64, (c) => {
     c.strokeStyle = 'rgba(160,255,240,0.55)'; c.lineWidth = 1.5;
     for (let i = 4; i < 64; i += 6) { c.beginPath(); c.moveTo(i, 0); c.lineTo(i, 64); c.moveTo(0, i); c.lineTo(64, i); c.stroke(); }
@@ -291,7 +348,7 @@ function buildOctopus3d(colors) {
   const c = colors;
   const root = new THREE.Group();
   const purple = new THREE.Color(c.main).multiplyScalar(1.25), pale = new THREE.Color('#e7b8ff');
-  const skin = skinMat(c.glow, 0.9);
+  const skin = realMat('octo', c.glow, { side: THREE.DoubleSide });
 
   // mantle: a lathe of the drawing's outline, darker towards the tentacles
   const body = new THREE.Group();
@@ -348,7 +405,7 @@ function buildOctopus3d(colors) {
     vg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     vg.setIndex(idx);
     vg.computeVertexNormals();
-    const visor = new THREE.Mesh(vg, new THREE.MeshMatcapMaterial({ matcap, color: 0x231a38, toneMapped: false, side: THREE.DoubleSide }));
+    const visor = new THREE.Mesh(vg, (() => { const v = new THREE.MeshPhysicalMaterial({ color: 0x07050c, roughness: 0.03, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0, envMapIntensity: 1.6, side: THREE.DoubleSide }); REALS.push(v); return v; })());
     body.add(visor);
   }
   // (both eyes in one draw)
@@ -382,7 +439,7 @@ function buildOctopus3d(colors) {
   root.add(tubes.build());
   // glowing suckers: one instanced mesh for all of them
   const SUCK = [0.3, 0.48, 0.66, 0.82], ARM_SUCK = [0.45, 0.65, 0.85];
-  const suckers = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), glowMat(c.glow, 1.7), legs.length * SUCK.length + arms.length * 3);
+  const suckers = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 6), (() => { const m = new THREE.MeshPhysicalMaterial({ color: 0xf2c6e6, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.1, emissive: new THREE.Color(c.glow).multiplyScalar(0.35), envMapIntensity: 0.7 }); REALS.push(m); return m; })(), legs.length * SUCK.length + arms.length * 3);
   suckers.frustumCulled = false;
   root.add(suckers);
   const racket = buildRacket(c.glow);
@@ -908,10 +965,10 @@ function buildPhilosopher3d(colors) {
   const c = colors;
   const root = new THREE.Group();
   const SKIN = new THREE.Color('#d49a74').multiplyScalar(1.15), HAIR = new THREE.Color('#d6dae3'), BEARD = new THREE.Color('#bcc1cc');   // silver (Rahul)
-  const skin = skinMat(c.glow, 0.35);
-  const cloth = skinMat(c.glow, 0.5);
+  const skin = realMat('skin', c.glow);
+  const cloth = realMat('cloth', c.glow, { side: THREE.DoubleSide });
   // matcap without the rim, its colour in the vertices (merged parts)
-  const flat = () => new THREE.MeshMatcapMaterial({ matcap, vertexColors: true, toneMapped: false, side: THREE.DoubleSide });
+  const flat = (kind = 'hair') => realMat(kind, null, { side: THREE.DoubleSide });
   const colorGeo = (geo, fn) => {
     const p = geo.attributes.position, col = new Float32Array(p.count * 3), cc = new THREE.Color();
     for (let i = 0; i < p.count; i++) { fn(cc, p.getX(i), p.getY(i), p.getZ(i)); col.set([cc.r, cc.g, cc.b], i * 3); }
@@ -960,7 +1017,7 @@ function buildPhilosopher3d(colors) {
     { geo: new THREE.BoxGeometry(0.11, 0.012, 0.012), color: HAIR, at: at([0, 0.038, 0.11]) },
   ]), flat()));
   // eyes: one dark, one cyber (his left)
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6), new THREE.MeshBasicMaterial({ color: 0x120a20 }));
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6), new THREE.MeshPhysicalMaterial({ color: 0x120a10, roughness: 0.05, clearcoat: 1 }));
   const eyeR = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6), glowMat(c.accent, 2.2));
   eyeL.position.copy(L(0.042, 0.012, 0.108)); eyeR.position.copy(L(-0.042, 0.012, 0.108));
   for (const e of [eyeL, eyeR]) { e.scale.set(0.02, 0.011, 0.01); head.add(e); }
@@ -979,7 +1036,7 @@ function buildPhilosopher3d(colors) {
   const pts6 = () => Array.from({ length: 6 }, () => new THREE.Vector3());
   // (the skin of both legs and both arms is one mesh, the greaves and the
   // gauntlet another)
-  const skinTubes = new TubeBatch(skin), glowTubes = new TubeBatch(glowMat(c.accent, 1.4)), clothTubes = new TubeBatch(cloth);
+  const skinTubes = new TubeBatch(skin), glowTubes = new TubeBatch((() => { const m = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(c.accent).multiplyScalar(0.85), metalness: 0.9, roughness: 0.26, clearcoat: 0.6, emissive: new THREE.Color(c.accent).multiplyScalar(0.08), envMapIntensity: 1.2 }); REALS.push(m); return m; })()), clothTubes = new TubeBatch(cloth);
   const legs = [1, -1].map((s) => ({ s, thigh: skinTubes.add(6, 12, SKIN, SKIN), shin: skinTubes.add(6, 12, SKIN, SKIN), greave: glowTubes.add(4, 10, white, white), tp: pts6(), sp: pts6(), g: Array.from({ length: 4 }, () => new THREE.Vector3()) }));
   // the pairs of knees, hands, feet and sandals: one draw for each pair
   const pair = (geo, mat) => { const m = new THREE.InstancedMesh(geo, mat, 2); m.frustumCulled = false; root.add(m); return m; };
@@ -988,7 +1045,7 @@ function buildPhilosopher3d(colors) {
   const soles = pair(bake([
     { geo: new THREE.BoxGeometry(0.1, 0.018, 0.25), color: new THREE.Color('#5a3820'), at: at([0, 0.009, 0.05]) },
     { geo: new THREE.TorusGeometry(0.048, 0.008, 5, 16), color: new THREE.Color('#8a5c34'), at: at([0, 0.05, 0.08], [0.5, 0, 0], [1, 0.75, 1]) },
-  ]), flat());
+  ]), flat('leather'));
   const sandal = new THREE.Object3D();
   const THIGH = 0.44, SHIN = 0.42, ANKLE = 0.075;
   const thighR = (u) => lerp(0.078, 0.054, u);

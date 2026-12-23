@@ -17,7 +17,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { buildCharacter3d, repaintChars3d } from './chars3d.js';
+import { buildCharacter3d, repaintChars3d, setRealEnv } from './chars3d.js';
 
 const CT = window.CT;
 const V = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
@@ -121,6 +121,36 @@ export function create3d(r, R) {
   }
   const board = buildBoard(scene, R);
   const players = [0, 1].map(() => buildPlayer(scene, R.LAMPS));
+  // realistic trial: live lamp lights (only the lit player materials react:
+  // the baked rooftop is unlit), their shadows on the ground, and the
+  // rooftop captured once as the players' reflections
+  const real = { lights: [], env: false };
+  for (const [x, y, col] of R.LAMPS) {
+    // (the neon lamps tinted, but less than their pools: a white body still reads white)
+    const warm = col === '#ffb04a';
+    const lc = new THREE.Color(col).lerp(new THREE.Color('#fff2e0'), warm ? 0.35 : 0.55);
+    const L = new THREE.SpotLight(lc, warm ? 260 : 120, 32, 0.95, 0.75, 1.7);
+    L.position.copy(V(x * 0.75, y, 7.3));
+    L.target.position.copy(V(x * 0.45, y, 0));
+    L.castShadow = true; L.shadow.mapSize.set(1024, 1024); L.shadow.bias = -0.0004; L.shadow.normalBias = 0.02; L.shadow.radius = 3;
+    L.shadow.camera.near = 2; L.shadow.camera.far = 30;
+    scene.add(L, L.target);
+    real.lights.push(L);
+  }
+  scene.add(new THREE.HemisphereLight(0x9a94c8, 0x201428, 0.7));
+  // floodlights high on the buildings at both ends (no shadows): the faces
+  // turned to the camera get a key light, as under a stadium's lights
+  for (const z of [-1, 1]) { const F = new THREE.DirectionalLight(0xfff0e0, 0.55); F.position.set(10 * z, 30, 30 * z); scene.add(F); }
+  const moonL = new THREE.DirectionalLight(0x8a90ff, 0.35);
+  moonL.position.set(-20, 40, -30);
+  scene.add(moonL);
+  const catcher = new THREE.Mesh(new THREE.PlaneGeometry(40, 60), new THREE.ShadowMaterial({ color: 0x040208, opacity: 0.6, depthWrite: false }));
+  catcher.rotation.x = -Math.PI / 2; catcher.position.y = 0.012; catcher.receiveShadow = true; catcher.renderOrder = 1;
+  scene.add(catcher);
+  const cubeRT = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType });
+  const cubeCam = new THREE.CubeCamera(0.1, 1500, cubeRT);
+  cubeCam.position.set(0, 1.3, 0);
+  scene.add(cubeCam);
   const ball = buildBall(scene);
 
   const cam = new THREE.PerspectiveCamera(50, 1, 0.3, 2400);
@@ -244,6 +274,17 @@ export function create3d(r, R) {
       ball.update(r, g, cam);
       makeWet(!!r.wet, now, r);
       storm.update(r, now, f, sky.stars, !!r.wet);
+      gl.shadowMap.enabled = true; gl.shadowMap.autoUpdate = true; gl.shadowMap.type = THREE.PCFSoftShadowMap;
+      if (complete && !real.env) {
+        const vis = [];
+        scene.traverse((o) => { if (o.userData.realPlayer && o.visible) { vis.push(o); o.visible = false; } });
+        cubeCam.update(gl, scene);
+        const pm = new THREE.PMREMGenerator(gl);
+        setRealEnv(pm.fromCubemap(cubeRT.texture).texture);
+        pm.dispose();
+        for (const o of vis) o.visible = true;
+        real.env = true;
+      }
       if (composer) composer.render(); else gl.render(scene, cam);
       if (complete) warm = true;
     },
@@ -1124,11 +1165,14 @@ function buildPlayer(scene, LAMPS) {
     card, tex,
     refresh() { drawn = -1e9; },
     update(r, g, p, hidden, cam) {
-      card.visible = shadow.visible = ring.visible = casts[0].pivot.visible = casts[1].pivot.visible = !hidden;
+      card.visible = shadow.visible = ring.visible = !hidden;
+      casts[0].pivot.visible = casts[1].pivot.visible = false;   // (real shadows instead)
       const as3d = !!r.chars3d && (p.ch.id === 'octopus' || p.ch.id === 'philosopher');
       if (as3d && (!model || model.id !== p.ch.id)) {
         if (model) { scene.remove(model.root); dispose(model.root); }
         model = buildCharacter3d(p.ch.id, p.ch.colors);
+        model.root.userData.realPlayer = true;
+        model.root.traverse((o) => { if (o.isMesh) { o.castShadow = true; } });
         scene.add(model.root);
       }
       if (model) model.root.visible = as3d && !hidden;
