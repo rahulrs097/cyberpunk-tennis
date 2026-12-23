@@ -336,6 +336,23 @@ test('a pass is a different choice of shot, never better timing', () => {
   assert.ok(rally > 0 && pass >= rally * 0.95, `pass ${pass}, rally ${rally}`);
 });
 
+test('a volley off the shoelaces is only hard for someone still coming in when it was hit', () => {
+  const CT = loadEngine();
+  const volley = (from, z, err) => {
+    const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', control: ['human', 'cpu'] }), p = g.players[0];
+    Object.assign(p, { x: 0, y: -4.5, from, moving: false });
+    Object.assign(g.ball, { pos: { x: 0.75, y: -4.15, z }, vel: { x: 0, y: -17, z: -3 }, bounces: 0, active: true, inFlight: true, lastHitter: 1 });
+    g.phase = 'rally';
+    return CT._computeShot(g, p, { aim: 0, landX: 0, pace: 0.5, spinDir: 1, curve: 0, depth: 0.8 }, err);
+  };
+  const off = (from, z) => Math.abs(volley(from, z, 0.04).e);
+  assert.ok(off(8, 0.35) > off(3.2, 0.35) * 2, 'harder to time on the way in');
+  assert.equal(off(8, 0.9), off(3.2, 0.9), 'but not a higher ball');
+  assert.equal(volley(8, 0.35, 0).e, 0, 'and well timed, it is no worse');
+  const speed = (s) => Math.hypot(s.vel.x, s.vel.y);
+  assert.ok(speed(volley(8, 0.35, 0)) < speed(volley(3.2, 0.35, 0)), 'it comes off slower');
+});
+
 test('no shot hides: a player on automove reads a pass as fast as any other shot', () => {
   const CT = loadEngine(4);
   for (const slack of [0.1, 0.6]) for (let i = 0; i < 20; i++) {

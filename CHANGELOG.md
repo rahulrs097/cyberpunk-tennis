@@ -34,7 +34,8 @@ makes a GitHub release from the same notes.
   to the net against him and he passes you hard and wide, or drops the ball at
   your feet.
 - Octopus reads your habits better than Philosopher, so keep mixing it up.
-- A volley dug up from your shoelaces comes off slower.
+- Rush in and meet the ball at your shoelaces, and the volley is slower and
+  harder to time. Once you're set at the net, you can step up to it.
 - Stretch Octopus and he floats the ball back instead of hitting the net.
 - Philosopher's forehand kicks up higher, even at full pace.
 - Philosopher is more creative as the CPU: he sneaks in to the net behind a

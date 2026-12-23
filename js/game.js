@@ -22,7 +22,11 @@
   const GUESS_LEAD = 0.4;       // how long before the opponent hits a Pro CPU sets off on a guess (s)
   const GUESS_STEP = 1.6;       // and how far it leans that way (m)
   const FLOAT_SLACK = 0.1, FLOAT_CLEAR = 1.7;   // a defensive float: time to spare below which it's played (s), and height over the net (m)
-  const LOW_VOLLEY = 0.6;       // share of its speed a volley at the net keeps when dug up from the shoelaces (all of it from 1 m up)
+  // The shoelace volley: a ball dipping at someone still on the way in to the
+  // net when it was hit. (Already there, there's time to step up to it.)
+  const LOW_VOLLEY = 0.6;       // share of its speed it keeps at 0.3 m (all of it from 1 m up)
+  const LOW_TILT = 1;           // share of MISS_TILT it gets: scooped up, not punched
+  const LOW_WINDOW = 0.4;       // and share of the usual timing window it leaves at 0.4 m or lower (all of it from 0.8 m up)
   const FINISH_ERR = 0.6;       // share of its usual mistiming on a volley or smash it means to finish with (a punch, not a full swing)
   const RUSHED = 18, BLOCK = 0.2;   // a volleyer can't do much with a ball coming faster than this (m/s), least of all a low one: how often it still tries to finish
   const PATIENCE = 7;           // shots of its own before a thinking CPU starts forcing a long rally
@@ -110,7 +114,7 @@
       stamina: 100, cap: 100, run: 0, rest: 0, streak: 0,
       swing: -1, swingWing: 'fh', moving: false, anim: side * 1.7,
       prevRel: null, cross: null, pending: null, plan: null,
-      v: 0, dirX: 0, dirY: 0, reactUntil: 0, guess: 0, speedF: 1,
+      v: 0, dirX: 0, dirY: 0, reactUntil: 0, guess: 0, from: 0, speedF: 1,
     };
   }
 
@@ -511,6 +515,10 @@
     return ahead + fwd * (COURT.SW - 0.45) * clamp(aim / AIM_FULL, -1, 1);
   }
 
+  // How much p was still on the way in to the net when the opponent hit
+  // (0: there already, 1: well behind the volleying spot).
+  function comingIn(p) { return clamp(((p.from || 0) - 4) / 1.5, 0, 1); }
+
   // Build launch parameters for p hitting the ball where it is now.
   // input: { aim (rad, + = hitter's right), pace 0..1, over 0..1, spinDir ±1, curve -1..1,
   //          depth 0..1, landX (world x to aim at; the CPU's alternative to aim),
@@ -537,7 +545,9 @@
     // over a baseliner)
     const opp = g.players[1 - p.side];
     const easeLob = isLob && (!!g.drill || -opp.fwd * opp.y < NET_ZONE);
-    const W = windowFor(p, wing) * (easeLob ? LOB_EASE : 1);
+    // (low, 0..1: a shoelace volley, which leaves less time to get it right)
+    const low = kind === 'volley' ? comingIn(p) * clamp((0.8 - pos.z) / 0.4, 0, 1) : 0;
+    const W = windowFor(p, wing) * (easeLob ? LOB_EASE : 1) * lerp(1, LOW_WINDOW, low);
     // Where you are matters as well as when you swing: a ball jammed into
     // your body, one at full stretch, or one hit on the run is harder to
     // strike cleanly, so it counts as extra mistiming.
@@ -549,6 +559,7 @@
       // (an online guest's swipe brings the run it saw on its own phone)
       const run = Number.isFinite(input.run) ? input.run : p.moving ? p.v / ch.speed : 0;
       if (run > 0.3) { balance += ((run - 0.3) / 0.7) * 0.7; if (!note) note = 'On the run'; }
+      if (low > 0.3 && note !== 'Stretched') note = 'At your feet';
     }
     const e0 = err / W;
     const e = clamp(e0 + (e0 < 0 ? -balance : balance), -OUTER, OUTER);
@@ -588,8 +599,8 @@
       }
       if (kind === 'volley') {
         speed *= 0.72; spin *= 0.3;
-        // dug up from the feet, a volley at the net can only be lifted back
-        if (!input.lob && fwd * pos.y > -NET_ZONE) speed *= lerp(LOW_VOLLEY, 1, clamp((pos.z - 0.3) / 0.7, 0, 1));
+        // dug up from the feet, it can only be lifted back
+        if (!input.lob) speed *= lerp(1, LOW_VOLLEY, comingIn(p) * clamp((1 - pos.z) / 0.7, 0, 1));
       }
       // a volley above power height can be punched down hard
       if (kind === 'powerVolley') { speed *= 1.1; spin *= 0.3; margin *= 0.7; }
@@ -663,7 +674,7 @@
       // has little room between the net and the baseline, and topspin more.
       if (!isLob && kind !== 'overhead') {
         const v = sol.vel, flat = Math.hypot(v.x, v.y), spd1 = Math.hypot(flat, v.z) * (1 - (1 - powerF) * MISS_PACE);
-        const pass = clamp(1 - b.vel.z / SWING_RISE, 0.3, 2), share = /volley/i.test(kind) ? VOLLEY_TILT : input.float ? 1 : p.ch.missTilt;
+        const pass = clamp(1 - b.vel.z / SWING_RISE, 0.3, 2), share = /volley/i.test(kind) ? lerp(VOLLEY_TILT, LOW_TILT, low) : input.float ? 1 : p.ch.missTilt;
         const up = Math.atan2(v.z, flat) - e * Math.abs(e) * MISS_TILT * pass * share, turn = Math.atan2(v.x, v.y) + drift * MISS_DRIFT;
         const vel = { x: Math.sin(turn) * Math.cos(up) * spd1, y: Math.cos(turn) * Math.cos(up) * spd1, z: Math.sin(up) * spd1 };
         return { pos, vel, spin, side, kind, wing, err, e, powerF, lob: false, note, over };
@@ -736,6 +747,7 @@
     const fl = CT.flight(b.pos, b.vel, b.spin, b.side);
     g.predLand = fl.land;
     const other = g.players[1 - p.side];
+    other.from = -other.fwd * other.y;   // (for a ball at their feet: comingIn)
     g.aimFrom = shot.kind === 'serve' ? null : { wing: shot.wing, x: other.x };
     // auto-moving players need a moment to read the shot; a human moving
     // themselves already has their own reaction time
@@ -1952,7 +1964,7 @@
     hit: (d) => (isSide(d.side) ? Object.assign({
       side: d.side, kind: oneOf(d.kind, ['serve', 'overhead', 'powerVolley', 'volley', 'power'], 'ground'), wing: oneOf(d.wing, ['bh'], 'fh'),
       kmh: num(d.kmh, 0, 400) || 0, spin: oneOf(d.spin, ['Lob', 'Topspin', 'Slice'], 'Flat'), curve: oneOf(d.curve, ['curls right', 'curls left'], ''),
-      errMs: num(d.errMs, -1000, 1000) || 0, note: oneOf(d.note, ['Jammed', 'Stretched', 'On the run'], ''),
+      errMs: num(d.errMs, -1000, 1000) || 0, note: oneOf(d.note, ['Jammed', 'Stretched', 'On the run', 'At your feet'], ''),
       perfect: d.perfect === true, overhit: d.overhit === true, stretched: d.stretched === true, wide: d.wide === true, vsNet: d.vsNet === true, unreachable: d.unreachable === true,
     }, solid(d)) : null),
     point: (d) => (isSide(d.winner) ? {
