@@ -122,7 +122,7 @@ export function create3d(r, R) {
   }
   const board = buildBoard(scene, R);
   setLamps(R.LAMPS, V);
-  const lampShadows = new LampShadows(scene);   // (3D players set to Real)
+  const lampShadows = new LampShadows(scene);   // (Settings > Shadows)
   const players = [0, 1].map((i) => buildPlayer(scene, R.LAMPS, lampShadows, i));
   const ball = buildBall(scene);
 
@@ -247,10 +247,8 @@ export function create3d(r, R) {
       ball.update(r, g, cam);
       makeWet(!!r.wet, now, r);
       storm.update(r, now, f, sky.stars, !!r.wet);
-      if (r.chars3d && r.realPlayers) {
-        lightFrame(cam, storm.flash());
-        lampShadows.render(gl);
-      }
+      if (r.chars3d && r.realPlayers) lightFrame(cam, storm.flash());
+      if (r.chars3d && r.lampShadows) lampShadows.render(gl);
       if (composer) composer.render(); else gl.render(scene, cam);
       if (complete) warm = true;
     },
@@ -1134,15 +1132,16 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
     update(r, g, p, hidden, cam) {
       card.visible = shadow.visible = ring.visible = casts[0].pivot.visible = casts[1].pivot.visible = !hidden;
       const as3d = !!r.chars3d && (p.ch.id === 'octopus' || p.ch.id === 'philosopher');
-      const real = as3d && !!r.realPlayers;   // lit by the lamps, with their real shadows
+      const real = as3d && !!r.realPlayers;   // lit by the lamps
+      const thrown = as3d && !!r.lampShadows;   // their real shadows from the lamps
       if (as3d && (!model || model.id !== p.ch.id || model.real !== real)) {
         if (model) { scene.remove(model.root); dispose(model.root); }
         model = buildCharacter3d(p.ch.id, p.ch.colors, real);
         scene.add(model.root);
         lampShadows.setModel(index, model);
       }
-      if (real) casts[0].pivot.visible = casts[1].pivot.visible = false;
-      if (!real || hidden) lampShadows.hide(index);
+      if (thrown) casts[0].pivot.visible = casts[1].pivot.visible = false;
+      if (!thrown || hidden) lampShadows.hide(index);
       if (model) model.root.visible = as3d && !hidden;
       if (hidden) return;
       const R = CT.R2D;
@@ -1155,7 +1154,7 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
         model.root.rotation.y = f > 0 ? Math.PI : 0;
         model.root.scale.setScalar(R.SPRITE_SCALE);
         model.update(pose, run * (p.dirX || 0) * f, run * (p.dirY || 0) * f, { g, p });
-        if (real) lampShadows.place(index, model.root.position);
+        if (thrown) lampShadows.place(index, model.root.position);
       }
       // the drawing (and its upload) at 30 fps; the card still moves every frame
       const t = performance.now();

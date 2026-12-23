@@ -70,7 +70,7 @@
   let stormOn = true;
   try { stormOn = localStorage.getItem('ct.storm') !== '0'; } catch (e) { /* storage is optional */ }
   // Settings' 3D players (Concrete 3D and Rain 3D): 'neon' models (js/chars3d.js),
-  // 'real' ones lit by the lamps with their real shadows (js/real3d.js), or
+  // 'real' ones lit by the lamps (js/real3d.js), or
   // 'off' for the drawn cards. Neon unless changed. ?chars=3d / real / flat set it too.
   const MODELS = { off: '0', neon: '1', real: 'real' };   // (as saved in ct.chars3d)
   let models3d = 'neon';
@@ -80,6 +80,12 @@
     const v = localStorage.getItem('ct.chars3d');
     models3d = Object.keys(MODELS).find((k) => MODELS[k] === v) || 'neon';
   } catch (e) { /* storage is optional */ }
+  // Settings' Shadows toggle: the 3D players throw their real shadows from the
+  // lamps, or stand on a plain soft one. Until it's touched (null), on with
+  // the Real players only.
+  let shadows = null;
+  try { const v = localStorage.getItem('ct.shadows'); if (v) shadows = v === '1'; } catch (e) { /* storage is optional */ }
+  const shadowsOn = () => (shadows === null ? models3d === 'real' : shadows);
   let ballLook = 'neon';
   try { if (localStorage.getItem('ct.ball') === 'real') ballLook = 'real'; } catch (e) { /* storage is optional */ }
   const THEME_NAME = { cyberpunk: 'Cyberpunk', concrete: 'Concrete 3D', rain: 'Rain 3D' };
@@ -2173,6 +2179,22 @@
     // settings that only a 3D theme uses are greyed out under the others
     document.querySelectorAll('[data-storm]').forEach((b) => { b.disabled = value !== 'rain'; });
     document.querySelectorAll('[data-models]').forEach((b) => { b.disabled = value === 'cyberpunk'; b.closest('.srow').classList.toggle('na', b.disabled); });
+    showShadows();
+  }
+
+  function showShadows() {
+    renderer.lampShadows = shadowsOn();
+    document.querySelectorAll('[data-shadows]').forEach((b) => {
+      b.disabled = theme === 'cyberpunk' || models3d === 'off';   // (only the 3D players throw them)
+      b.setAttribute('aria-pressed', String(shadowsOn()));
+    });
+  }
+
+  function setShadows(on) {
+    shadows = on;
+    try { localStorage.setItem('ct.shadows', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
+    showShadows();
+    CT.setTheme(renderer, theme);   // (as in setModels)
   }
 
   function setStorm(on) {
@@ -2198,6 +2220,7 @@
     document.querySelectorAll('[data-models]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.models === value)));
     renderer.chars3d = value !== 'off';
     renderer.realPlayers = value === 'real';
+    showShadows();
     if (theme) CT.setTheme(renderer, theme);   // (Auto graphics keeps a level for each: see render.js autoSlot)
   }
 
@@ -2501,6 +2524,7 @@
     setStorm(stormOn);
     document.querySelectorAll('[data-models]').forEach((b) => b.addEventListener('click', () => setModels(b.dataset.models)));
     setModels(models3d);
+    document.querySelectorAll('[data-shadows]').forEach((b) => b.addEventListener('click', () => setShadows(!shadowsOn())));
     $('resume').addEventListener('click', () => setPaused(false));
     // Restart: the same players and level from 0–0. The match so far goes in
     // the history as retired, like one replaced from the menu, so it takes a

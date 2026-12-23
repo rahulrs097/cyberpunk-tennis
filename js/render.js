@@ -476,7 +476,7 @@
   function autoSlot(r) {
     const s = window.screen || {}, a = s.width || 0, b = s.height || 0;
     // (3D players cost more than the flat cards, so they're tested apart)
-    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? (r.realPlayers ? '+3dr' : '+3dp') : '') : 'flat'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
+    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? (r.realPlayers ? '+3dr' : '+3dp') + (r.lampShadows ? 's' : '') : '') : 'flat'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
   }
   function autoSaved(r) {
     if (AUTO_RETEST) return null;

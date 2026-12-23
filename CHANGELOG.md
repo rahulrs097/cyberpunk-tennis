@@ -24,8 +24,8 @@ makes a GitHub release from the same notes.
 
 ## 1.3.0 - 2026-12-23
 
-- 3D players can be set to Real in Settings: lit by the court's lamps, with
-  their real shadows.
+- 3D players can be set to Real in Settings, lit by the court's lamps.
+- A Shadows setting makes the lamps cast the 3D players' shadows.
 
 ## 1.2.1 - 2026-12-22
 

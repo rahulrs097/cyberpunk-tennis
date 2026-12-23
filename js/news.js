@@ -8,7 +8,8 @@
       "v": "1.3.0",
       "date": "2026-12-23",
       "notes": [
-        "3D players can be set to Real in Settings: lit by the court's lamps, with their real shadows."
+        "3D players can be set to Real in Settings, lit by the court's lamps.",
+        "A Shadows setting makes the lamps cast the 3D players' shadows."
       ]
     },
     {

@@ -51,3 +51,10 @@ test('every 3D players choice in Settings is one main.js knows, and Cyberpunk is
   const known = /const MODELS = \{([^}]+)\}/.exec(read('js/main.js'))[1];
   for (const [p] of picks) assert.match(known, new RegExp(`\\b${p}: '`));
 });
+
+test('the Shadows toggle exists, and until touched is on with the Real players only', () => {
+  assert.match(read('index.html'), /<button data-shadows aria-pressed="false">Shadows</);
+  const js = read('js/main.js');
+  assert.match(js, /const shadowsOn = \(\) => \(shadows === null \? models3d === 'real' : shadows\);/);
+  assert.match(js, /querySelectorAll\('\[data-shadows\]'\)\.forEach\(\(b\) => b\.addEventListener\('click'/);
+});
