@@ -70,7 +70,7 @@
   let stormOn = true;
   try { stormOn = localStorage.getItem('ct.storm') !== '0'; } catch (e) { /* storage is optional */ }
   // Settings' 3D players (Concrete 3D and Rain 3D): 'neon' models (js/chars3d.js),
-  // 'real' ones lit by the lamps (js/real3d.js), or
+  // 'real' sculpted ones lit by the lamps (js/people3d.js), or
   // 'off' for the drawn cards. Neon unless changed. ?chars=3d / real / flat set it too.
   const MODELS = { off: '0', neon: '1', real: 'real' };   // (as saved in ct.chars3d)
   let models3d = 'neon';

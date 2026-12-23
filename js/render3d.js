@@ -18,6 +18,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { buildCharacter3d, repaintChars3d } from './chars3d.js';
+import { buildPerson, loadPeople, personReady } from './people3d.js';
 import { LampShadows, lightFrame, setLamps } from './real3d.js';
 
 const CT = window.CT;
@@ -114,6 +115,7 @@ export function create3d(r, R) {
     loads.push(loadSkyline(scene).then((t) => { skyTex = t; scene.remove(skyline, moon); dispose(skyline); dispose(moon); })
       .catch((e) => console.warn('baked skyline unavailable', e)));
     for (const f of ['asphalt.jpg', 'asphalt_nor.jpg', 'post_rust.jpg']) loads.push(fileTex('models/rain/' + f).loaded);
+    if (r.chars3d && r.realPlayers) loads.push(loadPeople());
     let left = loads.length;
     for (const l of loads) l.then(() => { left--; });
     const total = loads.length;
@@ -1132,11 +1134,14 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
     update(r, g, p, hidden, cam) {
       card.visible = shadow.visible = ring.visible = casts[0].pivot.visible = casts[1].pivot.visible = !hidden;
       const as3d = !!r.chars3d && (p.ch.id === 'octopus' || p.ch.id === 'philosopher');
-      const real = as3d && !!r.realPlayers;   // lit by the lamps
+      // the sculpted ones, lit by the lamps (the neon ones until they've loaded)
+      const real = as3d && !!r.realPlayers && personReady(p.ch.id);
+      if (as3d && r.realPlayers && !real) loadPeople();
       const thrown = as3d && !!r.lampShadows;   // their real shadows from the lamps
       if (as3d && (!model || model.id !== p.ch.id || model.real !== real)) {
         if (model) { scene.remove(model.root); dispose(model.root); }
-        model = buildCharacter3d(p.ch.id, p.ch.colors, real);
+        model = (real ? buildPerson : buildCharacter3d)(p.ch.id, p.ch.colors);
+        model.real = real;
         scene.add(model.root);
         lampShadows.setModel(index, model);
       }

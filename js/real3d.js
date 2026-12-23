@@ -1,5 +1,6 @@
-// Settings > 3D players > Real: the 3D players lit by the rooftop's own
-// lamps, with their real shadows on the court.
+// The 3D players lit by the rooftop's own lamps (Settings > 3D players >
+// Real, js/people3d.js) and their real shadows on the court (Settings >
+// Shadows, either look).
 //
 // The rooftop is baked and has no live lights, so adding three.js lights
 // (and shadow maps the whole court must read) would cost a phone dearly.
@@ -70,9 +71,31 @@ for (int i = 0; i < ${NL}; i++) {
   reflectedLight.indirectSpecular += rNight(reflect(-geometryViewDir, geometryNormal), material.roughness) * 1.9 * sp;
 }
 `;
+// Fine grain (warts, pores) tiled over a body from three sides, by where
+// each point sat on it at rest, so it needs no unwrapping: a height picture
+// that tilts the surface and shades the colour
+const GRAIN_V = `
+varying vec3 vRest; varying vec3 vRestN;
+#include <common>`;
+const GRAIN_F = `
+uniform sampler2D grain; uniform float grainSize, grainBump; varying vec3 vRest; varying vec3 vRestN;
+float grainAt() {
+  vec3 w = abs(normalize(vRestN)); w *= w; w *= w; w /= w.x + w.y + w.z;
+  vec3 p = vRest * grainSize;
+  return w.x * texture2D(grain, p.zy).r + w.y * texture2D(grain, p.xz).r + w.z * texture2D(grain, p.xy).r;
+}
+`;
+const GRAIN_N = `
+#include <normal_fragment_maps>
+{
+  vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx);
+  float det = dot(sx, r1) * faceDirection;
+  normal = normalize(abs(det) * normal - sign(det) * grainBump * (dFdx(gr) * r1 + dFdy(gr) * r2));
+}`;
 // A PBR material (three's MeshStandardMaterial settings) lit as above.
-// rim: a faint glow round the edge in the character's colour
-export function litMat(params, rim = 0x000000, rimK = 0) {
+// rim: a faint glow round the edge in the character's colour;
+// grain: { map, size (tiles across the resting shape), bump (m) }
+export function litMat(params, rim = 0x000000, rimK = 0, grain = null) {
   const m = new THREE.MeshStandardMaterial(params);
   const c = new THREE.Color(rim).multiplyScalar(rimK);
   m.onBeforeCompile = (s) => {
@@ -80,8 +103,14 @@ export function litMat(params, rim = 0x000000, rimK = 0) {
     s.fragmentShader = HEAD + s.fragmentShader
       .replace('#include <lights_fragment_begin>', LIGHT)
       .replace('#include <opaque_fragment>', 'float fr = 1.0 - abs(dot(normal, normalize(vViewPosition)));\noutgoingLight += rRim * fr * fr * fr;\n#include <opaque_fragment>');
+    if (!grain) return;
+    Object.assign(s.uniforms, { grain: { value: grain.map }, grainSize: { value: grain.size }, grainBump: { value: grain.bump } });
+    s.vertexShader = s.vertexShader.replace('#include <common>', GRAIN_V).replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position; vRestN = normal;');
+    s.fragmentShader = GRAIN_F + s.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\nfloat gr = grainAt();\ndiffuseColor.rgb *= 0.72 + 0.5 * gr;')
+      .replace('#include <normal_fragment_maps>', GRAIN_N);
   };
-  m.customProgramCacheKey = () => 'real3d';
+  m.customProgramCacheKey = () => (grain ? 'real3d-grain' : 'real3d');
   return m;
 }
 
@@ -142,6 +171,7 @@ export class LampShadows {
     const s = new THREE.Scene();
     s.matrixWorldAutoUpdate = false;
     s.userData.pairs = [];
+    s.userData.root = model.root;
     model.root.traverse((o) => {
       if (!o.isMesh || !o.userData.casts) return;
       const c = o.isSkinnedMesh ? new THREE.SkinnedMesh(o.geometry, BLACK) : o.isInstancedMesh ? new THREE.InstancedMesh(o.geometry, BLACK, 0) : new THREE.Mesh(o.geometry, BLACK);
@@ -210,9 +240,11 @@ export class LampShadows {
     rt.texture.generateMipmaps = false;
     gl.setRenderTarget(rt);
     gl.clear(true, false, false);
+    // (where the bodies are now, not where they were drawn last frame)
+    for (const s of new Set(on.map((c) => this.casters[c.i >> 1]))) s.userData.root.updateMatrixWorld();
     on.forEach((c, n) => {
       const s = this.casters[c.i >> 1];
-      for (const [o, d] of s.userData.pairs) { d.visible = o.visible; if (o.isInstancedMesh) d.count = o.count; }
+      for (const [o, d] of s.userData.pairs) { d.visible = o.visible || !!o.userData.castOnly; if (o.isInstancedMesh) d.count = o.count; }
       rt.viewport.set((c.i % 2) * CELL, c.i > 1 ? CELL : 0, CELL, CELL); rt.scissor.copy(rt.viewport);
       cam.matrixWorldInverse.copy(c.view);
       cam.projectionMatrix.copy(c.proj);

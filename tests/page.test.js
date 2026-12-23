@@ -58,3 +58,16 @@ test('the Shadows toggle exists, and until touched is on with the Real players o
   assert.match(js, /const shadowsOn = \(\) => \(shadows === null \? models3d === 'real' : shadows\);/);
   assert.match(js, /querySelectorAll\('\[data-shadows\]'\)\.forEach\(\(b\) => b\.addEventListener\('click'/);
 });
+
+test('the Real players\' models are there, and kept for offline once fetched', () => {
+  const js = read('js/people3d.js'), lazy = new RegExp(/const LAZY = \/(.+)\/;/.exec(read('sw.js'))[1]);
+  const files = [...js.matchAll(/'([\w-]+\.(?:jpg|png))'/g)].map((m) => m[1]).concat('philosopher.glb', 'octopus.glb');
+  assert.equal(files.length, 5);
+  for (const f of files) {
+    const b = fs.readFileSync(path.join(root, 'models/players', f));
+    assert.ok(b.length > 1000);
+    if (/glb$/.test(f)) assert.equal(b.toString('latin1', 0, 4), 'glTF');
+    assert.match(`/models/players/${f}`, lazy);
+  }
+  for (const f of ['people3d', 'rig3d', 'real3d', 'chars3d', 'render3d']) assert.match(`/js/${f}.js`, lazy);
+});
