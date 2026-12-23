@@ -656,13 +656,15 @@
       // it flies long; a late one is still under way and sends it down, into
       // the net. How far off depends on how fast racket and ball pass each
       // other up and down: a falling ball makes it worse, a rising one
-      // milder. It also drifts sideways and loses a little pace. Contact
+      // milder. A flatter swing (Octopus's) has less up in it to get wrong
+      // (missTilt), except when he only scoops it back at full stretch
+      // (float). It also drifts sideways and loses a little pace. Contact
       // height, pace and spin need nothing here: a low or a fast flat ball
       // has little room between the net and the baseline, and topspin more.
       if (!isLob && kind !== 'overhead') {
         const v = sol.vel, flat = Math.hypot(v.x, v.y), spd1 = Math.hypot(flat, v.z) * (1 - (1 - powerF) * MISS_PACE);
-        const pass = clamp(1 - b.vel.z / SWING_RISE, 0.3, 2);
-        const up = Math.atan2(v.z, flat) - e * Math.abs(e) * MISS_TILT * pass * (/volley/i.test(kind) ? VOLLEY_TILT : 1), turn = Math.atan2(v.x, v.y) + drift * MISS_DRIFT;
+        const pass = clamp(1 - b.vel.z / SWING_RISE, 0.3, 2), share = /volley/i.test(kind) ? VOLLEY_TILT : input.float ? 1 : p.ch.missTilt;
+        const up = Math.atan2(v.z, flat) - e * Math.abs(e) * MISS_TILT * pass * share, turn = Math.atan2(v.x, v.y) + drift * MISS_DRIFT;
         const vel = { x: Math.sin(turn) * Math.cos(up) * spd1, y: Math.cos(turn) * Math.cos(up) * spd1, z: Math.sin(up) * spd1 };
         return { pos, vel, spin, side, kind, wing, err, e, powerF, lob: false, note, over };
       }
@@ -1364,7 +1366,7 @@
     let input = null;
     for (let i = 0; i < 6; i++) {
       // the CPU plays with a safe margin over the net
-      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: feet ? 0.12 : pass || finish ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep, steady: float ? T.wall : finish ? FINISH_ERR : 1, pass, memo: {} };
+      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: feet ? 0.12 : pass || finish ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep, steady: float ? T.wall : finish ? FINISH_ERR : 1, pass, float, memo: {} };
       const lands = (err) => {
         const shot = computeShot(g, c, input, err);
         const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side), land = fl.land;

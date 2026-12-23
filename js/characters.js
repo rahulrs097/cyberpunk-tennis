@@ -17,6 +17,7 @@
       maxZ: 3.25,          // highest ball he can touch
       pace: { fh: 34, bh: 35 },      // speed caps, m/s
       paceMin: 24,                   // slowest rally ball: Octopus keeps it low and flat
+      missTilt: 0.75,      // share of a mistimed swing's height error: he hits flat, so less of it goes up or down
       spin: { fh: 0.42, bh: 0.34 },  // spin caps
       serve: 58,
       window: { fh: 0.075, bh: 0.10 }, // timing windows, seconds of real time
@@ -38,7 +39,7 @@
         pace: [0.6, 0.8], safe: 0.75, slice: 0.08, weakWing: 0.35, openCourt: 0.4,
         approach: 0, sneak: 0, serveVolley: 0, lob: 0.04, fhPref: -0.05, late: 0.05,
         drop: 0.03, dropFrom: 11.5, angle: 0.08, pass: 1, feet: 0.6, read: 0.8, early: 0, serveWide: 0.25, cross: 0.85,
-        patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, err: 1.06, wall: 1.8, wallShort: 0.3, finish: 1,
+        patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, err: 1.2, wall: 1.6, wallShort: 0.3, finish: 1,
       },
       colors: { main: '#8f5bff', glow: '#28f0d6', dark: '#2a1257', accent: '#ff3fa4' },
     },
@@ -54,6 +55,7 @@
       maxZ: 3.1,
       pace: { fh: 38, bh: 32 },
       paceMin: 19,
+      missTilt: 1,         // all of it: he brushes up steeply for his topspin
       spin: { fh: 0.85, bh: 0.65 },
       spinHold: { fh: 0.45, bh: 0.2 },   // share of it left at full pace: the forehand stays heavy and kicks up
       serve: 56,
@@ -75,7 +77,7 @@
         pace: [0.55, 0.9], safe: 0.85, slice: 0.12, weakWing: 0.3, openCourt: 0.6,
         approach: 0.25, sneak: 0.1, serveVolley: 0.3, lob: 0.15, fhPref: 0.08, late: 0,
         drop: 0.5, dropFrom: 13, angle: 0.45, pass: 0, feet: 0, read: 0, early: 0.3, serveWide: 0.5, cross: 0.75,
-        patterns: ['heavy', 'heavy', 'mix', 'behind'], attack: 1.4, err: 1.38, wall: 0, finish: 0.85,
+        patterns: ['heavy', 'heavy', 'mix', 'behind'], attack: 1.4, err: 1.33, wall: 0, finish: 0.85,
       },
       colors: { main: '#ece6ff', glow: '#ffc23d', dark: '#3a2f63', accent: '#3fd2ff' },
     },

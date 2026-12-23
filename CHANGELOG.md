@@ -26,6 +26,8 @@ makes a GitHub release from the same notes.
 
 - Swipe early and the ball flies long; swipe late and it drops into the net.
 - Topspin forgives a mistimed swipe more than a flat, fast shot.
+- Octopus swings flatter, so a mistimed shot costs him less height than it
+  costs Philosopher.
 - When you have the CPU stretched, it gambles on a side and starts running
   before you hit. Hit behind it to catch it on the wrong foot.
 - Octopus stands further back, runs faster and rallies with his backhand. Come

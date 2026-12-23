@@ -455,6 +455,15 @@ test('a stretched CPU Octopus floats it back and hardly ever nets it', () => {
   assert.ok(net <= 15, `${net} of 100 in the net`);
 });
 
+test("Octopus's flat swing loses less height to mistiming than Philosopher's", () => {
+  const CT = loadEngine();
+  const tilt = (id, e) => {
+    const one = { ids: [id], paces: [1], landXs: [0] };
+    return Math.abs(mistimed(CT, e, one).up[0] - mistimed(CT, 0, one).up[0]);
+  };
+  for (const e of [-1.2, 1.2]) assert.ok(tilt('octopus', e) < tilt('philosopher', e) * 0.85, `${tilt('octopus', e)} v ${tilt('philosopher', e)}`);
+});
+
 test('a falling ball makes mistiming worse and a rising one milder', () => {
   const CT = loadEngine(), one = { ids: ['philosopher'], paces: [1], landXs: [0] };
   const drop = (vz) => mistimed(CT, 0, { ...one, vz }).up[0] - mistimed(CT, 1, { ...one, vz }).up[0];
