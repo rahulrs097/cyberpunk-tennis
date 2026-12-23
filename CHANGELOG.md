@@ -12,6 +12,7 @@ Players read these notes in the game (Settings > About > What's new, and a
 notice on the menu after an update), so write each line for them: what they
 will notice, in plain words, with no code names, file names or PR numbers.
 One short sentence each, starting with what changed ("Slices stay lower").
+Keep it minimal: three or four lines for a release, however big it is.
 
 Each pull request that changes the game adds its lines under **Unreleased**
 and runs `npm run bump patch` (or `minor`, `major`) before it merges, so
@@ -24,27 +25,9 @@ makes a GitHub release from the same notes.
 
 ## 1.3.0 - 2026-12-22
 
-- Swipe early and the ball flies long; swipe late and it drops into the net.
-- Topspin forgives a mistimed swipe more than a flat, fast shot.
-- Octopus swings flatter, so a mistimed shot costs him less height than it
-  costs Philosopher.
-- When you have the CPU stretched, it gambles on a side and starts running
-  before you hit. Hit behind it to catch it on the wrong foot.
-- Octopus stands further back, runs faster and rallies with his backhand. Come
-  to the net against him and he passes you hard and wide, or drops the ball at
-  your feet.
-- Octopus reads your habits better than Philosopher, so keep mixing it up.
-- Rush in and meet the ball at your shoelaces, and the volley is slower and
-  harder to time. Once you're set at the net, you can step up to it.
-- Stretch Octopus and he floats the ball back instead of hitting the net.
-- Philosopher's forehand kicks up higher, even at full pace.
-- Philosopher is more creative as the CPU: he sneaks in to the net behind a
-  heavy forehand, and mixes in drop shots and short angles.
-- Octopus finishes points at the net too, instead of patting the ball back.
-- With automove on, your player covers the passing angle between volleys.
-- The CPU finds hard passing shots difficult to put away at the net.
-- Chill, Club and Pro have been rebalanced.
-- Both phones stay better in step in online matches.
+- Rebalanced shots: swing early and they go long, late and they hit the net.
+- Smarter CPU opponents, with more variety in how they play.
+- Better play at the net.
 
 ## 1.2.1 - 2026-12-22
 
