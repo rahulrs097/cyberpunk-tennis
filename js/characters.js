@@ -51,6 +51,7 @@
       speed: 5.4,
       reach: 1.8,
       react: -0.03,        // quick hands at the net
+      dropVolley: true,    // a short backspin volley dies just past the net
       overheadZ: 2.35,
       maxZ: 3.1,
       pace: { fh: 38, bh: 32 },

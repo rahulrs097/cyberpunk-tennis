@@ -21,6 +21,12 @@
   const OUTER = 2.5;            // a swipe more than this many windows off whiffs
   const GUESS_LEAD = 0.4;       // how long before the opponent hits a Pro CPU sets off on a guess (s)
   const GUESS_STEP = 1.6;       // and how far it leans that way (m)
+  // Philosopher's drop volley (ch.dropVolley): a short backspin swipe (depth
+  // under DROP_DEPTH) within DROP_REACH of the net lands DROP_PAST beyond it,
+  // DROP_CLEAR over the tape, with enough backspin (DROP_SPIN) to check. (m)
+  const DROP_DEPTH = 0.35, DROP_REACH = 6, DROP_PAST = 1.5, DROP_CLEAR = 0.2, DROP_SPIN = -0.5;
+  // It takes touch: so slow a ball, mistimed, tilts this many times further.
+  const DROP_TILT = 3;
   const FLOAT_SLACK = 0.1, FLOAT_CLEAR = 1.7;   // a defensive float: time to spare below which it's played (s), and height over the net (m)
   // The shoelace volley: a ball dipping at someone still on the way in to the
   // net when it was hit. (Already there, there's time to step up to it.)
@@ -569,7 +575,7 @@
     const pace = clamp(input.pace, 0, 1), over = clamp(input.over || 0, 0, 1);
     const capF = 0.68 + 0.32 * f;   // tired arms: up to a third less pace
     let speed, spin, margin, minClear = input.clear || 0.12, depthLine = COURT.HL;
-    let side = clamp(input.curve || 0, -1, 1);
+    let side = clamp(input.curve || 0, -1, 1), dropped = false;
 
     if (kind === 'serve') {
       speed = lerp(30, ch.serve, pace) * capF;
@@ -634,8 +640,18 @@
       // Short swipes aim short (down to ~3 m past the net) and come off softer
       // so they can actually land there.
       const depth = input.depth === undefined ? 1 : clamp(input.depth, 0, 1);
-      target = lerp(3.2, target, depth);
-      speed *= lerp(0.5, 1, depth);
+      const toNet = -fwd * pos.y;
+      if (ch.dropVolley && /volley/i.test(kind) && input.spinDir < 0 && depth < DROP_DEPTH && toNet > 0.3 && toNet < DROP_REACH) {
+        // soft hands: just the pace that takes it over the tape and straight
+        // down (the arc through the top of the net and the landing spot)
+        dropped = true; target = DROP_PAST; spin = DROP_SPIN; side = 0; minClear = DROP_CLEAR;
+        const X = toNet + target, up = COURT.NET_C + DROP_CLEAR - pos.z;
+        const bend = Math.max(0.02, (pos.z + up * X / toNet) / (X * target)), rise = up / toNet + bend * toNet;
+        speed = Math.sqrt(CT.PHYS.G / (2 * bend) * (1 + rise * rise));
+      } else {
+        target = lerp(3.2, target, depth);
+        speed *= lerp(0.5, 1, depth);
+      }
       // The swipe angle picks a spot between the sidelines (straight = the
       // middle), so a well-timed angled shot stays in wherever it's hit from.
       const edge = COURT.SW - 0.45;
@@ -674,7 +690,7 @@
       // has little room between the net and the baseline, and topspin more.
       if (!isLob && kind !== 'overhead') {
         const v = sol.vel, flat = Math.hypot(v.x, v.y), spd1 = Math.hypot(flat, v.z) * (1 - (1 - powerF) * MISS_PACE);
-        const pass = clamp(1 - b.vel.z / SWING_RISE, 0.3, 2), share = /volley/i.test(kind) ? lerp(VOLLEY_TILT, LOW_TILT, low) : input.float ? 1 : p.ch.missTilt;
+        const pass = clamp(1 - b.vel.z / SWING_RISE, 0.3, 2), share = dropped ? DROP_TILT : /volley/i.test(kind) ? lerp(VOLLEY_TILT, LOW_TILT, low) : input.float ? 1 : p.ch.missTilt;
         const up = Math.atan2(v.z, flat) - e * Math.abs(e) * MISS_TILT * pass * share, turn = Math.atan2(v.x, v.y) + drift * MISS_DRIFT;
         const vel = { x: Math.sin(turn) * Math.cos(up) * spd1, y: Math.cos(turn) * Math.cos(up) * spd1, z: Math.sin(up) * spd1 };
         return { pos, vel, spin, side, kind, wing, err, e, powerF, lob: false, note, over };

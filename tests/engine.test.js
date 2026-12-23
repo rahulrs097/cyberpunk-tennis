@@ -336,6 +336,34 @@ test('a pass is a different choice of shot, never better timing', () => {
   assert.ok(rally > 0 && pass >= rally * 0.95, `pass ${pass}, rally ${rally}`);
 });
 
+test("Philosopher's backspin drop volley drops just past the net and dies there", () => {
+  const CT = loadEngine();
+  const drop = (who, y, z, e = 0) => {
+    const g = CT.createGame({ p0: who, p1: 'octopus', control: ['human', 'cpu'] }), p = g.players[0];
+    Object.assign(p, { x: 0, y, from: -y, moving: false });
+    Object.assign(g.ball, { pos: { x: 0.75, y, z }, vel: { x: 0, y: -17, z: -1 }, bounces: 0, active: true, inFlight: true, lastHitter: 1 });
+    g.phase = 'rally';
+    const shot = CT._computeShot(g, p, { aim: 0, landX: 0, pace: 0.2, spinDir: -1, curve: 0, depth: 0.1 }, e * p.ch.window.fh);
+    const b = Object.assign(CT.makeBall(), { pos: { ...shot.pos }, vel: { ...shot.vel }, spin: shot.spin, side: shot.side, active: true, inFlight: true });
+    const out = { overNet: null, lands: [] };
+    for (let i = 0; i < 1200 && out.lands.length < 2 && !b.netted; i++) {
+      const was = b.pos.y, ev = CT.stepBall(b, CT.PHYS.DT);
+      if (was < 0 && b.pos.y >= 0) out.overNet = b.pos.z;
+      if (ev === 'bounce') out.lands.push(b.pos.y);
+    }
+    return Object.assign(out, { netted: b.netted });
+  };
+  for (const y of [-2, -3.5, -5]) for (const z of [0.5, 0.9, 1.25]) {
+    const d = drop('philosopher', y, z);
+    assert.ok(!d.netted && d.overNet < 1.3, `skims the tape from ${-y} m, ${z} m up`);
+    assert.ok(d.lands[0] < 2.8 && d.lands[1] < 4.2, `and dies there, not at ${d.lands}`);
+  }
+  assert.ok(drop('octopus', -3.5, 0.9).lands[1] > 5, 'Octopus has no such touch');
+  const early = drop('philosopher', -3.5, 0.9, -1), clean = drop('philosopher', -3.5, 0.9);
+  assert.ok(early.overNet > clean.overNet + 0.05, 'swung early, it sits up higher');
+  assert.ok(drop('philosopher', -3.5, 0.9, 1).netted, 'and late, it finds the net');
+});
+
 test('a volley off the shoelaces is only hard for someone still coming in when it was hit', () => {
   const CT = loadEngine();
   const volley = (from, z, err) => {
