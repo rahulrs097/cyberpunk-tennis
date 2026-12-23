@@ -336,6 +336,18 @@ test('a pass is a different choice of shot, never better timing', () => {
   assert.ok(rally > 0 && pass >= rally * 0.95, `pass ${pass}, rally ${rally}`);
 });
 
+test('Octopus, deeper to return serve, also waits wider, on the side the serve goes to', () => {
+  const CT = loadEngine();
+  const at = (id) => { const p = CT.createGame({ p0: 'philosopher', p1: id, control: ['human', 'cpu'], firstServer: 0 }); return { p: p.players[1], sign: p.serveBox.sign }; };
+  const o = at('octopus'), h = at('philosopher');
+  assert.ok(Math.abs(o.p.y) > Math.abs(h.p.y) && Math.abs(o.p.x) > Math.abs(h.p.x) + 0.5);
+  assert.equal(Math.sign(o.p.x), o.sign);
+  // about as far from the line of a serve down the T as from one out wide
+  const server = -0.7, reach = (u) => server + (u - server) * (CT.COURT.HL + 0.3 + Math.abs(o.p.y)) / (CT.COURT.HL + 0.3 + 6);
+  const x = Math.abs(o.p.x);
+  assert.ok(Math.abs((reach(3.7) - x) - (x - reach(0.3))) < 0.6, `${reach(0.3)} < ${x} < ${reach(3.7)}`);
+});
+
 test('a clean soft shot always reaches the far side, however low and far out it is hit', () => {
   const CT = loadEngine();
   for (const who of ['philosopher', 'octopus']) for (const bounces of [0, 1]) for (const spinDir of [1, -1])

@@ -25,6 +25,7 @@
       capDrain: 0.03,      // hard-cap loss per metre run
       home: 14.4,          // rally depth (distance from the net): 2.5 m behind the baseline
       returnDepth: 15.2,
+      returnX: 3.3,        // from the centre: this deep, a wide serve has swung well past the sideline (halfway between its line and a T serve's)
       // How the CPU plays him: steady pressure. Deep, heavy, safe balls with
       // big margins, worked into your weaker wing until something breaks, and
       // very few unforced errors. Rarely goes for broke, but anyone who comes in
@@ -39,7 +40,7 @@
         pace: [0.6, 0.8], safe: 0.75, slice: 0.08, weakWing: 0.35, openCourt: 0.4,
         approach: 0, sneak: 0, serveVolley: 0, lob: 0.04, fhPref: -0.05, late: 0.05,
         drop: 0.03, dropFrom: 11.5, angle: 0.08, pass: 1, feet: 0.6, read: 0.8, early: 0, serveWide: 0.25, cross: 0.85,
-        patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, err: 1.2, wall: [1.6, 1.4], wallShort: [0.3, 0.1], finish: 1,
+        patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, err: 1.26, wall: [1.52, 1.33], wallShort: [0.3, 0.1], finish: 1,
       },
       colors: { main: '#8f5bff', glow: '#28f0d6', dark: '#2a1257', accent: '#ff3fa4' },
     },
@@ -65,6 +66,7 @@
       capDrain: 0.036,
       home: 12.9,          // 1 m behind the baseline
       returnDepth: 13.5,
+      returnX: 2.5,
       // How the CPU plays him: aggressive and creative. Heavy forehands into
       // the weaker wing ('heavy'; he runs around his backhand), then in behind
       // one that has the other player stretched or pinned deep (sneak). Goes

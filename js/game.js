@@ -276,7 +276,7 @@
     const rs = deuce ? 1 : -1;                    // + = server's right
     S.x = S.fwd * rs * 0.7; S.y = -S.fwd * (COURT.HL + 0.3);
     const boxSign = deuce ? Rp.fwd : -Rp.fwd;     // receiver's deuce box is on their right
-    Rp.x = boxSign * 2.5; Rp.y = -Rp.fwd * Rp.ch.returnDepth;
+    Rp.x = boxSign * Rp.ch.returnX; Rp.y = -Rp.fwd * Rp.ch.returnDepth;
     // A thinking CPU stands where this server has been serving to this box:
     // further out against a wide server, nearer the middle against the T.
     if (g.control[recv] === 'cpu') {
@@ -346,7 +346,7 @@
       g.server = 1;
       F.x = F.fwd * (deuce ? 1 : -1) * 0.7; F.y = -F.fwd * (COURT.HL + 0.3); F.tx = F.x; F.ty = F.y;
       const boxSign = deuce ? P.fwd : -P.fwd;
-      P.x = boxSign * 2.5; P.y = -P.fwd * P.ch.returnDepth;
+      P.x = boxSign * P.ch.returnX; P.y = -P.fwd * P.ch.returnDepth;
       g.serveBox = { side: 0, sign: boxSign };
       g.phase = 'preServe';
     } else {
