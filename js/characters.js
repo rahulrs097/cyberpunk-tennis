@@ -32,21 +32,21 @@
       // the way in (feet: how often). He times a pass like any other shot.
       // Rallies backhand to backhand from deep ('cage'). At full stretch he
       // floats it back high and deep, and rarely nets it (wall: how loose his timing is
-      // then, wallShort: how often it drops short).
+      // then, wallShort: how often it drops short; each [up to Club, at Pro]).
       // A counter-puncher, so he reads where you're going best (read).
       // Takes the ball late and likes his backhand.
       tactics: {
         pace: [0.6, 0.8], safe: 0.75, slice: 0.08, weakWing: 0.35, openCourt: 0.4,
         approach: 0, sneak: 0, serveVolley: 0, lob: 0.04, fhPref: -0.05, late: 0.05,
         drop: 0.03, dropFrom: 11.5, angle: 0.08, pass: 1, feet: 0.6, read: 0.8, early: 0, serveWide: 0.25, cross: 0.85,
-        patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, err: 1.2, wall: 1.6, wallShort: 0.3, finish: 1,
+        patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, err: 1.2, wall: [1.6, 1.4], wallShort: [0.3, 0.1], finish: 1,
       },
       colors: { main: '#8f5bff', glow: '#28f0d6', dark: '#2a1257', accent: '#ff3fa4' },
     },
     philosopher: {
       id: 'philosopher',
       name: 'Philosopher',
-      blurb: 'Heavy topspin forehand, one-handed backhand, and quick feet. Thinks before every point.',
+      blurb: 'Heavy topspin forehand, one-handed backhand, and quick hands at the net. Thinks before every point.',
       height: 1.93,
       speed: 5.4,
       reach: 1.8,
@@ -77,7 +77,7 @@
         pace: [0.55, 0.9], safe: 0.85, slice: 0.12, weakWing: 0.3, openCourt: 0.6,
         approach: 0.25, sneak: 0.1, serveVolley: 0.3, lob: 0.15, fhPref: 0.08, late: 0,
         drop: 0.5, dropFrom: 13, angle: 0.45, pass: 0, feet: 0, read: 0, early: 0.3, serveWide: 0.5, cross: 0.75,
-        patterns: ['heavy', 'heavy', 'mix', 'behind'], attack: 1.4, err: 1.33, wall: 0, finish: 0.85,
+        patterns: ['heavy', 'heavy', 'mix', 'behind'], attack: 1.4, err: 1.33, wall: null, finish: 0.85,
       },
       colors: { main: '#ece6ff', glow: '#ffc23d', dark: '#3a2f63', accent: '#3fd2ff' },
     },

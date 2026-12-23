@@ -1341,8 +1341,9 @@
     if (slack < 0.2 && !lob && !pass) tx *= 0.5;           // stretched: play it back through the middle
     // A wall (T.wall) at full stretch doesn't drive it: he floats it back
     // high and deep, to buy time to get back.
-    const float = T.wall > 0 && slack < FLOAT_SLACK && !lob && !touch && !pass && !oppAtNet && b.pos.z < c.ch.overheadZ;
-    if (float) { pace = Math.min(pace, 0.25); depth = Math.random() < T.wallShort ? 0.45 : 0.9; if (depth < 0.5) tx *= 0.4; }
+    const float = T.wall && slack < FLOAT_SLACK && !lob && !touch && !pass && !oppAtNet && b.pos.z < c.ch.overheadZ;
+    const best = clamp((smart - 0.55) / 0.45, 0, 1);       // above Club he digs them out better: steadier, and fewer sit up short
+    if (float) { pace = Math.min(pace, 0.25); depth = Math.random() < lerp(T.wallShort[0], T.wallShort[1], best) ? 0.45 : 0.9; if (depth < 0.5) tx *= 0.4; }
     // A short ball with time to spare: hit an approach and follow it in.
     let approach = !lob && !touch && !pass && T.approach > 0 && fromNet < 11 && slack > 0.15 + APPROACH_SLACK * smart && b.pos.z > 0.6 &&
       Math.random() < T.approach;
@@ -1378,7 +1379,7 @@
     let input = null;
     for (let i = 0; i < 6; i++) {
       // the CPU plays with a safe margin over the net
-      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: feet ? 0.12 : pass || finish ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep, steady: float ? T.wall : finish ? FINISH_ERR : 1, pass, float, memo: {} };
+      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: feet ? 0.12 : pass || finish ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep, steady: float ? lerp(T.wall[0], T.wall[1], best) : finish ? FINISH_ERR : 1, pass, float, memo: {} };
       const lands = (err) => {
         const shot = computeShot(g, c, input, err);
         const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side), land = fl.land;
