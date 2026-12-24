@@ -173,7 +173,7 @@
      what to do next. One stack, so the two never print over each other. */
   #foot {
     position: fixed; left: 12px; right: 12px;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 10px + var(--fps, 0px));   /* (--fps: ?fps' line is there) */
     display: flex; flex-direction: column; align-items: center; gap: 6px;
     pointer-events: none;
   }

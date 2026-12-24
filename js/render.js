@@ -2108,10 +2108,13 @@
     ctx.fillText(r.calib && p >= 1 ? 'TUNING THE GRAPHICS' : 'LOADING THE ROOFTOP', W / 2, hz - 10);
   }
 
-  // ?fps: frames a second (averaged over the last second) in the corner
+  // ?fps: frames a second (averaged over the last second) at the bottom, in
+  // the middle, clear of a phone's curved corners (Rahul, 2026-12-24). The
+  // hints and shot notes there move up to make room (index.html --fps)
   // ?prof: the 3D theme's draw calls, triangles, textures and glow setting too
   const SHOW_PROF = /[?&]prof\b/.test(location.search);
   const SHOW_FPS = SHOW_PROF || /[?&]fps\b/.test(location.search);
+  if (SHOW_FPS) document.documentElement.style.setProperty('--fps', SHOW_PROF ? '82px' : '26px');
   function drawFps(ctx, r, dt, d3) {
     const f = r.fps || (r.fps = { n: 0, t: 0, v: 0 });
     f.n++; f.t += dt;
@@ -2119,16 +2122,18 @@
     ctx.save();
     ctx.font = '700 13px sans-serif'; ctx.fillStyle = 'rgba(0,0,0,0.6)';
     const words = `${f.v.toFixed(0)} fps${d3 ? ' 3D' : ''} x${+(d3 ? d3.stats().dpr : r.dpr).toFixed(2)}  ${r.auto ? 'Auto: ' : ''}${r.max ? 'Max' : ['Smooth', 'Balanced', 'Sharp'][r.quality]}${d3 && r.chars3d ? (r.lampShadows ? ' + shadows' : ', no shadows') : ''}`;
-    ctx.fillRect(4, r.H - 24, ctx.measureText(words).width + 12, 20);
+    const mid = r.W / 2, w = ctx.measureText(words).width + 16, y = r.H - 30;
+    ctx.textAlign = 'center';
+    ctx.fillRect(mid - w / 2, y, w, 20);
     ctx.fillStyle = '#e4ff4a';
-    ctx.fillText(words, 10, r.H - 9);
+    ctx.fillText(words, mid, y + 15);
     if (d3 && SHOW_PROF) {
       const s = d3.stats();
       const lines = [`${s.calls} draws  ${(s.tris / 1000).toFixed(0)}k tris`, `${s.tex} textures  ${s.geo} meshes`, `${s.glow}  bake ${s.bake}`];
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(4, r.H - 28 - lines.length * 17, 170, lines.length * 17 + 2);
+      ctx.fillRect(mid - 85, y - 4 - lines.length * 17, 170, lines.length * 17 + 2);
       ctx.fillStyle = '#e4ff4a';
-      lines.forEach((t, i) => ctx.fillText(t, 10, r.H - 32 - (lines.length - 1 - i) * 17));
+      lines.forEach((t, i) => ctx.fillText(t, mid, y - 8 - (lines.length - 1 - i) * 17));
     }
     ctx.restore();
   }
