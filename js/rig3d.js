@@ -1,4 +1,4 @@
-// How the 3D players move (Settings > 3D players, js/chars3d.js and
+// How the 3D players move (Settings > 3D models, js/chars3d.js and
 // js/people3d.js): from the same pose the flat cards are drawn from
 // (render.js playerPose) to joints in space, each frame. Walk cycle, ready
 // position, backswing, ground strokes, serve and smash.

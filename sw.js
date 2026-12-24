@@ -56,7 +56,7 @@ const HOME = new URL('./', self.registration.scope).href;
 const SHELL_URLS = new Set(SHELL.map((p) => new URL(p, self.registration.scope).href));
 // The 3D graphics level's files: not fetched at install (most never use
 // them), but kept once they have been, so 3D works offline after that.
-const LAZY = /\/(js\/(render3d|chars3d|rig3d|people3d|real3d)\.js|vendor\/three\/.+\.js|models\/.+|sound\/(thunder-.+|rain-loop)\.mp3)$/;
+const LAZY = /\/(js\/(render3d|chars3d|rig3d|people3d|real3d|cars3d)\.js|vendor\/three\/.+\.js|models\/.+|sound\/(thunder-.+|rain-loop)\.mp3)$/;
 
 self.addEventListener('install', (e) => {
   e.waitUntil(download().then(() => self.skipWaiting()));

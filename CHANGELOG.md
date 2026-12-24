@@ -24,8 +24,8 @@ makes a GitHub release from the same notes.
 
 ## 1.3.0 - 2026-12-23
 
-- 3D players can be set to Real in Settings: new lifelike models, lit by the
-  court's lamps.
+- A Photorealistic choice under 3D models in Settings: lifelike players and
+  parked cars, lit by the court's lamps.
 - A Shadows setting makes the lamps cast the 3D players' shadows.
 
 ## 1.2.1 - 2026-12-22

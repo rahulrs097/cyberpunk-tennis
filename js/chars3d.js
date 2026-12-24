@@ -1,4 +1,4 @@
-// Settings > 3D players: the Octopus and the Philosopher as 3D models in
+// Settings > 3D models: the Octopus and the Philosopher as 3D models in
 // the 3D themes, in place of the flat cards. Built here from simple shapes
 // in the same look as the vector drawings in characters.js, and moved every
 // frame from the same pose the cards are drawn from (render.js playerPose):
@@ -8,7 +8,7 @@
 //
 // The rooftop is baked and has no live lights, so the skin is lit by a
 // painted matcap (key light from the lamps above) with a cyan rim, like
-// the steel posts. Set to Real, sculpted models lit by the lamps take their
+// the steel posts. Set to Photorealistic, sculpted models lit by the lamps take their
 // place, moved by the same rigs (OctopusRig, PhilosopherRig): js/people3d.js.
 // Nothing here feeds back into the game.
 import * as THREE from 'three';

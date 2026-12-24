@@ -1,6 +1,6 @@
-// The 3D players lit by the rooftop's own lamps (Settings > 3D players >
-// Real, js/people3d.js) and their real shadows on the court (Settings >
-// Shadows, either look).
+// The Photorealistic players and cars (Settings > 3D models, js/people3d.js
+// and js/cars3d.js) lit by the rooftop's own lamps, and the players' real
+// shadows on the court (Settings > Shadows, either look).
 //
 // The rooftop is baked and has no live lights, so adding three.js lights
 // (and shadow maps the whole court must read) would cost a phone dearly.

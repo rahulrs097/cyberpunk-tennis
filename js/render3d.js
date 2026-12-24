@@ -2,7 +2,7 @@
 // from the same camera as the flat view (render.js works the camera out
 // each frame and this copies it). Lamp light, bloom on the neon, a 3D
 // skyline. The players are today's vector characters, drawn each frame on a
-// card that stands on the court facing you (or, with Settings > 3D players,
+// card that stands on the court facing you (or, with Settings > 3D models,
 // 3D models from js/chars3d.js); the ball, its trail and the
 // billboard are 3D too. The touch guides are drawn over it by render.js.
 // Nothing here feeds back into the game.
@@ -19,6 +19,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { buildCharacter3d, repaintChars3d } from './chars3d.js';
 import { buildPerson, loadPeople, personReady } from './people3d.js';
+import { buildRealCars, carFrame, carsReady, loadRealCars } from './cars3d.js';
 import { LampShadows, lightFrame, setLamps } from './real3d.js';
 
 const CT = window.CT;
@@ -115,7 +116,7 @@ export function create3d(r, R) {
     loads.push(loadSkyline(scene).then((t) => { skyTex = t; scene.remove(skyline, moon); dispose(skyline); dispose(moon); })
       .catch((e) => console.warn('baked skyline unavailable', e)));
     for (const f of ['asphalt.jpg', 'asphalt_nor.jpg', 'post_rust.jpg']) loads.push(fileTex('models/rain/' + f).loaded);
-    if (r.chars3d && r.realPlayers) loads.push(loadPeople());
+    if (r.chars3d && r.realPlayers) loads.push(loadPeople(), loadRealCars());
     let left = loads.length;
     for (const l of loads) l.then(() => { left--; });
     const total = loads.length;
@@ -146,6 +147,23 @@ export function create3d(r, R) {
   }
 
   // dry or wet; when wet, what the puddles mirror this frame
+  // Settings > 3D models > Photorealistic: sculpted cars (js/cars3d.js) in the
+  // bays the bake parks a box car in, and those box cars left undrawn
+  let realCars = null;
+  function parkCars(on, wet) {   // (after lightFrame: it needs the camera's matrices)
+    if (!baked) return;
+    if (on && !carsReady()) loadRealCars();
+    if (on && !realCars && carsReady()) {
+      realCars = buildRealCars(openCars(R), V, hash);
+      baked.boxCars = splitBoxCars(baked.props, openCars(R), hash);
+      scene.add(realCars);
+    }
+    if (!realCars) return;
+    realCars.visible = on;
+    baked.boxCars(!on);
+    if (on) carFrame(skyTex, wet ? 1 : 0), realCars.userData.place(cam);
+  }
+
   const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1), UP = new THREE.Vector3(0, 1, 0);
   // Concrete 3D and Rain 3D share the scanned asphalt, worn lines, steel net
   // posts and wire net once the bake has loaded; Rain adds water and glow
@@ -249,7 +267,9 @@ export function create3d(r, R) {
       ball.update(r, g, cam);
       makeWet(!!r.wet, now, r);
       storm.update(r, now, f, sky.stars, !!r.wet);
-      if (r.chars3d && r.realPlayers) lightFrame(cam, storm.flash());
+      const photo = !!(r.chars3d && r.realPlayers);
+      if (photo) lightFrame(cam, storm.flash());
+      parkCars(photo, !!r.wet);
       if (r.chars3d && r.lampShadows) lampShadows.render(gl);
       if (composer) composer.render(); else gl.render(scene, cam);
       if (complete) warm = true;
@@ -638,10 +658,53 @@ async function loadBaked(scene, small, R) {
   const mat = bakedMaterial(atlas);
   gltf.scene.traverse((o) => { if (o.isMesh) o.material = mat; });
   scene.add(beyond, deck, gltf.scene);
-  const out = { deck, dry, ground, grain, cars: null };
+  const out = { deck, dry, ground, grain, props: gltf.scene, cars: null };
   // (the roof is ready with or without the cars)
   await loadCars(scene, R, small).then((m) => { out.cars = m; }).catch((e) => console.warn('cars unavailable', e));
   return out;
+}
+
+// The bake's bays with a car in: R.CARS, and the outer rows by the roof's
+// sides (tools/rooftop-bake/scene.py). About a third of the cars are covered
+// (the same pick as tools/rooftop-bake/covered_car.py), the rest open.
+function parkedCars(R) {
+  const { hash } = R, cars = R.CARS.map((c) => ({ ...c, face: c.sx }));
+  for (const sx of [-1, 1]) {
+    for (let y = -19.5, k = 100; y < 17.5 - 2.6; y += 2.6, k++) {
+      if (hash(k * 2.7 + sx) >= 0.45 && !(sx > 0 && y > 6.5 && y < 15.5)) cars.push({ x: sx * (16.5 + 2.15 + hash(k * 1.9) * 0.3), y: y + 1.3, k, face: -sx });
+    }
+  }
+  for (const c of cars) c.covered = hash(c.k * 8.3 + c.face * 1.7) < 0.35;
+  return cars;
+}
+const openCars = (R) => parkedCars(R).filter((c) => !c.covered);
+
+// Puts the baked open cars' triangles last in the props' list, so that they
+// can be left out: returns show(on). (The same boxes as covered_car.py; the
+// concrete wheel stop past each nose stays.)
+function splitBoxCars(props, cars, hash) {
+  const shows = [];
+  props.updateMatrixWorld(true);
+  props.traverse((o) => {
+    if (!o.isMesh) return;
+    const g = o.geometry, idx = g.index.array, n = g.attributes.position.count, P = new Float32Array(n * 3), v = new THREE.Vector3();
+    for (let i = 0; i < n; i++) v.fromBufferAttribute(g.attributes.position, i).applyMatrix4(o.matrixWorld).toArray(P, i * 3);
+    const boxes = cars.map((c) => { const a = (c.face < 0 ? 0 : Math.PI) + (hash(c.k * 6.1) - 0.5) * 0.06; return [c.x, c.y, Math.cos(a), Math.sin(a)]; });
+    const rest = [], gone = [];
+    for (let i = 0; i < idx.length; i += 3) {
+      const a = idx[i] * 3, b = idx[i + 1] * 3, d = idx[i + 2] * 3;
+      const x = (P[a] + P[b] + P[d]) / 3, z = (P[a + 1] + P[b + 1] + P[d + 1]) / 3, y = -(P[a + 2] + P[b + 2] + P[d + 2]) / 3;
+      const car = z < 1.8 && boxes.some(([cx, cy, ca, sa]) => {
+        const lx = Math.abs((x - cx) * ca + (y - cy) * sa), ly = Math.abs((y - cy) * ca - (x - cx) * sa);
+        return lx < 2.45 && ly < 1.05 && (z > 0.16 || lx < 1.8);
+      });
+      (car ? gone : rest).push(idx[i], idx[i + 1], idx[i + 2]);
+    }
+    idx.set(rest); idx.set(gone, rest.length);
+    g.index.needsUpdate = true;
+    shows.push((on) => g.setDrawRange(0, on ? Infinity : rest.length));
+  });
+  return (on) => shows.forEach((f) => f(on));
 }
 
 // Poly Haven's scanned covered car (CC0, tools/rooftop-bake/README.md) in a
@@ -655,17 +718,7 @@ async function loadCars(scene, R, small) {
   for (const t of [map, nor]) { t.flipY = false; t.anisotropy = small ? 2 : 4; }
   let geo = null;
   gltf.scene.traverse((o) => { if (o.isMesh) geo = o.geometry; });
-  const { hash } = R;
-  // the bake's bays: R.CARS, and the outer rows by the roof's sides (tools/rooftop-bake/scene.py)
-  const cars = R.CARS.map((c) => ({ ...c, face: c.sx }));
-  for (const sx of [-1, 1]) {
-    for (let y = -19.5, k = 100; y < 17.5 - 2.6; y += 2.6, k++) {
-      if (hash(k * 2.7 + sx) >= 0.45 && !(sx > 0 && y > 6.5 && y < 15.5)) cars.push({ x: sx * (16.5 + 2.15 + hash(k * 1.9) * 0.3), y: y + 1.3, k, face: -sx });
-    }
-  }
-  // about a third of the bays covered, the rest left as the baked open cars
-  // (the same pick as tools/rooftop-bake/covered_car.py)
-  const covered = cars.filter((c) => hash(c.k * 8.3 + c.face * 1.7) < 0.35);
+  const { hash } = R, covered = parkedCars(R).filter((c) => c.covered);
   const wet = { value: 0 };
   const m = new THREE.MeshBasicMaterial({ map });
   m.userData.wet = wet;
@@ -1127,7 +1180,7 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
   scene.add(card, shadow, ring);
   const q = new THREE.Quaternion();
   let drawn = -1e9;
-  let model = null;   // the 3D model (Settings > 3D players, r.chars3d; js/chars3d.js)
+  let model = null;   // the 3D model (Settings > 3D models, r.chars3d; js/chars3d.js)
   return {
     card, tex,
     refresh() { drawn = -1e9; },

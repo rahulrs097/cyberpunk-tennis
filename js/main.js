@@ -69,8 +69,9 @@
   // play, and rain that starts after the first winner's thunder. Off: no rain at all.
   let stormOn = true;
   try { stormOn = localStorage.getItem('ct.storm') !== '0'; } catch (e) { /* storage is optional */ }
-  // Settings' 3D players (Concrete 3D and Rain 3D): 'neon' models (js/chars3d.js),
-  // 'real' sculpted ones lit by the lamps (js/people3d.js), or
+  // Settings' 3D models (Concrete 3D and Rain 3D): 'neon' models (js/chars3d.js),
+  // 'real' (Photorealistic) sculpted ones lit by the lamps (js/people3d.js),
+  // with sculpted cars in the bays (js/cars3d.js), or
   // 'off' for the drawn cards. Neon unless changed. ?chars=3d / real / flat set it too.
   const MODELS = { off: '0', neon: '1', real: 'real' };   // (as saved in ct.chars3d)
   let models3d = 'neon';
@@ -82,7 +83,7 @@
   } catch (e) { /* storage is optional */ }
   // Settings' Shadows toggle: the 3D players throw their real shadows from the
   // lamps, or stand on a plain soft one. Until it's touched (null), on with
-  // the Real players only.
+  // the Photorealistic ones only.
   let shadows = null;
   try { const v = localStorage.getItem('ct.shadows'); if (v) shadows = v === '1'; } catch (e) { /* storage is optional */ }
   const shadowsOn = () => (shadows === null ? models3d === 'real' : shadows);

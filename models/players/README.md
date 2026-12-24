@@ -1,6 +1,6 @@
-# The Real 3D players
+# The Photorealistic players
 
-The sculpted Philosopher and Octopus for Settings > 3D players > Real, loaded by `js/people3d.js` and
+The sculpted Philosopher and Octopus for Settings > 3D models > Photorealistic, loaded by `js/people3d.js` and
 built by `tools/players`. Each is one skinned glTF model. Shading is baked into its vertex colours, which are
 stored as square roots (`people3d.js` squares them).
 

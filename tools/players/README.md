@@ -1,4 +1,4 @@
-# Building the Real 3D players
+# Building the Photorealistic players
 
 These scripts make `models/players` (credits are in its README). They need Python 3.11 with `bpy` 5.0, `numpy`,
 `scipy`, `scikit-image` and `pillow`, and the CC0 MakeHuman packs from the npm package `ara3d-data` 1.4.0

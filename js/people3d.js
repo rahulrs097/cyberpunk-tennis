@@ -1,4 +1,4 @@
-// Settings > 3D players > Real: the Philosopher and the Octopus as sculpted
+// Settings > 3D models > Photorealistic: the Philosopher and the Octopus as sculpted
 // models (models/players, made by tools/players), lit by the rooftop's own
 // lamps (js/real3d.js). One skinned model each: its bones are laid along the
 // same joints the neon shapes are drawn from (js/rig3d.js), so both looks

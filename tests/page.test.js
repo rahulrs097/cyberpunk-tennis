@@ -45,21 +45,21 @@ test('the privacy policy is linked from Settings and says what Google Play asks 
   assert.ok(!/[\w.+-]+@[\w-]+\.\w+/.test(html), 'no email address in the page itself');
 });
 
-test('every 3D players choice in Settings is one main.js knows, and Cyberpunk is the default', () => {
+test('every 3D models choice in Settings is one main.js knows, and Cyberpunk is the default', () => {
   const picks = [...read('index.html').matchAll(/data-models="(\w+)" aria-pressed="(\w+)"/g)].map((m) => [m[1], m[2]]);
   assert.deepEqual(picks, [['real', 'false'], ['neon', 'true'], ['off', 'false']]);
   const known = /const MODELS = \{([^}]+)\}/.exec(read('js/main.js'))[1];
   for (const [p] of picks) assert.match(known, new RegExp(`\\b${p}: '`));
 });
 
-test('the Shadows toggle exists, and until touched is on with the Real players only', () => {
+test('the Shadows toggle exists, and until touched is on with the Photorealistic players only', () => {
   assert.match(read('index.html'), /<button data-shadows aria-pressed="false">Shadows</);
   const js = read('js/main.js');
   assert.match(js, /const shadowsOn = \(\) => \(shadows === null \? models3d === 'real' : shadows\);/);
   assert.match(js, /querySelectorAll\('\[data-shadows\]'\)\.forEach\(\(b\) => b\.addEventListener\('click'/);
 });
 
-test('the Real players\' models are there, and kept for offline once fetched', () => {
+test('the Photorealistic models are there, and kept for offline once fetched', () => {
   const js = read('js/people3d.js'), lazy = new RegExp(/const LAZY = \/(.+)\/;/.exec(read('sw.js'))[1]);
   const files = [...js.matchAll(/'([\w-]+\.(?:jpg|png))'/g)].map((m) => m[1]).concat('philosopher.glb', 'octopus.glb');
   assert.equal(files.length, 5);
@@ -69,5 +69,9 @@ test('the Real players\' models are there, and kept for offline once fetched', (
     if (/glb$/.test(f)) assert.equal(b.toString('latin1', 0, 4), 'glTF');
     assert.match(`/models/players/${f}`, lazy);
   }
-  for (const f of ['people3d', 'rig3d', 'real3d', 'chars3d', 'render3d']) assert.match(`/js/${f}.js`, lazy);
+  for (const f of ['cars.glb', ...['sedan', 'hatch', 'suv'].flatMap((k) => [`${k}.jpg`, `${k}_mat.png`])]) {
+    assert.ok(fs.statSync(path.join(root, 'models/cars', f)).size > 1000);
+    assert.match(`/models/cars/${f}`, lazy);
+  }
+  for (const f of ['people3d', 'rig3d', 'real3d', 'cars3d', 'chars3d', 'render3d']) assert.match(`/js/${f}.js`, lazy);
 });
