@@ -15,6 +15,13 @@
       ]
     },
     {
+      "v": "1.7.1",
+      "date": "2026-12-24",
+      "notes": [
+        "Fixed big white blobs blocking the view when playing online from the far end of a 3D court."
+      ]
+    },
+    {
       "v": "1.7.0",
       "date": "2026-12-24",
       "notes": [
