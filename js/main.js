@@ -581,6 +581,14 @@
       });
     }
   }
+  // Thunder has its own way into the mix, so it can drop under the announcer
+  // (Rahul: the voice shouldn't fight the thunder). thunderAt: when the last
+  // crack began, on the audio clock; the voice waits out its first blast.
+  let thunderBus = null, thunderAt = -1;
+  function thunderOut() {
+    if (!thunderBus) { thunderBus = audio.createGain(); thunderBus.connect(master); }
+    return thunderBus;
+  }
   // a strike `dist` m away: the crack arrives at the speed of sound, and a
   // far one is quieter and duller (the air takes the top off it)
   function thunder(dist) {
@@ -591,8 +599,9 @@
       const t = audio.currentTime + dist / 343, far = CT.clamp((dist - 150) / 550, 0, 1);
       const lp = audio.createBiquadFilter();
       lp.type = 'lowpass'; lp.frequency.value = 9000 - far * 7800;
-      lp.connect(master);
+      lp.connect(thunderOut());
       playSample(t, takes[crackTake++ % takes.length], 0.5 - far * 0.3, 1, lp);
+      thunderAt = t;
     } catch (e) { /* audio is optional */ }
   }
   // an unforced error: the sky grumbles, low and far off
@@ -600,7 +609,7 @@
     if (!audio || muted) return;
     const take = (samples.rumble || [])[0];
     if (!take) return;
-    try { playSample(audio.currentTime + 0.3, take, 0.3, 0.9 + Math.random() * 0.15, master); } catch (e) { /* audio is optional */ }
+    try { playSample(audio.currentTime + 0.3, take, 0.3, 0.9 + Math.random() * 0.15, thunderOut()); } catch (e) { /* audio is optional */ }
   }
 
   // The announcer: a voice calls out each achievement as it goes up on the
@@ -647,16 +656,25 @@
   // achievements never talk over each other. A line that would start more
   // than `late` s from now is dropped (a stale score is worse than none).
   let voiceFreeAt = 0;
+  const THUNDER_CLEAR = 0.7, THUNDER_DUCK = 0.25;   // (s after a crack starts; thunder's level under the voice, about -12 dB)
   function say(urls, late) {
     if (!voiceOn()) return;
     const clips = urls.map(loadClip);
     const go = () => {
       if (!voiceOn() || !clips.every((c) => c instanceof AudioBuffer)) return;
       const now = audio.currentTime;
-      let t = Math.max(now + 0.03, voiceFreeAt);
+      // (a far crack still on its way doesn't hold the voice: it'll arrive ducked)
+      const clear = thunderAt <= now + 0.3 ? thunderAt + THUNDER_CLEAR : 0;
+      let t = Math.max(now + 0.03, voiceFreeAt, clear);
       if (t - now > late) return;
+      const from = t;
       try {
         for (const buf of clips) { playSample(t, buf, VOICE_VOL, 1, master); t += buf.duration; }
+        // thunder ducks under the voice, and comes back up after it
+        if (thunderBus) {
+          thunderBus.gain.setTargetAtTime(THUNDER_DUCK, from - 0.1, 0.03);
+          thunderBus.gain.setTargetAtTime(1, t + 0.05, 0.3);
+        }
       } catch (e) { return; /* audio is optional */ }
       voiceFreeAt = t + 0.2;
     };
