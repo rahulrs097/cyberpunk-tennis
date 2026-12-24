@@ -987,9 +987,12 @@
   // for an ace, a smash or a power shot) and builds the clouds, an unforced
   // error only rumbles (render.js stormEvent)
   let lastHit = null;
-  function stormStrike(near) {
+  // (atHit: the strike and its crack land on the racket's hit, with no
+  // sound-travel delay, as if the shot itself set off the thunder)
+  function stormStrike(near, atHit) {
     loadThunder();
-    thunder(CT.stormEvent(renderer, 'strike', near));
+    const dist = CT.stormEvent(renderer, 'strike', near, atHit);
+    thunder(atHit ? 0 : dist);
     // (the first one brings the rain, after its thunder)
     const st = renderer.storm;
     if (st && st.rainFrom) setTimeout(updateRain, Math.max(0, st.rainFrom * 1000 - performance.now()) + 50);
@@ -1083,7 +1086,7 @@
         // when the point is over (Rahul), close by: it's a big one
         if (theme === 'rain' && stormOn && renderer.fx && renderer.fx.hero) {
           d.struck = true;
-          stormStrike(d.kind === 'serve' ? 0.75 : /overhead|power/i.test(d.kind) ? 1 : CT.clamp((d.kmh - 70) / 90, 0.4, 0.8));
+          stormStrike(d.kind === 'serve' ? 0.75 : /overhead|power/i.test(d.kind) ? 1 : CT.clamp((d.kmh - 70) / 90, 0.4, 0.8), true);
         }
       }
       if (d.side === me) {

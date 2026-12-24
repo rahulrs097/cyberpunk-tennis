@@ -536,8 +536,10 @@
   // away, so a run of errors clears the sky again. The rain holds off until
   // the first strike. `near` (0-1): how
   // emphatic the shot was, so how close the strike. Returns the strike's
-  // distance in metres (for the thunder's delay), or 0.
-  function stormEvent(r, kind, near) {
+  // distance in metres (for the thunder's delay), or 0. `atHit`: the strike
+  // comes with the racket's hit, flash and crack together, as if the shot
+  // set it off (Rahul: the ball cam's winner causes the thunder).
+  function stormEvent(r, kind, near, atHit) {
     const s = r.storm || (r.storm = { clouds: 0, cover: 0, strikes: [], n: 0, rain: 1, pour: 1 });
     // ('reset': a new match; near is 1 when it rains from the start, as behind the menu)
     if (kind === 'reset') { s.clouds = 0; s.cover = 0; s.strikes.length = 0; s.rain = s.pour = near ? 1 : 0; s.rainFrom = 0; return 0; }
@@ -547,8 +549,9 @@
     const dist = 700 - 550 * Math.max(0, Math.min(1, near));
     // the first winner brings the rain, once its thunder has rolled in
     // (render3d.js starts it at rainFrom; main.js the rain's sound)
-    if (!s.rain && !s.rainFrom) s.rainFrom = performance.now() / 1000 + 0.12 + dist / 343 + 1.5;
-    s.strikes.push({ at: performance.now() / 1000 + 0.12, dist, n: s.n++ });
+    const lag = atHit ? 0 : 0.12, sound = atHit ? 0 : dist / 343;
+    if (!s.rain && !s.rainFrom) s.rainFrom = performance.now() / 1000 + lag + sound + 1.5;
+    s.strikes.push({ at: performance.now() / 1000 + lag, dist, n: s.n++ });
     return dist;
   }
 
