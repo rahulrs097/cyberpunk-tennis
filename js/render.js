@@ -449,7 +449,8 @@
 
   // Pick the graphics level (0 smooth, 1 balanced, 2 sharp, 'max') or 'auto'.
   // Max is Sharp drawn at the screen's full resolution (crisp, anti-aliased
-  // edges, about 3x the pixels on a 2.6x phone); Auto never picks it.
+  // edges, about 3x the pixels on a 2.6x phone); Auto never picks it. (The 3D
+  // themes have their own shares of the screen's pixels: render3d.js LEVELS.)
   // Auto works its level out before play (autoBegin, watchFrameRate).
   // Call resizeRenderer after.
   function setQuality(r, level) {
@@ -482,8 +483,9 @@
   const autoSteps = (r) => (r.want3d && r.chars3d ? STEPS_3D : STEPS);
   function autoSlot(r) {
     const s = window.screen || {}, a = s.width || 0, b = s.height || 0;
-    // (3D models cost more than the flat cards, so each look is tested apart)
-    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? '+3ds' : '') : 'flat'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
+    // (3D models cost more than the flat cards, so each look is tested apart;
+    // +share: since the 3D levels draw a share of the screen's own pixels)
+    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? '+3ds' : '') + '+share' : 'flat'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
   }
   // the remembered step, or -1
   function autoSaved(r) {
@@ -534,8 +536,10 @@
   // away, so a run of errors clears the sky again. The rain holds off until
   // the first strike. `near` (0-1): how
   // emphatic the shot was, so how close the strike. Returns the strike's
-  // distance in metres (for the thunder's delay), or 0.
-  function stormEvent(r, kind, near) {
+  // distance in metres (for the thunder's delay), or 0. `atHit`: the strike
+  // comes with the racket's hit, flash and crack together, as if the shot
+  // set it off (Rahul: the ball cam's winner causes the thunder).
+  function stormEvent(r, kind, near, atHit) {
     const s = r.storm || (r.storm = { clouds: 0, cover: 0, strikes: [], n: 0, rain: 1, pour: 1 });
     // ('reset': a new match; near is 1 when it rains from the start, as behind the menu)
     if (kind === 'reset') { s.clouds = 0; s.cover = 0; s.strikes.length = 0; s.rain = s.pour = near ? 1 : 0; s.rainFrom = 0; return 0; }
@@ -545,8 +549,9 @@
     const dist = 700 - 550 * Math.max(0, Math.min(1, near));
     // the first winner brings the rain, once its thunder has rolled in
     // (render3d.js starts it at rainFrom; main.js the rain's sound)
-    if (!s.rain && !s.rainFrom) s.rainFrom = performance.now() / 1000 + 0.12 + dist / 343 + 1.5;
-    s.strikes.push({ at: performance.now() / 1000 + 0.12, dist, n: s.n++ });
+    const lag = atHit ? 0 : 0.12, sound = atHit ? 0 : dist / 343;
+    if (!s.rain && !s.rainFrom) s.rainFrom = performance.now() / 1000 + lag + sound + 1.5;
+    s.strikes.push({ at: performance.now() / 1000 + lag, dist, n: s.n++ });
     return dist;
   }
 
@@ -2107,27 +2112,32 @@
     ctx.fillText(r.calib && p >= 1 ? 'TUNING THE GRAPHICS' : 'LOADING THE ROOFTOP', W / 2, hz - 10);
   }
 
-  // ?fps: frames a second (averaged over the last second) in the corner
+  // ?fps: frames a second (averaged over the last second) at the bottom, in
+  // the middle, clear of a phone's curved corners (Rahul, 2026-12-24). The
+  // hints and shot notes there move up to make room (index.html --fps)
   // ?prof: the 3D theme's draw calls, triangles, textures and glow setting too
   const SHOW_PROF = /[?&]prof\b/.test(location.search);
   const SHOW_FPS = SHOW_PROF || /[?&]fps\b/.test(location.search);
+  if (SHOW_FPS) document.documentElement.style.setProperty('--fps', SHOW_PROF ? '82px' : '26px');
   function drawFps(ctx, r, dt, d3) {
     const f = r.fps || (r.fps = { n: 0, t: 0, v: 0 });
     f.n++; f.t += dt;
     if (f.t >= 1) { f.v = f.n / f.t; f.n = 0; f.t = 0; }
     ctx.save();
     ctx.font = '700 13px sans-serif'; ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    const words = `${f.v.toFixed(0)} fps${d3 ? ' 3D' : ''} x${d3 ? d3.stats().dpr : r.dpr}  ${r.auto ? 'Auto: ' : ''}${r.max ? 'Max' : ['Smooth', 'Balanced', 'Sharp'][r.quality]}${d3 && r.chars3d ? (r.lampShadows ? ' + shadows' : ', no shadows') : ''}`;
-    ctx.fillRect(4, r.H - 24, ctx.measureText(words).width + 12, 20);
+    const words = `${f.v.toFixed(0)} fps${d3 ? ' 3D' : ''} x${+(d3 ? d3.stats().dpr : r.dpr).toFixed(2)}  ${r.auto ? 'Auto: ' : ''}${r.max ? 'Max' : ['Smooth', 'Balanced', 'Sharp'][r.quality]}${d3 && r.chars3d ? (r.lampShadows ? ' + shadows' : ', no shadows') : ''}`;
+    const mid = r.W / 2, w = ctx.measureText(words).width + 16, y = r.H - 30;
+    ctx.textAlign = 'center';
+    ctx.fillRect(mid - w / 2, y, w, 20);
     ctx.fillStyle = '#e4ff4a';
-    ctx.fillText(words, 10, r.H - 9);
+    ctx.fillText(words, mid, y + 15);
     if (d3 && SHOW_PROF) {
       const s = d3.stats();
       const lines = [`${s.calls} draws  ${(s.tris / 1000).toFixed(0)}k tris`, `${s.tex} textures  ${s.geo} meshes`, `${s.glow}  bake ${s.bake}`];
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(4, r.H - 28 - lines.length * 17, 170, lines.length * 17 + 2);
+      ctx.fillRect(mid - 85, y - 4 - lines.length * 17, 170, lines.length * 17 + 2);
       ctx.fillStyle = '#e4ff4a';
-      lines.forEach((t, i) => ctx.fillText(t, 10, r.H - 32 - (lines.length - 1 - i) * 17));
+      lines.forEach((t, i) => ctx.fillText(t, mid, y - 8 - (lines.length - 1 - i) * 17));
     }
     ctx.restore();
   }

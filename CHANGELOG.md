@@ -23,11 +23,22 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
-## 1.6.0 - 2026-12-24
+## 1.7.0 - 2026-12-24
 
 - Settings has a Style choice: Cyberpunk, or Zen for a clear screen and calm music.
 - Hints, the scoreboard and the timing circle each have their own switch.
 - Music can be Cyberpunk, Zen or off.
+
+## 1.6.0 - 2026-12-24
+
+- Max now draws the 3D courts at your phone's full resolution, and Sharp at 75%, so Sharp looks like the old Max.
+- Lighter 3D drawing, so the extra pixels cost less.
+- Fixed the whole screen blinking at Sharp graphics on some phones.
+- Fixed the lamps and string lights sometimes not glowing.
+
+## 1.5.1 - 2026-12-24
+
+- In the storm, a winner on the ball cam now cracks the thunder right as you hit it.
 
 ## 1.5.0 - 2026-12-24
 

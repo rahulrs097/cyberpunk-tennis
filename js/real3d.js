@@ -63,16 +63,19 @@ vec3 rNight(vec3 d, float r) {
 // rFacing: how squarely it faces the eye, never less than the average over a
 // pixel at the outline of something of this roundness (m), so that the glow
 // at grazing angles fades with distance and is not a thin bright line.
-// rCap: a lone very bright sample would outweigh the rest of its pixel.
-// EDGE: on an outline only part of a pixel is on the shape, so what the
-// corners hand on is read there and not at the pixel's middle, off the shape.
+// rCap: a lone very bright sample would outweigh the rest of its pixel. And
+// a broken one (not a number: some phones' chips make them where a surface
+// is seen edge-on) is black, before the glow pass can spread it (glowGuard
+// in glow3d.js).
 const CALM = (round) => `
 uniform float rPx;
 float rTurn(vec3 n) { vec3 a = dFdx(n), b = dFdy(n); return min(0.25 * (dot(a, a) + dot(b, b)), 0.09); }
 float rFacing(vec3 n, vec3 at) { return clamp(max(dot(n, normalize(at)), sqrt(at.z / rPx * ${(0.72 / round).toFixed(2)})), 0.0, 1.0); }
-vec3 rCap(vec3 c) { return c * min(1.0, 1.6 / max(max(c.r, c.g), max(c.b, 1e-4))); }
+vec3 rCap(vec3 c) {
+  float s = c.r + c.g + c.b;
+  return s > 0.0 && s < 1e6 ? c * min(1.0, 1.6 / max(max(c.r, c.g), max(c.b, 1e-4))) : vec3(0.0);
+}
 `;
-const EDGE = (way) => `#undef varying\n#define varying centroid ${way}\n`;
 const LIGHT = `
 #include <lights_fragment_begin>
 for (int i = 0; i < ${NL}; i++) {
@@ -110,7 +113,7 @@ const SOFT_V = `
 }`;
 const SOFT = `
 {
-  vec3 v = normalize(vViewPosition), l = normalize(vFrom), h = normalize(l + v);
+  vec3 v = normalize(vViewPosition), l = normalize(vFrom + v * 1e-4), h = normalize(l + v);
   float r = max(surf.x, 0.06), a2 = min(r * r * r * r + 2.0 * rTurn(normal), 1.0), nh = max(dot(normal, h), 0.0), lh = max(dot(l, h), 0.1), d = nh * nh * (a2 - 1.0) + 1.0;
   vec3 dif = diffuseColor.rgb * (1.0 - surf.y), f0 = mix(vec3(0.04), diffuseColor.rgb, surf.y);
   float nv = 1.0 - rFacing(normal, vViewPosition), nv2 = nv * nv;
@@ -140,7 +143,8 @@ const GRAIN_N = `
   float det = dot(sx, r1) * faceDirection;
   // (too fine to see from here: it turns into roughness instead)
   float fine = smoothstep(0.005, 0.022, length(fwidth(vRest)) * grainSize);
-  normal = normalize(abs(det) * normal - sign(det) * grainBump * (1.0 - fine) * (dFdx(gr) * r1 + dFdy(gr) * r2));
+  // (the last bit: seen edge-on, det can be 0, and nothing can't be made a direction)
+  normal = normalize((abs(det) + 1e-9) * normal - sign(det) * grainBump * (1.0 - fine) * (dFdx(gr) * r1 + dFdy(gr) * r2));
   roughnessFactor = min(roughnessFactor + 0.16 * fine, 1.0);
 }`;
 // A PBR material (three's MeshStandardMaterial settings) lit as above.
@@ -164,14 +168,12 @@ export function litMat(params, { rim = 0x000000, rimK = 0, grain = null, round =
     s.fragmentShader = HEAD + CALM(round) + s.fragmentShader
       .replace('#include <lights_fragment_begin>', LIGHT)
       .replace('#include <opaque_fragment>', 'float fr = 1.0 - rFacing(normal, vViewPosition);\noutgoingLight = rCap(outgoingLight + rRim * fr * fr * fr);\n#include <opaque_fragment>');
-    if (!grain) { s.vertexShader = EDGE('out') + s.vertexShader; s.fragmentShader = EDGE('in') + s.fragmentShader; return; }
+    if (!grain) return;
     Object.assign(s.uniforms, { grain: { value: grain.map }, grainSize: { value: grain.size }, grainBump: { value: grain.bump } });
     s.vertexShader = s.vertexShader.replace('#include <common>', GRAIN_V).replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position; vRestN = normal;');
     s.fragmentShader = GRAIN_F + s.fragmentShader
       .replace('#include <color_fragment>', '#include <color_fragment>\nfloat gr = grainAt();\ndiffuseColor.rgb *= 0.72 + 0.5 * gr;')
       .replace('#include <normal_fragment_maps>', light ? '' : GRAIN_N);
-    s.vertexShader = EDGE('out') + s.vertexShader;
-    s.fragmentShader = EDGE('in') + s.fragmentShader;
   };
   m.customProgramCacheKey = () => 'real3d' + (grain ? '-grain' : '') + (light ? '-light' : '');
   return m;
@@ -239,6 +241,17 @@ export function glowMat(unit, params) {
 // ground from the lamp's position, seen from straight above, into one cell of
 // a 2 x 2 picture.
 const CELL = 256, BACK = 1.4, WIDE = 3.8;
+const at4 = new THREE.Vector4(), ball = new THREE.Sphere();
+// how far the shape reaches from each bone that carries it (m; -1: nothing hangs on it)
+function reach({ geometry: { attributes: { position, skinIndex, skinWeight } }, skeleton: { boneInverses } }) {
+  const out = boneInverses.map(() => -1), v = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) for (let k = 0; k < 4; k++) {
+    if (skinWeight.getComponent(i, k) < 0.3) continue;
+    const b = skinIndex.getComponent(i, k);
+    out[b] = Math.max(out[b], v.fromBufferAttribute(position, i).applyMatrix4(boneInverses[b]).length());
+  }
+  return out;
+}
 const BLACK = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, fog: false, toneMapped: false, depthTest: false, depthWrite: false });
 const PATCH = (() => {   // metres across x, 0..1 along z (the shader stretches it); uv in the cell
   const g = new THREE.BufferGeometry();
@@ -259,9 +272,9 @@ export class LampShadows {
     this.cells = [0, 1, 2, 3].map((i) => {
       const mat = new THREE.ShaderMaterial({
         transparent: true, depthWrite: false,
-        uniforms: { map: { value: this.rt.texture }, cell: { value: new THREE.Vector2((i % 2) * 0.5, i > 1 ? 0.5 : 0) }, k: { value: 0 }, len: { value: 1 }, soft: { value: 1 } },
-        vertexShader: `uniform float len; varying vec2 vUv;
-          void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position.x, 0.0, position.z * len - ${BACK.toFixed(1)}, 1.0); }`,
+        uniforms: { map: { value: this.rt.texture }, cell: { value: new THREE.Vector2((i % 2) * 0.5, i > 1 ? 0.5 : 0) }, k: { value: 0 }, len: { value: 1 }, soft: { value: 1 }, box: { value: new THREE.Vector4(0, 0, 1, 1) } },
+        vertexShader: `uniform float len; uniform vec4 box; varying vec2 vUv;
+          void main() { vUv = mix(box.xy, box.zw, uv); gl_Position = projectionMatrix * modelViewMatrix * vec4((vUv.x - 0.5) * ${WIDE.toFixed(1)}, 0.0, vUv.y * len - ${BACK.toFixed(1)}, 1.0); }`,
         // Sharp at the feet, softer the further it falls (a lamp head is
         // wide), from the picture's blurred copies
         fragmentShader: `uniform sampler2D map; uniform vec2 cell; uniform float k, len, soft; varying vec2 vUv;
@@ -305,6 +318,34 @@ export class LampShadows {
       s.userData.pairs.push([o, c]);
     });
     this.casters[pi] = s;
+  }
+
+  // The part of the patch (box, 0..1 each way) that player's shadow falls on:
+  // round where each bone and the racket are thrown, with room for the body
+  // on them and for the soft edge. The rest of the patch is empty ground,
+  // and close to the camera there is a lot of it to go through.
+  bound(c, s) {
+    const u = c.mesh.material.uniforms, len = u.len.value, h = c.view.elements[15];
+    let a0 = WIDE, a1 = -WIDE, b0 = len, b1 = -BACK;
+    const add = (x, y, z, r) => {
+      for (const up of [y - r, y + r]) {
+        at4.set(x, Math.max(0, up), z, 1).applyMatrix4(c.view);
+        const a = at4.x / at4.w, b = at4.y / at4.w, m = r * h / at4.w + 0.08 + 0.05 * Math.max(0, b);
+        a0 = Math.min(a0, a - m); a1 = Math.max(a1, a + m); b0 = Math.min(b0, b - m); b1 = Math.max(b1, b + m);
+      }
+    };
+    for (const [o] of s.userData.pairs) {
+      if (o.isSkinnedMesh) {
+        const far = o.userData.reach || (o.userData.reach = reach(o)), k = s.userData.root.scale.x;
+        o.skeleton.bones.forEach(({ matrixWorld: { elements: e } }, i) => { if (far[i] >= 0) add(e[12], e[13], e[14], far[i] * k); });
+      } else {
+        if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+        ball.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
+        add(ball.center.x, ball.center.y, ball.center.z, ball.radius);
+      }
+    }
+    const to = (v) => Math.min(1, Math.max(0, v));
+    u.box.value.set(to(a0 / WIDE + 0.5), to((b0 + BACK) / len), to(a1 / WIDE + 0.5), to((b1 + BACK) / len));
   }
 
   hide(pi) { for (let j = 0; j < 2; j++) this.cells[pi * 2 + j].mesh.visible = false; }
@@ -368,6 +409,7 @@ export class LampShadows {
       const s = this.casters[c.i >> 1];
       for (const [o, d] of s.userData.pairs) { d.visible = o.visible || !!o.userData.castOnly; if (o.isInstancedMesh) d.count = o.count; }
       rt.viewport.set((c.i % 2) * CELL, c.i > 1 ? CELL : 0, CELL, CELL); rt.scissor.copy(rt.viewport);
+      this.bound(c, s);
       cam.matrixWorldInverse.copy(c.view);
       cam.projectionMatrix.copy(c.proj);
       if (n === on.length - 1) rt.texture.generateMipmaps = true;

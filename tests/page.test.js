@@ -73,5 +73,13 @@ test('the 3D players and cars are there, and kept for offline once fetched', () 
     assert.ok(fs.statSync(path.join(root, 'models/cars', f)).size > 1000);
     assert.match(`/models/cars/${f}`, lazy);
   }
-  for (const f of ['people3d', 'rig3d', 'real3d', 'cars3d', 'render3d']) assert.match(`/js/${f}.js`, lazy);
+  for (const f of ['people3d', 'rig3d', 'real3d', 'cars3d', 'glow3d', 'render3d']) assert.match(`/js/${f}.js`, lazy);
+});
+
+test('a broken pixel never reaches the glow', () => {
+  // (glow3d.js rewrites this line of three.js's shader: if an update of
+  // three.js words it differently, the guard would quietly do nothing)
+  const at = /at = '(vec4 texel = [^']+)'/.exec(read('js/glow3d.js'))[1];
+  assert.equal(read('vendor/three/addons/shaders/LuminosityHighPassShader.js').split(at).length, 2);
+  assert.match(read('js/glow3d.js'), /super\([^\n]+\n\s*glowGuard\(this, /);
 });

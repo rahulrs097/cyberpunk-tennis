@@ -2,15 +2,32 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.6.0";
+  CT.VERSION = "1.7.0";
   CT.NEWS = [
     {
-      "v": "1.6.0",
+      "v": "1.7.0",
       "date": "2026-12-24",
       "notes": [
         "Settings has a Style choice: Cyberpunk, or Zen for a clear screen and calm music.",
         "Hints, the scoreboard and the timing circle each have their own switch.",
         "Music can be Cyberpunk, Zen or off."
+      ]
+    },
+    {
+      "v": "1.6.0",
+      "date": "2026-12-24",
+      "notes": [
+        "Max now draws the 3D courts at your phone's full resolution, and Sharp at 75%, so Sharp looks like the old Max.",
+        "Lighter 3D drawing, so the extra pixels cost less.",
+        "Fixed the whole screen blinking at Sharp graphics on some phones.",
+        "Fixed the lamps and string lights sometimes not glowing."
+      ]
+    },
+    {
+      "v": "1.5.1",
+      "date": "2026-12-24",
+      "notes": [
+        "In the storm, a winner on the ball cam now cracks the thunder right as you hit it."
       ]
     },
     {
