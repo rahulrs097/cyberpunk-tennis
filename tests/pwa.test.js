@@ -200,3 +200,14 @@ test('the announcer has a voice clip for every achievement name', () => {
     assert.ok(fs.existsSync(path.join(root, f)), `${n}: ${f} is missing`);
   }
 });
+
+test('the umpire has every line main.js can ask for', () => {
+  const main = read('js/main.js');
+  const keys = new Set([...main.matchAll(/umpUrl\('([a-z-]+)'\)/g)].map((x) => x[1]));
+  for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) if (!(a === b && (a === 0 || a === 3))) keys.add(`s-${a}-${b}`);
+  for (let i = 0; i <= 20; i++) keys.add(`n-${i}`);
+  for (let i = 1; i <= 12; i++) keys.add(`all-${i}`);
+  for (const c of ['octopus', 'philosopher']) for (const pre of ['adv', 'game', 'set', 'match', 'name']) keys.add(`${pre}-${c}`);
+  for (const k of ['game', 'set', 'match']) keys.add(k);
+  for (const k of keys) assert.ok(fs.existsSync(path.join(root, `sound/voice/umpire/${k}.mp3`)), `umpire line ${k} is missing`);
+});
