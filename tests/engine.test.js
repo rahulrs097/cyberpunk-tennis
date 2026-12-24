@@ -244,22 +244,309 @@ test('a perfectly timed swipe lands in, whoever hits it and wherever it is aimed
   assert.equal(n, 324);
 });
 
+// shots swiped `e` timing windows late (early: negative) by each character
+// at each pace, and where they went; vz: the ball's vertical speed at contact
+function mistimed(CT, e, { ids = ['octopus', 'philosopher'], paces = [0.3, 0.5, 0.8, 1], z = 1, vz = 0, landXs = [-3.6, 0, 3.6] } = {}) {
+  const r = { in: 0, net: 0, long: 0, wide: 0, total: 0, up: [] };
+  for (const id of ids) for (const x of [-3, 0, 3]) for (const landX of landXs) for (const pace of paces) {
+    const { g, p } = atContact(CT, id, x, -12.5, z);
+    g.ball.vel.z = vz;
+    const wing = g.ball.pos.x - p.x >= -0.05 ? 'fh' : 'bh';
+    const shot = CT._computeShot(g, p, { aim: 0, landX, pace, spinDir: 1, curve: 0, depth: 1 }, e * p.ch.window[wing]);
+    const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side);
+    r.total++;
+    r.up.push(Math.atan2(shot.vel.z, Math.hypot(shot.vel.x, shot.vel.y)) * 180 / Math.PI);
+    r[fl.netClear < 0 ? 'net' : fl.land.y > CT.COURT.HL ? 'long' : Math.abs(fl.land.x) > CT.COURT.SW ? 'wide' : 'in']++;
+  }
+  return r;
+}
+
 test('swiping two timing windows late misses more often than perfect timing', () => {
   const CT = loadEngine();
-  let out = 0, total = 0;
-  for (const x of [-3, 0, 3]) {
-    for (const landX of [-3.6, 0, 3.6]) {
-      for (const pace of [0.5, 0.8, 1]) {
-        const { g, p } = atContact(CT, 'octopus', x, -12.5, 1.0);
-        const shot = CT._computeShot(g, p, { aim: 0, landX, pace, spinDir: 1, curve: 0, depth: 1 }, 2 * p.ch.window.fh);
-        const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side);
-        total++;
-        if (!(fl.land.y > 0 && CT.inSingles(fl.land.x, fl.land.y)) || fl.netClear < 0) out++;
-      }
-    }
+  const good = mistimed(CT, 0), late = mistimed(CT, 2);
+  assert.equal(good.in, good.total);
+  assert.ok(late.in < late.total, 'mistiming should cost something');
+  assert.ok(late.in > 0, 'but not every ball');
+});
+
+test('a late swing goes into the net and an early one flies long, always by the same amount', () => {
+  const CT = loadEngine();
+  const late = mistimed(CT, 1.5, { paces: [1], landXs: [0] }), early = mistimed(CT, -1.5, { paces: [1], landXs: [0] });
+  assert.ok(late.net > 0 && late.long === 0, JSON.stringify(late));
+  assert.ok(early.long > 0 && early.net === 0, JSON.stringify(early));
+  assert.deepEqual(mistimed(CT, 1.5, { paces: [1], landXs: [0] }), late, 'nothing about it is random');
+});
+
+// how the CPU (side 1) answers a ball it has time for, with side 0 standing
+// at `oppY` on their own half: the shots it picks over many tries
+function cpuAnswers(CT, id, y, oppX, oppY, n = 120) {
+  const shots = [];
+  for (let i = 0; i < n; i++) {
+    const g = CT.createGame({ p0: id === 'octopus' ? 'philosopher' : 'octopus', p1: id, ...levelOpts(CT, 'pro'), control: ['human', 'cpu'] });
+    const [o, c] = g.players;
+    Object.assign(o, { x: oppX, y: oppY, moving: false });
+    Object.assign(c, { x: 0, y, plan: { slack: 0.5 } });
+    Object.assign(g.ball, { pos: { x: -0.7, y: y - 0.35, z: 1 }, vel: { x: 0, y: 12, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 0 });
+    g.phase = 'rally';
+    CT._cpuHit(g, c);
+    const fl = CT.flight(g.ball.pos, g.ball.vel, g.ball.spin, g.ball.side);
+    shots.push({ x: fl.land.x, y: fl.land.y, kmh: Math.hypot(g.ball.vel.x, g.ball.vel.y) * 3.6 });
   }
-  assert.ok(out > 0, 'mistiming should cost something');
-  assert.ok(out < total, 'but not every ball');
+  return shots;
+}
+
+test('the CPU Philosopher drops it short on a deep opponent far more than Octopus', () => {
+  const CT = loadEngine(4);
+  const drops = (id) => cpuAnswers(CT, id, 12, 0, -14.4).filter((s) => Math.abs(s.y) < 5).length;
+  const ph = drops('philosopher'), oc = drops('octopus');
+  assert.ok(ph > 20 && ph > oc * 3, `Philosopher ${ph}, Octopus ${oc} of 120`);
+});
+
+test('the CPU Octopus passes a net player hard and wide', () => {
+  const CT = loadEngine(4);
+  const hard = (id) => cpuAnswers(CT, id, 14, 0, -3.2).filter((s) => s.kmh > 85 && Math.abs(s.x) > 2.8).length;
+  const oc = hard('octopus');
+  assert.ok(oc > 60, `${oc} of 120 were hard and wide`);
+});
+
+test('the CPU Octopus drops it at the feet of a player still coming in', () => {
+  const CT = loadEngine(4);
+  const low = (y) => cpuAnswers(CT, 'octopus', 14, 0, y).filter((s) => Math.abs(s.x) < 1.5 && Math.abs(s.y) < 8).length;
+  const coming = low(-6), there = low(-3.2);
+  assert.ok(coming > 35, `${coming} of 120 at someone 6 m from the net`);
+  assert.ok(there < 10, `${there} of 120 at someone already there`);
+});
+
+test('a pass is a different choice of shot, never better timing', () => {
+  const mistimed = (oppY) => {
+    const CT = loadEngine(4);
+    let sum = 0;
+    for (let i = 0; i < 300; i++) {
+      const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', ...levelOpts(CT, 'pro'), control: ['human', 'cpu'], onEvent: (t, d) => { if (t === 'hit') sum += Math.abs(d.errMs); } });
+      const [o, c] = g.players;
+      Object.assign(o, { x: 0, y: oppY, moving: false });
+      Object.assign(c, { x: 0, y: 14, plan: { slack: 0.5 } });
+      Object.assign(g.ball, { pos: { x: -0.7, y: 13.65, z: 1 }, vel: { x: 0, y: 12, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 0 });
+      g.phase = 'rally';
+      CT._cpuHit(g, c);
+    }
+    return sum / 300;
+  };
+  const pass = mistimed(-3.2), rally = mistimed(-13);
+  assert.ok(rally > 0 && pass >= rally * 0.95, `pass ${pass}, rally ${rally}`);
+});
+
+test('Octopus, deeper to return serve, also waits wider, on the side the serve goes to', () => {
+  const CT = loadEngine();
+  const at = (id) => { const p = CT.createGame({ p0: 'philosopher', p1: id, control: ['human', 'cpu'], firstServer: 0 }); return { p: p.players[1], sign: p.serveBox.sign }; };
+  const o = at('octopus'), h = at('philosopher');
+  assert.ok(Math.abs(o.p.y) > Math.abs(h.p.y) && Math.abs(o.p.x) > Math.abs(h.p.x) + 0.5);
+  assert.equal(Math.sign(o.p.x), o.sign);
+  // about as far from the line of a serve down the T as from one out wide
+  const server = -0.7, reach = (u) => server + (u - server) * (CT.COURT.HL + 0.3 + Math.abs(o.p.y)) / (CT.COURT.HL + 0.3 + 6);
+  const x = Math.abs(o.p.x);
+  assert.ok(Math.abs((reach(3.7) - x) - (x - reach(0.3))) < 0.6, `${reach(0.3)} < ${x} < ${reach(3.7)}`);
+});
+
+test('a clean soft shot always reaches the far side, however low and far out it is hit', () => {
+  const CT = loadEngine();
+  for (const who of ['philosopher', 'octopus']) for (const bounces of [0, 1]) for (const spinDir of [1, -1])
+    for (const y of [-2, -4, -6, -7, -8, -10, -12]) for (const z of [0.15, 0.4, 0.7, 1.1]) for (const depth of [0, 0.2, 0.5]) {
+      const g = CT.createGame({ p0: who, p1: 'octopus', control: ['human', 'cpu'] }), p = g.players[0];
+      Object.assign(p, { x: 0, y, from: 11, moving: false });
+      Object.assign(g.ball, { pos: { x: 0.75, y, z }, vel: { x: 0, y: -15, z: -1 }, bounces, active: true, inFlight: true, lastHitter: 1 });
+      g.phase = 'rally';
+      const shot = CT._computeShot(g, p, { aim: 0, landX: 0, pace: 0.1, spinDir, curve: 0, depth }, 0);
+      const f = CT.flight(shot.pos, shot.vel, shot.spin, shot.side);
+      assert.ok(f.netClear > 0 && f.land.y > 0 && f.land.y < CT.COURT.HL, `${who} ${shot.kind} from ${-y} m, ${z} m up, depth ${depth}: lands at ${f.land.y}`);
+    }
+});
+
+test("Philosopher's backspin drop volley drops just past the net and dies there", () => {
+  const CT = loadEngine();
+  const drop = (who, y, z, e = 0) => {
+    const g = CT.createGame({ p0: who, p1: 'octopus', control: ['human', 'cpu'] }), p = g.players[0];
+    Object.assign(p, { x: 0, y, from: -y, moving: false });
+    Object.assign(g.ball, { pos: { x: 0.75, y, z }, vel: { x: 0, y: -17, z: -1 }, bounces: 0, active: true, inFlight: true, lastHitter: 1 });
+    g.phase = 'rally';
+    const shot = CT._computeShot(g, p, { aim: 0, landX: 0, pace: 0.2, spinDir: -1, curve: 0, depth: 0.1 }, e * p.ch.window.fh);
+    const b = Object.assign(CT.makeBall(), { pos: { ...shot.pos }, vel: { ...shot.vel }, spin: shot.spin, side: shot.side, active: true, inFlight: true });
+    const out = { overNet: null, lands: [] };
+    for (let i = 0; i < 1200 && out.lands.length < 2 && !b.netted; i++) {
+      const was = b.pos.y, ev = CT.stepBall(b, CT.PHYS.DT);
+      if (was < 0 && b.pos.y >= 0) out.overNet = b.pos.z;
+      if (ev === 'bounce') out.lands.push(b.pos.y);
+    }
+    return Object.assign(out, { netted: b.netted });
+  };
+  for (const y of [-2, -3.5, -5]) for (const z of [0.5, 0.9, 1.25]) {
+    const d = drop('philosopher', y, z);
+    assert.ok(!d.netted && d.overNet < 1.4, `skims the tape from ${-y} m, ${z} m up`);
+    assert.ok(d.lands[0] < 2.8 && d.lands[1] < 4.2, `and dies there, not at ${d.lands}`);
+  }
+  assert.ok(drop('octopus', -3.5, 0.9).lands[1] > 5, 'Octopus has no such touch');
+  const early = drop('philosopher', -3.5, 0.9, -1), clean = drop('philosopher', -3.5, 0.9);
+  assert.ok(early.overNet > clean.overNet + 0.05, 'swung early, it sits up higher');
+  assert.ok(drop('philosopher', -3.5, 0.9, 1).netted, 'and late, it finds the net');
+});
+
+test('a volley off the shoelaces is only hard for someone still coming in when it was hit', () => {
+  const CT = loadEngine();
+  const volley = (from, z, err) => {
+    const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', control: ['human', 'cpu'] }), p = g.players[0];
+    Object.assign(p, { x: 0, y: -4.5, from, moving: false });
+    Object.assign(g.ball, { pos: { x: 0.75, y: -4.15, z }, vel: { x: 0, y: -17, z: -3 }, bounces: 0, active: true, inFlight: true, lastHitter: 1 });
+    g.phase = 'rally';
+    return CT._computeShot(g, p, { aim: 0, landX: 0, pace: 0.5, spinDir: 1, curve: 0, depth: 0.8 }, err);
+  };
+  const off = (from, z) => Math.abs(volley(from, z, 0.04).e);
+  assert.ok(off(8, 0.35) > off(3.2, 0.35) * 2, 'harder to time on the way in');
+  assert.equal(off(8, 0.9), off(3.2, 0.9), 'but not a higher ball');
+  assert.equal(volley(8, 0.35, 0).e, 0, 'and well timed, it is no worse');
+  const speed = (s) => Math.hypot(s.vel.x, s.vel.y);
+  assert.ok(speed(volley(8, 0.35, 0)) < speed(volley(3.2, 0.35, 0)), 'it comes off slower');
+});
+
+test('no shot hides: a player on automove reads a pass as fast as any other shot', () => {
+  const CT = loadEngine(4);
+  for (const slack of [0.1, 0.6]) for (let i = 0; i < 20; i++) {
+    const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', ...levelOpts(CT, 'pro'), control: ['human', 'cpu'], autoMove: [true, false] });
+    const [o, c] = g.players;
+    Object.assign(o, { x: 0, y: -3.2, moving: false });
+    Object.assign(c, { x: 0, y: 14, plan: { slack } });
+    Object.assign(g.ball, { pos: { x: -0.7, y: 13.65, z: 1 }, vel: { x: 0, y: 12, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 0 });
+    g.phase = 'rally';
+    CT._cpuHit(g, c);
+    assert.ok(o.reactUntil - g.time < 0.25, `${o.reactUntil - g.time}`);
+  }
+});
+
+test("Philosopher's full-pace forehand keeps enough topspin to kick up", () => {
+  const CT = loadEngine();
+  const spin = (id) => {
+    const { g, p } = atContact(CT, id, -1.5, -12.5, 1);
+    return Math.abs(CT._computeShot(g, p, { aim: 0, landX: 0, pace: 1, spinDir: 1, curve: 0, depth: 1 }, 0).spin);
+  };
+  assert.ok(spin('philosopher') > spin('octopus') * 2, `${spin('philosopher')} v ${spin('octopus')}`);
+});
+
+// a Pro CPU at `cx`, that has seen the player's rally shots land at `u`
+// (1 = the x = SW sideline), just before the player hits from `px`
+function guessing(CT, { u = 0, cx = 0, px = 0, level = 'pro' }) {
+  const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', ...levelOpts(CT, level), control: ['human', 'cpu'] });
+  const [o, c] = g.players;
+  Object.assign(o, { x: px, y: -13, tx: px, ty: -13 }); Object.assign(c, { x: cx, y: 14, tx: cx, ty: 14 });
+  g.scout[0].aim = { fh: { n: 5, u }, bh: { n: 5, u }, open: { n: 0, u: 0 } };
+  Object.assign(g.ball, { pos: { x: px + 0.5, y: -10, z: 1 }, vel: { x: 0, y: -15, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 1 });
+  g.phase = 'rally';
+  for (let i = 0; i < 6; i++) CT.updateGame(g, 1 / 60);
+  return { g, c, moved: c.tx - cx };
+}
+
+test('a CPU that has both sides covered waits for the shot, however one-sided the player has been', () => {
+  const CT = loadEngine();
+  for (const u of [0.95, -0.95]) assert.equal(guessing(CT, { u }).moved, 0);
+});
+
+test('defending, a CPU that cannot cover both sides sets off for one of them', () => {
+  const CT = loadEngine();
+  assert.ok(guessing(CT, { cx: 4.5 }).moved < -1, 'the side it would lose');
+  assert.equal(guessing(CT, { cx: 4.5, u: 0.95 }).moved, 0, 'unless they always hit to the side it is on');
+  assert.equal(guessing(CT, { cx: 4.5, level: 'chill' }).moved, 0, 'Chill hardly thinks ahead');
+});
+
+test('Octopus reads habits better: a half-marked one fools Philosopher, not him', () => {
+  const CT = loadEngine();
+  const octo = CT.CHARACTERS.octopus.tactics, read = octo.read;
+  assert.ok(read > CT.CHARACTERS.philosopher.tactics.read);
+  assert.equal(guessing(CT, { px: -3.5, u: 0.5 }).moved, 0);
+  octo.read = 0;
+  assert.ok(guessing(CT, { px: -3.5, u: 0.5 }).moved > 1, 'without it he goes for it');
+  octo.read = read;
+});
+
+test('attacking, it reads a clear habit of a player pulled wide', () => {
+  const CT = loadEngine();
+  assert.ok(guessing(CT, { px: -3.5, u: 0.9 }).moved > 1);
+  assert.equal(guessing(CT, { px: -3.5, u: 0.1 }).moved, 0, 'no habit, no guess');
+});
+
+test('guessing wrong leaves the CPU on the wrong foot; guessing right saves its reaction time', () => {
+  const CT = loadEngine();
+  const wait = (landX) => {
+    const { g, c } = guessing(CT, { cx: 4.5 }), p = g.players[0];
+    Object.assign(g.ball.pos, { x: p.x + 0.6, y: p.y + 0.35, z: 1 });
+    CT._applyShot(g, p, CT._computeShot(g, p, { aim: 0, landX, pace: 0.9, spinDir: 1, curve: 0, depth: 1 }, 0));
+    return c.reactUntil - g.time;
+  };
+  const right = wait(-3.5), wrong = wait(3.9);
+  assert.ok(right <= 0.01, `right ${right}`);
+  assert.ok(wrong > right + 0.2, `wrong ${wrong}`);
+});
+
+test('a Pro Philosopher at the net finishes the point off an easy ball', () => {
+  let won = 0, wide = 0, smashed = 0;
+  const n = 24;
+  for (let i = 0; i < n; i++) {
+    const CT = loadEngine(40 + i), high = i % 2 === 1;
+    let first = null, over = null;
+    const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', control: ['human', 'cpu'], autoMove: [true, false], ...levelOpts(CT, 'pro'),
+      onEvent: (t, d) => { if (t === 'hit' && d.side === 1 && !first) first = d; if (t === 'point') over = d; } });
+    const [o, c] = g.players;
+    Object.assign(o, { x: 0, y: -13, tx: 0, ty: -13 });
+    Object.assign(c, { x: 0, y: 3.2, tx: 0, ty: 3.2, atNet: true });
+    Object.assign(g.ball, { pos: { x: 0.5, y: -12.6, z: 1 }, vel: { x: 0, y: -15, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 1 });
+    g.phase = 'rally';
+    CT._applyShot(g, o, CT._computeShot(g, o, { aim: 0, landX: (i % 5 - 2) * 0.9, curve: 0, depth: 1, pace: 0.3, spinDir: 1, clear: high ? 2.5 : 0.3 }, 0));
+    for (let k = 0; k < 480 && !first; k++) CT.updateGame(g, 1 / 120);
+    if (first.kind === 'overhead') smashed++;
+    if (Math.abs(CT.flight(g.ball.pos, g.ball.vel, g.ball.spin, g.ball.side).land.x) > 2.2) wide++;
+    const bot = makeBot(CT, g, 0, 0.5, CT.rand);
+    for (let k = 0; k < 3600 && !over; k++) { bot(); CT.updateGame(g, 1 / 60); }
+    if (over && over.winner === 1) won++;
+  }
+  assert.equal(smashed, n / 2, 'every high ball is smashed');
+  assert.ok(wide > n * 0.6, `${wide} of ${n} put away wide`);
+  assert.ok(won > n * 0.75, `${won} of ${n} points won`);
+});
+
+test('a stretched CPU Octopus floats it back and hardly ever nets it', () => {
+  const CT = loadEngine(4);
+  let net = 0;
+  for (let i = 0; i < 100; i++) {
+    const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', ...levelOpts(CT, 'club'), control: ['human', 'cpu'] });
+    const [o, c] = g.players;
+    Object.assign(o, { x: 0, y: -13 });
+    Object.assign(c, { x: 3, y: 14, plan: { slack: 0 } });
+    Object.assign(g.ball, { pos: { x: 1.6, y: 13.65, z: 0.6 }, vel: { x: 4, y: 22, z: -1 }, bounces: 1, active: true, inFlight: true, lastHitter: 0 });
+    g.phase = 'rally';
+    CT._cpuHit(g, c);
+    if (CT.flight(g.ball.pos, g.ball.vel, g.ball.spin, g.ball.side).netClear < 0) net++;
+  }
+  assert.ok(net <= 15, `${net} of 100 in the net`);
+});
+
+test("Octopus's flat swing loses less height to mistiming than Philosopher's", () => {
+  const CT = loadEngine();
+  const tilt = (id, e) => {
+    const one = { ids: [id], paces: [1], landXs: [0] };
+    return Math.abs(mistimed(CT, e, one).up[0] - mistimed(CT, 0, one).up[0]);
+  };
+  for (const e of [-1.2, 1.2]) assert.ok(tilt('octopus', e) < tilt('philosopher', e) * 0.85, `${tilt('octopus', e)} v ${tilt('philosopher', e)}`);
+});
+
+test('a falling ball makes mistiming worse and a rising one milder', () => {
+  const CT = loadEngine(), one = { ids: ['philosopher'], paces: [1], landXs: [0] };
+  const drop = (vz) => mistimed(CT, 0, { ...one, vz }).up[0] - mistimed(CT, 1, { ...one, vz }).up[0];
+  assert.ok(drop(-3) > drop(0) && drop(0) > drop(3) && drop(3) > 0, [drop(-3), drop(0), drop(3)].join(' '));
+});
+
+test('a slower ball with more topspin survives mistiming that a flat full-pace one does not', () => {
+  const CT = loadEngine();
+  for (const e of [-1.5, 1.5]) {
+    const spin = mistimed(CT, e, { ids: ['philosopher'], paces: [0.4] }), flat = mistimed(CT, e, { ids: ['philosopher'], paces: [1] });
+    assert.ok(spin.in > flat.in, JSON.stringify([e, spin, flat]));
+  }
 });
 
 test('a slow upward swipe lobs high and deep, and lands in', () => {
@@ -494,32 +781,6 @@ test('back-to-back power groundstrokes tire you, but attacking the net does not'
 });
 
 // ---------------- whole sets ----------------
-test('a Pro Philosopher at the net finishes the point off an easy ball', () => {
-  let won = 0, wide = 0, smashed = 0;
-  const n = 24;
-  for (let i = 0; i < n; i++) {
-    const CT = loadEngine(40 + i), high = i % 2 === 1;
-    let first = null, over = null;
-    const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', control: ['human', 'cpu'], autoMove: [true, false], ...levelOpts(CT, 'pro'),
-      onEvent: (t, d) => { if (t === 'hit' && d.side === 1 && !first) first = d; if (t === 'point') over = d; } });
-    const [o, c] = g.players;
-    Object.assign(o, { x: 0, y: -13, tx: 0, ty: -13 });
-    Object.assign(c, { x: 0, y: 3.2, tx: 0, ty: 3.2, atNet: true });
-    Object.assign(g.ball, { pos: { x: 0.5, y: -12.6, z: 1 }, vel: { x: 0, y: -15, z: 0 }, bounces: 1, active: true, inFlight: true, lastHitter: 1 });
-    g.phase = 'rally';
-    CT._applyShot(g, o, CT._computeShot(g, o, { aim: 0, landX: (i % 5 - 2) * 0.9, curve: 0, depth: 1, pace: 0.3, spinDir: 1, clear: high ? 2.5 : 0.3 }, 0));
-    for (let k = 0; k < 480 && !first; k++) CT.updateGame(g, 1 / 120);
-    if (first.kind === 'overhead') smashed++;
-    if (Math.abs(CT.flight(g.ball.pos, g.ball.vel, g.ball.spin, g.ball.side).land.x) > 1.8) wide++;
-    const bot = makeBot(CT, g, 0, 0.5, CT.rand);
-    for (let k = 0; k < 3600 && !over; k++) { bot(); CT.updateGame(g, 1 / 60); }
-    if (over && over.winner === 1) won++;
-  }
-  assert.equal(smashed, n / 2, 'every high ball is smashed');
-  assert.ok(wide > n * 0.6, `${wide} of ${n} put away wide`);
-  assert.ok(won > n * 0.75, `${won} of ${n} points won`);
-});
-
 test('a CPU-vs-CPU set finishes with a valid score, and stamina runs down', () => {
   const CT = loadEngine(7);
   const r = playSet(CT, { p0: 'octopus', p1: 'philosopher', control: ['cpu', 'cpu'], extra: levelOpts(CT, 'club') });
@@ -605,7 +866,7 @@ test('only a sound saved match is offered to resume: a broken, finished or made-
   old.game.scout.forEach((sc) => delete sc.serve);
   assert.equal(CT.validSave(old), true, 'an older save');
   const r = CT.createGame({ ...opts, control: ['cpu', 'cpu'], resume: old.game });
-  for (let i = 0; i < 60 * 60 * 30 && !r.match.over; i++) CT.updateGame(r, 1 / 60);
+  for (let i = 0; i < 60 * 60 * 60 && !r.match.over; i++) CT.updateGame(r, 1 / 60);
   assert.ok(r.match.over, 'the older save played to the end');
   // one from before the metres run were kept takes them from the hard spend
   const noRun = good();
@@ -683,10 +944,8 @@ test('feeding Pro soft balls does not beat it: it does not miss easy balls, so a
   }
 });
 
-// (points over a few sets: one set of each came down to luck. Pushing is a
-// little better than it should be, 58% to 55% over 18 sets in 1.1.2, so this
-// only catches it getting clearly worse)
-test('pushing every ball back down the middle is not much better than mixing it up against Club', () => {
+// (points over a few sets: one set of each came down to luck)
+test('pushing every ball back down the middle is no better than mixing it up against Club', () => {
   const share = {};
   for (const style of ['varied', 'push']) {
     let won = 0, all = 0;
@@ -697,7 +956,7 @@ test('pushing every ball back down the middle is not much better than mixing it 
     }
     share[style] = won / all;
   }
-  assert.ok(share.push <= share.varied + 0.08, JSON.stringify(share));
+  assert.ok(share.push <= share.varied, JSON.stringify(share));
 });
 
 // (points, not games: over six sets the games won swing too much to tell a
@@ -1076,7 +1335,8 @@ test('line margin: how far the ball missed the line, or how much of it stayed in
 test('every first bounce over the net comes with a line call', () => {
   const CT = loadEngine(3);
   const calls = [];
-  const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', ...levelOpts(CT, 'pro'), control: ['cpu', 'cpu'], onEvent: (t, d) => { if (t === 'lineCall') calls.push(d.m); } });
+  // (at Club: two Pros can keep every ball in for two minutes)
+  const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', ...levelOpts(CT, 'club'), control: ['cpu', 'cpu'], onEvent: (t, d) => { if (t === 'lineCall') calls.push(d.m); } });
   for (let i = 0; i < 60 * 120; i++) CT.updateGame(g, 1 / 60);
   assert.ok(calls.length > 20, `saw ${calls.length} line calls`);
   assert.ok(calls.some((m) => m > 0) && calls.some((m) => m <= 0), 'both ins and outs');

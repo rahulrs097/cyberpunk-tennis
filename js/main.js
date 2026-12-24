@@ -170,7 +170,7 @@
       intro: 'Tap to toss the ball, then swipe up when it tops out', pass: (d) => d.ok, swipe: 'up' },
     { title: 'Forehand', wing: 'fh', need: 3, hint: 'Swipe up as the ring around the ball closes',
       intro: 'Swipe up as the ring around the ball closes', pass: (d) => d.ok, swipe: 'up' },
-    { title: 'Backhand', wing: 'bh', need: 2, hint: 'Same swipe on your left side. Late backhands drift left',
+    { title: 'Backhand', wing: 'bh', need: 2, hint: 'Same swipe on your left side. Late goes low, early goes long',
       intro: 'Now on your backhand side', pass: (d) => d.ok, swipe: 'up' },
     // (automove is off for this one, and the ball goes out of reach)
     { title: 'Move', wing: 'mix', far: true, move: true, need: 2, hint: 'Tap the court where the ball is going to run there, then swipe',

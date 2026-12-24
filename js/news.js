@@ -2,8 +2,17 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.2.1";
+  CT.VERSION = "1.3.0";
   CT.NEWS = [
+    {
+      "v": "1.3.0",
+      "date": "2026-12-22",
+      "notes": [
+        "Rebalanced shots: swing early and they go long, late and they hit the net.",
+        "Smarter CPU opponents, with more variety in how they play.",
+        "Better play at the net."
+      ]
+    },
     {
       "v": "1.2.1",
       "date": "2026-12-22",

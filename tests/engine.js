@@ -52,12 +52,12 @@ function levelOpts(CT, level) {
 // A scripted player on `side`. skill = timing spread in timing windows
 // (0.4 = skilled, 0.7 = average). Moves with automove and aims away from
 // the opponent, like a person would. A style plays one shot on every rally
-// ball: 'moonball', 'push', 'power' or 'short'. 'sameserve' serves the
+// ball: 'moonball', 'push', 'power', 'corner', 'setup' or 'short'. 'sameserve' serves the
 // same serve every time and rallies normally.
 function makeBot(CT, g, side, skill, rnd, style) {
   const gauss = () => { let u = 0; for (let i = 0; i < 6; i++) u += rnd(); return (u - 3) / Math.sqrt(0.5); };
   const p = g.players[side], opp = g.players[1 - side];
-  let plan = null, lastHit = -2;
+  let plan = null, lastHit = -2, setups = 0;
   return function tick() {
     if (g.phase === 'preServe' && g.server === side && g.phaseWall > 0.8) { CT.requestToss(g, side); plan = null; return; }
     if (g.phase === 'toss' && g.server === side) {
@@ -90,6 +90,10 @@ function makeBot(CT, g, side, skill, rnd, style) {
       if (style === 'push') plan.input = { aim: 0, landX: 0, pace: 0.3, spinDir: 1, curve: 0, depth: 1 };
       // basher: every rally ball at full pace into the open court
       if (style === 'power') plan.input = { aim: 0, landX: away * edge * 0.8, pace: 1, spinDir: 1, curve: 0, depth: 1 };
+      // every rally ball at full pace into the same corner
+      if (style === 'corner') plan.input = { aim: 0, landX: edge * 0.8, pace: 1, spinDir: 1, curve: 0, depth: 1 };
+      // three into the same corner, then one into the other
+      if (style === 'setup') plan.input = { aim: 0, landX: (setups++ % 4 === 3 ? -1 : 1) * edge * 0.8, pace: 0.9, spinDir: 1, curve: 0, depth: 1 };
       // every rally ball short into the open court
       if (style === 'short') plan.input = { aim: 0, landX: away * edge * 0.8, pace: 0.4, spinDir: 1, curve: 0, depth: 0.4 };
     }
