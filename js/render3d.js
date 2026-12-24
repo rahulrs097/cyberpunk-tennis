@@ -50,6 +50,12 @@ const PLAIN = /[?&]3d=plain\b/.test(location.search);
 // The baked rooftop (made in Blender: art/rooftop-bake/). Its light is in
 // the textures, so it needs no live lights.
 const BAKED = 'models/rooftop/';
+// The festoon lights strung between the far lamp posts (tools/rooftop-bake/
+// bake.py: 6 m up at y 16.6, sagging to 5.2 m). An online guest's chase
+// camera stands right among them, where the bulbs filled the view as big
+// white blobs, so for a guest they are left out (the posts and their end
+// bulbs stay).
+const FESTOON = { on: { value: 0 }, box: new THREE.Box3(V(-7.55, 16.9, 4.95), V(7.55, 16.3, 6.25)) };
 // the longest the view waits for its files before showing what it has (ms)
 const LOAD_WAIT = 12000;
 // the ground picture's extent in game metres (bake.py GX0.. GY1)
@@ -262,6 +268,7 @@ export function create3d(r, R) {
       if (levelKey !== key(r)) self.resize(r);
       setCamera(cam, r);
       const f = human === 1 ? -1 : 1;
+      FESTOON.on.value = f < 0 ? 1 : 0;
       board.update(r, f);
       for (const p of g.players) players[p.side].update(r, g, p, r.view === 'first' && p.side === human, cam, p.side !== human);
       ball.update(r, g, cam);
@@ -584,14 +591,26 @@ function buildLampGlows(scene, LAMPS) {
 // so the bloom catches them.
 // detail = { map, repeat: [u, v], amount }: a tiling grain multiplied over the
 // bake, so a smooth bake reads as rough concrete close up instead of glass
-function bakedMaterial(map, gain = 1.0, hot = 3, detail = null) {
+// cut = { on, box }: while on.value is 1, nothing inside box (a THREE.Box3)
+// is drawn (the festoon over the far baseline, for an online guest: FESTOON)
+function bakedMaterial(map, gain = 1.0, hot = 3, detail = null, cut = null) {
   const m = new THREE.MeshBasicMaterial({ map });
   // (three.js shares one shader between materials whose onBeforeCompile reads
   // the same, whatever numbers it closes over: on some loads the props were
   // drawn with the ground's, and their lamps and bulbs didn't glow)
-  m.customProgramCacheKey = () => `baked ${gain} ${hot} ${detail ? [detail.repeat, detail.amount, detail.desat] : ''}`;
+  m.customProgramCacheKey = () => `baked ${gain} ${hot} ${cut ? 'cut' : ''} ${detail ? [detail.repeat, detail.amount, detail.desat] : ''}`;
   m.onBeforeCompile = (sh) => {
     let head = `#define BAKE_GAIN ${gain.toFixed(2)}\n#define BAKE_HOT ${hot.toFixed(2)}\n`;
+    if (cut) {
+      sh.uniforms.cutOn = cut.on;
+      sh.uniforms.cutMin = { value: cut.box.min };
+      sh.uniforms.cutMax = { value: cut.box.max };
+      head += `uniform float cutOn;\nuniform vec3 cutMin, cutMax;\nvarying vec3 vCutAt;\n`;
+      sh.vertexShader = `varying vec3 vCutAt;\n` + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      vCutAt = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+      sh.fragmentShader = sh.fragmentShader.replace('void main() {', `void main() {
+      if (cutOn > 0.5 && all(greaterThan(vCutAt, cutMin)) && all(lessThan(vCutAt, cutMax))) discard;`);
+    }
     let grain = '';
     if (detail) {
       sh.uniforms.detailMap = { value: detail.map };
@@ -659,7 +678,7 @@ async function loadBaked(scene, small, R) {
   const dark = new THREE.MeshBasicMaterial({ color: 0x07070b });
   const side = 45 + G.x0, beyond = new THREE.Group();
   for (const x of [-45 + side / 2, 45 - side / 2]) beyond.add(flat(new THREE.PlaneGeometry(side, G.y1 - G.y0), dark, x, (G.y0 + G.y1) / 2, 0));
-  const mat = bakedMaterial(atlas);
+  const mat = bakedMaterial(atlas, 1.0, 3, null, { on: FESTOON.on, box: FESTOON.box });
   gltf.scene.traverse((o) => { if (o.isMesh) o.material = mat; });
   // the ground is the dearest thing to draw, so it comes after all that
   // stands in front of it, and only what shows of it is worked out

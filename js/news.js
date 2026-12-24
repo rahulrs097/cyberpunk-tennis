@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.7.0";
+  CT.VERSION = "1.7.1";
   CT.NEWS = [
+    {
+      "v": "1.7.1",
+      "date": "2026-12-24",
+      "notes": [
+        "Fixed big white blobs blocking the view when playing online from the far end of a 3D court."
+      ]
+    },
     {
       "v": "1.7.0",
       "date": "2026-12-24",
