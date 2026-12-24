@@ -23,12 +23,18 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
-## 1.7.0 - 2026-12-24
+## 1.8.0 - 2026-12-24
 
 - An announcer now calls out each achievement as it goes up on the billboard.
 - The announcer is also the umpire: it calls outs, faults and the score after each point.
 - Thunder drops under the announcer so you can always hear it.
-- Turn the announcer off in Settings > Audio. It stays quiet in Zen.
+- Turn the announcer off in Settings > Audio. It stays quiet in the Zen style.
+
+## 1.7.0 - 2026-12-24
+
+- Settings has a Style choice: Cyberpunk, or Zen for a clear screen and calm music.
+- Hints, the scoreboard and the timing circle each have their own switch.
+- Music can be Cyberpunk, Zen or off.
 
 ## 1.6.0 - 2026-12-24
 
