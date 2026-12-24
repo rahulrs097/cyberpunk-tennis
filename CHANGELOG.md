@@ -23,9 +23,13 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
-## 1.4.1 - 2026-12-24
+## 1.5.1 - 2026-12-24
 
 - Fixed the whole screen blinking at Sharp graphics on some phones.
+
+## 1.5.0 - 2026-12-24
+
+- Golden Set is now its own trophy for any set won without dropping a point, with new Golden Tiebreak and Golden Match trophies for the other formats.
 
 ## 1.4.0 - 2026-12-24
 

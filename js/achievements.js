@@ -49,7 +49,9 @@
     { id: 'limit', name: 'Pushed to the Limit', desc: 'Win a one-set match without a single winner or ace', pro: true, fmt: 'set' },
     { id: 'limitTb', name: 'Pushed to the Limit', desc: 'Win a tiebreak match without a single winner or ace', pro: true, fmt: 'tb' },
     { id: 'limitBo3', name: 'Pushed to the Limit', desc: 'Win a best-of-3 match without a single winner or ace', pro: true, fmt: 'bo3' },
-    { id: 'goldenSet', name: 'Golden Set', desc: 'Win a match without losing a single point', pro: true },
+    { id: 'goldenTb', name: 'Golden Tiebreak', desc: 'Win a tiebreak match 7–0', pro: true, fmt: 'tb' },
+    { id: 'goldenSet', name: 'Golden Set', desc: 'Win a set without losing a single point', pro: true },
+    { id: 'goldenMatch', name: 'Golden Match', desc: 'Win a best-of-3 match without losing a single point', pro: true, fmt: 'bo3' },
   ];
   const BY_ID = Object.fromEntries(ACHIEVEMENTS.map((a) => [a.id, a]));
   const RALLY = 20;
@@ -81,7 +83,8 @@
     let aces = 0;                  // aces this game
     let won = [0, 0];              // points each side has in the current game
     let everyGame = true;          // scored at least once in every game so far
-    let lostPoint = false;
+    let lostPoint = false;         // lost a point this match
+    let lostInSet = false;         // lost a point this set
     let maxBehind = 0;
     let savedMP = false;           // won a point that was their match point
     let baked = [false, false];    // won a set 6–0, won a set 6–1 (Pro, this match)
@@ -106,12 +109,14 @@
     let totals = blankTotals();
     if (saved) {
       ({ aces, won, everyGame, lostPoint, maxBehind } = saved);
+      // (a save from before this was kept: only a match without a lost point counts)
+      lostInSet = 'lostInSet' in saved ? !!saved.lostInSet : lostPoint;
       savedMP = !!saved.savedMP;
       if (Array.isArray(saved.baked)) baked = [!!saved.baked[0], !!saved.baked[1]];
       servePts = saved.servePts || 0; unreturned = saved.unreturned || 0;
       if (saved.totals) for (const k in totals) if (typeof saved.totals[k] === 'number') totals[k] = saved.totals[k];
     }
-    const state = () => ({ aces, won: won.slice(), everyGame, lostPoint, maxBehind, savedMP, baked: baked.slice(), servePts, unreturned, totals: { ...totals } });
+    const state = () => ({ aces, won: won.slice(), everyGame, lostPoint, lostInSet, maxBehind, savedMP, baked: baked.slice(), servePts, unreturned, totals: { ...totals } });
     function out(got, stats, best, over) {
       for (const k in stats) if (k in totals) totals[k] += stats[k];
       for (const k in best) if (k in totals) totals[k] = Math.max(totals[k], best[k]);
@@ -159,7 +164,7 @@
       kinds = new Set(); wideShot = false; pressed = false; lastRally = false;
       lobBack = false; oppLob = false; oppHits = 0;
       if (d.shots) best.longestRally = d.shots;
-      if (!mine) lostPoint = true;
+      if (!mine) { lostPoint = true; lostInSet = true; }
       won[d.winner]++;
       totals.played++;
       // the match is over ('set' from a phone from before match formats)
@@ -186,7 +191,10 @@
           got.add(k ? 'breadstick' : 'bagel');
           baked[k] = true;
           if (fmt === 'bo3' && baked[0] && baked[1]) got.add('bakery');
+          // (a golden set is a 6–0 set won without dropping a point)
+          if (!k && !lostInSet) got.add('goldenSet');
         }
+        lostInSet = false;
       }
       if (d.games) maxBehind = Math.max(maxBehind, d.games[opp] - d.games[side]);
       let over = null;
@@ -206,7 +214,9 @@
           // (once a match, however many match points were saved)
           if (savedMP) got.add('saveMP');
           if (everyGame && !tbOnly) got.add(forFmt('noLove', fmt));
-          if (!lostPoint) got.add('goldenSet');
+          // (the one-set and best-of-3 golden sets are counted as sets end)
+          if (!lostPoint && fmt === 'tb') got.add('goldenTb');
+          if (!lostPoint && fmt === 'bo3') got.add('goldenMatch');
           // the fewest points a match can be won with: every game won with
           // exactly four points, and none at all in the games lost (a
           // tiebreak match: seven)

@@ -132,8 +132,8 @@ test('tiebreak matches do not hand out game achievements', () => {
       matchPoint: [false, false], format: 'tb', setLog: m.setLog.map((x) => x.slice()) });
   }
   assert.ok(res.over && res.over.won);
-  for (const id of ['matchTb', 'proChampionTb', 'clinicalTb', 'machineTb', 'goldenSet']) assert.ok(res.earned.includes(id), id);
-  for (const id of ['game', 'loveGame', 'tiebreak', 'noLove', 'clinical', 'bagel', 'match', 'proChampion', 'machine']) assert.ok(!res.earned.includes(id), id);
+  for (const id of ['matchTb', 'proChampionTb', 'clinicalTb', 'machineTb', 'goldenTb']) assert.ok(res.earned.includes(id), id);
+  for (const id of ['game', 'loveGame', 'tiebreak', 'noLove', 'clinical', 'bagel', 'match', 'proChampion', 'machine', 'goldenSet', 'goldenMatch']) assert.ok(!res.earned.includes(id), id);
 });
 
 // Plays a best-of-3 match game by game: `games` lists each game's winner
@@ -162,9 +162,15 @@ test('best of 3: its own versions of the match achievements', () => {
   // winners: two short of a best-of-3 Demolition)
   let r = playBo3(games([0, 12]));
   assert.ok(r.over.won);
-  for (const id of ['matchBo3', 'proChampionBo3', 'clinicalBo3', 'machineBo3', 'noLoveBo3', 'goldenSet']) assert.ok(r.earned.includes(id), id);
-  for (const id of ['match', 'proChampion', 'clinical', 'machine', 'demolition', 'noLove', 'bakery', 'breadstick', 'comebackBo3', 'demolitionBo3']) assert.ok(!r.earned.includes(id), id);
+  for (const id of ['matchBo3', 'proChampionBo3', 'clinicalBo3', 'machineBo3', 'noLoveBo3', 'goldenMatch']) assert.ok(r.earned.includes(id), id);
+  for (const id of ['match', 'proChampion', 'clinical', 'machine', 'demolition', 'noLove', 'bakery', 'breadstick', 'comebackBo3', 'demolitionBo3', 'goldenTb']) assert.ok(!r.earned.includes(id), id);
   assert.equal(r.earned.filter((id) => id === 'bagel').length, 2);
+  // a golden set for each set
+  assert.equal(r.earned.filter((id) => id === 'goldenSet').length, 2);
+  // a golden first set, then a point dropped: one golden set, no golden match
+  r = playBo3(games([0, 6], [1, 1], [0, 6]));
+  assert.equal(r.earned.filter((id) => id === 'goldenSet').length, 1);
+  assert.ok(!r.earned.includes('goldenMatch'));
   // 6-0 then 6-1: the bakery
   r = playBo3(games([0, 6], [1, 1], [0, 6]));
   assert.ok(r.earned.includes('bagel') && r.earned.includes('breadstick') && r.earned.includes('bakery'));
@@ -1389,6 +1395,7 @@ test('match achievements: a golden 6-0 set on Pro earns the lot, and only Pro co
   const CT = loadEngine();
   const pro = trackSeq(CT, holdGames(6)).earned;
   for (const id of ['match', 'proChampion', 'bagel', 'noLove', 'goldenSet']) assert.ok(pro.includes(id), id);
+  assert.ok(!pro.includes('goldenTb') && !pro.includes('goldenMatch'));
   assert.ok(!pro.includes('breadstick') && !pro.includes('tiebreak') && !pro.includes('comeback'));
   const club = trackSeq(CT, holdGames(6), 'club').earned;
   assert.ok(club.includes('match') && club.includes('noLove'));
