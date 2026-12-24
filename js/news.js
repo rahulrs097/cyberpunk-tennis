@@ -2,14 +2,23 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.4.0";
+  CT.VERSION = "1.5.0";
   CT.NEWS = [
     {
-      "v": "1.4.0",
+      "v": "1.5.0",
       "date": "2026-12-24",
       "notes": [
         "An announcer now calls out each achievement as it goes up on the billboard.",
         "Turn the announcer off in Settings > Audio. It stays quiet in Zen."
+      ]
+    },
+    {
+      "v": "1.4.0",
+      "date": "2026-12-24",
+      "notes": [
+        "Lifelike players in the 3D courts, lit by the court's lamps.",
+        "New parked cars, from sports cars to pickups.",
+        "The lamps cast the 3D players' shadows. Auto graphics drops them if your phone needs it."
       ]
     },
     {

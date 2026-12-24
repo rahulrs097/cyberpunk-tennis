@@ -409,7 +409,6 @@
   /* (not used by the chosen theme: greyed out, and says which theme it's for) */
   .seg.toggles button:disabled { opacity: 0.35; }
   .seg.toggles button[data-storm]:disabled::after { content: 'Rain 3D'; }
-  .seg.toggles button[data-models]:disabled::after { content: '3D themes'; }
   /* the pause menu's switches: pills like the front page's level and match */
   .seg.toggles.pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
   .seg.toggles.pills button {
@@ -436,6 +435,7 @@
   .srow small { display: block; margin-top: 2px; font: 400 12px var(--ui); letter-spacing: 0.02em; text-transform: none; color: var(--muted); }
   .srow.choice { cursor: pointer; }
   .srow.choice .seg { display: none; }
+  .srow.choice.na { opacity: 0.45; cursor: default; }
   .pickval { display: flex; align-items: center; }
   .pickval b { min-width: 104px; text-align: center; color: var(--gold); font-weight: 600; letter-spacing: 0.06em; }
   .pickval button { width: 40px; height: 40px; border: 0; background: transparent; color: var(--cyan); font: 600 24px var(--ui); line-height: 1; padding: 0; }
@@ -480,7 +480,11 @@
   .seg.toggles.list button:disabled { opacity: 0.4; }
   .seg.toggles.list button:disabled::after { width: auto; height: auto; background: none; box-shadow: none; font-size: 11px; color: var(--muted); }
   .seg.toggles.list button[data-storm]:disabled::after { content: 'Rain 3D only'; }
-  .seg.toggles.list button[data-models]:disabled::after { content: '3D themes only'; }
+  .seg.toggles.list button[data-shadows]:disabled::after { content: '3D players only'; }
+  /* (Auto graphics decides: says so, and what it chose) */
+  .seg.toggles.list button.by-auto:disabled { opacity: 0.75; }
+  .seg.toggles.list button.by-auto[aria-pressed="true"]::after { content: 'Auto: on'; }
+  .seg.toggles.list button.by-auto[aria-pressed="false"]::after { content: 'Auto: off'; }
   .seg.tabs button { min-height: 44px; font-size: 12px; letter-spacing: 0.02em; padding: 0 2px; min-width: 0; }
   /* five graphics levels: each button only as wide as its word */
   .seg.tabs.gfx { gap: 5px; }
@@ -669,8 +673,9 @@
       </div>
       <div class="seg toggles list">
         <button data-full aria-pressed="true">Full screen</button>
-        <button data-storm aria-pressed="true">Storm<small>Thunder and lightning in Rain 3D</small></button>
         <button data-models aria-pressed="true">3D players<small>Character models in the 3D themes</small></button>
+        <button data-shadows aria-pressed="true">Shadows<small>Lamps cast the players' shadows. Off is faster</small></button>
+        <button data-storm aria-pressed="true">Storm<small>Thunder and lightning in Rain 3D</small></button>
       </div>
 
       <div class="shead">Audio</div>
@@ -698,7 +703,7 @@
 
       <div class="shead">About</div>
       <!-- the game's version: tools/bump.js changes it (tests/version.test.js checks it matches package.json) -->
-      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.4.0</span></small></span></button>
+      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.5.0</span></small></span></button>
       <a class="srow link" href="privacy.html"><span>Privacy policy</span></a>
     </div>
     <button class="btn primary" id="settingsClose">Done</button>

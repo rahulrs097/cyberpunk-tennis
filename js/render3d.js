@@ -3,7 +3,7 @@
 // each frame and this copies it). Lamp light, bloom on the neon, a 3D
 // skyline. The players are today's vector characters, drawn each frame on a
 // card that stands on the court facing you (or, with Settings > 3D players,
-// 3D models from js/chars3d.js); the ball, its trail and the
+// models from js/people3d.js); the ball, its trail and the
 // billboard are 3D too. The touch guides are drawn over it by render.js.
 // Nothing here feeds back into the game.
 //
@@ -17,7 +17,9 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { buildCharacter3d, repaintChars3d } from './chars3d.js';
+import { buildPerson, loadPeople, personReady } from './people3d.js';
+import { buildRealCars, carFrame, carsReady, loadRealCars } from './cars3d.js';
+import { LampShadows, lightFrame, setLamps } from './real3d.js';
 
 const CT = window.CT;
 const V = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
@@ -30,8 +32,10 @@ const LITE = /[?&]3d=lite\b/.test(location.search);
 // player looked jagged next to Smooth's (Rahul, 2026-12-14), so it has 4x
 // (phone GPUs resolve MSAA in their tiles, so at 1x pixels it is cheap).
 // small: 2048 px baked textures.
-const LEVELS = [{ dpr: 1, bloom: false, small: true }, { dpr: 1, bloom: true, samples: 4, small: true }, { dpr: 1.25, bloom: true, samples: 2 }];
+const LEVELS = [{ dpr: 1, bloom: false, small: true }, { dpr: 1, bloom: true, samples: 4, small: true }, { dpr: 1.25, bloom: true, samples: 4 }];
 const MAX = { dpr: 2, bloom: true, samples: 4 };
+// Smooth and Balanced draw lighter models (js/people3d.js, js/cars3d.js)
+const isLight = (r) => LITE || (!r.max && r.quality < 2);
 // ?3d=plain: the simple lit scenery instead of the baked rooftop
 const PLAIN = /[?&]3d=plain\b/.test(location.search);
 // The baked rooftop (made in Blender: art/rooftop-bake/). Its light is in
@@ -113,6 +117,8 @@ export function create3d(r, R) {
     loads.push(loadSkyline(scene).then((t) => { skyTex = t; scene.remove(skyline, moon); dispose(skyline); dispose(moon); })
       .catch((e) => console.warn('baked skyline unavailable', e)));
     for (const f of ['asphalt.jpg', 'asphalt_nor.jpg', 'post_rust.jpg']) loads.push(fileTex('models/rain/' + f).loaded);
+    loads.push(loadRealCars(small));
+    if (r.chars3d) loads.push(loadPeople(small));
     let left = loads.length;
     for (const l of loads) l.then(() => { left--; });
     const total = loads.length;
@@ -120,7 +126,9 @@ export function create3d(r, R) {
     Promise.race([Promise.all(loads), new Promise((res) => setTimeout(res, LOAD_WAIT))]).then(() => { complete = true; });
   }
   const board = buildBoard(scene, R);
-  const players = [0, 1].map(() => buildPlayer(scene, R.LAMPS));
+  setLamps(R.LAMPS, V);
+  const lampShadows = new LampShadows(scene);   // (Settings > Shadows)
+  const players = [0, 1].map((i) => buildPlayer(scene, R.LAMPS, lampShadows, i));
   const ball = buildBall(scene);
 
   const cam = new THREE.PerspectiveCamera(50, 1, 0.3, 2400);
@@ -141,6 +149,17 @@ export function create3d(r, R) {
   }
 
   // dry or wet; when wet, what the puddles mirror this frame
+  // the open cars (js/cars3d.js), in every bay loadCars leaves without a covered one
+  let realCars = null;
+  function parkCars(wet, light) {   // (after lightFrame: it needs the camera's matrices)
+    if (!baked) return;
+    if (!carsReady(light)) loadRealCars(light);
+    if (!realCars && carsReady(light)) scene.add(realCars = buildRealCars(openCars(R), V, hash, light));
+    if (!realCars) return;
+    carFrame(skyTex, wet ? 1 : 0);
+    realCars.userData.place(cam, light);
+  }
+
   const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1), UP = new THREE.Vector3(0, 1, 0);
   // Concrete 3D and Rain 3D share the scanned asphalt, worn lines, steel net
   // posts and wire net once the bake has loaded; Rain adds water and glow
@@ -203,7 +222,6 @@ export function create3d(r, R) {
   // lost and comes back later)
   function refresh() {
     repaintAll();
-    repaintChars3d();
     board.refresh();
     for (const p of players) p.refresh();
   }
@@ -217,6 +235,8 @@ export function create3d(r, R) {
     // everything loaded, and drawn once out of sight (so the shaders are
     // built before it is seen): render.js shows the view only then
     loaded: () => complete && warm,
+    // the models this graphics level draws are all here (Auto's test waits)
+    settled: (r) => { const l = isLight(r); return !r.chars3d || (carsReady(l) && ['philosopher', 'octopus'].every((id) => personReady(id, l))); },
     progress: () => (complete ? 1 : self3dProgress()),
     // ?prof: what the last frame cost the GPU, roughly
     stats() {
@@ -244,6 +264,9 @@ export function create3d(r, R) {
       ball.update(r, g, cam);
       makeWet(!!r.wet, now, r);
       storm.update(r, now, f, sky.stars, !!r.wet);
+      lightFrame(cam, storm.flash(), gl.domElement.height);
+      parkCars(!!r.wet, isLight(r));
+      if (r.chars3d && r.lampShadows) lampShadows.render(gl);
       if (composer) composer.render(); else gl.render(scene, cam);
       if (complete) warm = true;
     },
@@ -500,6 +523,7 @@ function buildStorm(scene, cam, hash) {
 
   let cur = null, lastT = 0;
   return {
+    flash: () => (grp.visible ? u.flash.value : 0),
     update(r, now, f, stars, on) {
       const s = r.storm;
       grp.visible = on && !!s && (s.cover > 0.005 || s.clouds > 0 || !!cur);
@@ -630,15 +654,29 @@ async function loadBaked(scene, small, R) {
   const mat = bakedMaterial(atlas);
   gltf.scene.traverse((o) => { if (o.isMesh) o.material = mat; });
   scene.add(beyond, deck, gltf.scene);
-  const out = { deck, dry, ground, grain, cars: null };
+  const out = { deck, dry, ground, grain, props: gltf.scene, cars: null };
   // (the roof is ready with or without the cars)
   await loadCars(scene, R, small).then((m) => { out.cars = m; }).catch((e) => console.warn('cars unavailable', e));
   return out;
 }
 
+// The bake's bays with a car in: R.CARS, and the outer rows by the roof's
+// sides (tools/rooftop-bake/scene.py). About a third of the cars are covered
+// (the same pick as tools/rooftop-bake/covered_car.py), the rest open.
+function parkedCars(R) {
+  const { hash } = R, cars = R.CARS.map((c) => ({ ...c, face: c.sx }));
+  for (const sx of [-1, 1]) {
+    for (let y = -19.5, k = 100; y < 17.5 - 2.6; y += 2.6, k++) {
+      if (hash(k * 2.7 + sx) >= 0.45 && !(sx > 0 && y > 6.5 && y < 15.5)) cars.push({ x: sx * (16.5 + 2.15 + hash(k * 1.9) * 0.3), y: y + 1.3, k, face: -sx });
+    }
+  }
+  for (const c of cars) c.covered = hash(c.k * 8.3 + c.face * 1.7) < 0.35;
+  return cars;
+}
+const openCars = (R) => parkedCars(R).filter((c) => !c.covered);
+
 // Poly Haven's scanned covered car (CC0, tools/rooftop-bake/README.md) in a
-// third of the bays the bake parks a car in (tools/rooftop-bake/covered_car.py
-// took those baked cars out). One instanced draw. The roof has no live lights, so its
+// third of the bays (js/cars3d.js fills the rest). One instanced draw. The roof has no live lights, so its
 // shader lights the tarp itself from the six lamps.
 async function loadCars(scene, R, small) {
   const tl = new THREE.TextureLoader();
@@ -647,17 +685,7 @@ async function loadCars(scene, R, small) {
   for (const t of [map, nor]) { t.flipY = false; t.anisotropy = small ? 2 : 4; }
   let geo = null;
   gltf.scene.traverse((o) => { if (o.isMesh) geo = o.geometry; });
-  const { hash } = R;
-  // the bake's bays: R.CARS, and the outer rows by the roof's sides (tools/rooftop-bake/scene.py)
-  const cars = R.CARS.map((c) => ({ ...c, face: c.sx }));
-  for (const sx of [-1, 1]) {
-    for (let y = -19.5, k = 100; y < 17.5 - 2.6; y += 2.6, k++) {
-      if (hash(k * 2.7 + sx) >= 0.45 && !(sx > 0 && y > 6.5 && y < 15.5)) cars.push({ x: sx * (16.5 + 2.15 + hash(k * 1.9) * 0.3), y: y + 1.3, k, face: -sx });
-    }
-  }
-  // about a third of the bays covered, the rest left as the baked open cars
-  // (the same pick as tools/rooftop-bake/covered_car.py)
-  const covered = cars.filter((c) => hash(c.k * 8.3 + c.face * 1.7) < 0.35);
+  const { hash } = R, covered = parkedCars(R).filter((c) => c.covered);
   const wet = { value: 0 };
   const m = new THREE.MeshBasicMaterial({ map });
   m.userData.wet = wet;
@@ -1082,7 +1110,7 @@ function buildBoard(scene, R) {
 // the metre, feet at (CW/2, FEET), and shown on a card standing at their
 // feet, turned to face the camera, like the flat view's sprite.
 const PPM = 80, CARD_W = 3.6, CARD_UP = 3.0, CARD_DOWN = 0.4;
-function buildPlayer(scene, LAMPS) {
+function buildPlayer(scene, LAMPS, lampShadows, index) {
   const cv = document.createElement('canvas');
   cv.width = Math.round(CARD_W * PPM); cv.height = Math.round((CARD_UP + CARD_DOWN) * PPM);
   // (in ordinary memory, not on the graphics chip: Chrome on a phone can
@@ -1119,18 +1147,27 @@ function buildPlayer(scene, LAMPS) {
   scene.add(card, shadow, ring);
   const q = new THREE.Quaternion();
   let drawn = -1e9;
-  let model = null;   // the 3D model (Settings > 3D players, r.chars3d; js/chars3d.js)
+  let model = null;   // the 3D model (Settings > 3D players, r.chars3d; js/people3d.js)
   return {
     card, tex,
     refresh() { drawn = -1e9; },
     update(r, g, p, hidden, cam) {
       card.visible = shadow.visible = ring.visible = casts[0].pivot.visible = casts[1].pivot.visible = !hidden;
-      const as3d = !!r.chars3d && (p.ch.id === 'octopus' || p.ch.id === 'philosopher');
-      if (as3d && (!model || model.id !== p.ch.id)) {
+      // The light ones at Smooth and Balanced; while a change loads, whichever
+      // is here, and the drawn card until one is.
+      const want = isLight(r), id = p.ch.id;
+      if (r.chars3d && !personReady(id, want)) loadPeople(want);
+      const light = personReady(id, want) ? want : !want, as3d = !!r.chars3d && personReady(id, light);
+      const thrown = as3d && !!r.lampShadows;   // their real shadows from the lamps
+      if (as3d && (!model || model.id !== id || model.light !== light)) {
         if (model) { scene.remove(model.root); dispose(model.root); }
-        model = buildCharacter3d(p.ch.id, p.ch.colors);
+        model = buildPerson(id, p.ch.colors, light);
+        model.light = light;
         scene.add(model.root);
+        lampShadows.setModel(index, model);
       }
+      if (thrown) casts[0].pivot.visible = casts[1].pivot.visible = false;
+      if (!thrown || hidden) lampShadows.hide(index);
       if (model) model.root.visible = as3d && !hidden;
       if (hidden) return;
       const R = CT.R2D;
@@ -1143,6 +1180,8 @@ function buildPlayer(scene, LAMPS) {
         model.root.rotation.y = f > 0 ? Math.PI : 0;
         model.root.scale.setScalar(R.SPRITE_SCALE);
         model.update(pose, run * (p.dirX || 0) * f, run * (p.dirY || 0) * f, { g, p });
+        lampShadows.soft = !want;
+        if (thrown) lampShadows.place(index, model.root.position);
       }
       // the drawing (and its upload) at 30 fps; the card still moves every frame
       const t = performance.now();
