@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.4.1 - 2026-12-24
+
+- Fixed the whole screen blinking at Sharp graphics on some phones.
+
 ## 1.4.0 - 2026-12-24
 
 - Lifelike players in the 3D courts, lit by the court's lamps.

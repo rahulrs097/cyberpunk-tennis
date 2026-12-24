@@ -34,6 +34,8 @@ const LITE = /[?&]3d=lite\b/.test(location.search);
 // small: 2048 px baked textures.
 const LEVELS = [{ dpr: 1, bloom: false, small: true }, { dpr: 1, bloom: true, samples: 4, small: true }, { dpr: 1.25, bloom: true, samples: 4 }];
 const MAX = { dpr: 2, bloom: true, samples: 4 };
+// ?aa=0 / 2 / 4 sets the samples by hand, to find out what a phone's chip trips over
+const AA = /[?&]aa=([024])\b/.exec(location.search);
 // Smooth and Balanced draw lighter models (js/people3d.js, js/cars3d.js)
 const isLight = (r) => LITE || (!r.max && r.quality < 2);
 // ?3d=plain: the simple lit scenery instead of the baked rooftop
@@ -133,6 +135,17 @@ export function create3d(r, R) {
 
   const cam = new THREE.PerspectiveCamera(50, 1, 0.3, 2400);
   const storm = buildStorm(scene, cam, hash);
+  // The glow blurs over most of the screen, so one broken pixel (not a
+  // number) in the scene turned the whole picture black for a frame: Sharp
+  // kept blinking on a Nothing Phone (4a) (Rahul, 2026-12-24). It takes in
+  // only real numbers, and nothing brighter than GLOW_TOP.
+  const GLOW_TOP = 40;
+  function glowGuard(pass) {
+    const m = pass.materialHighPassFilter, at = 'vec4 texel = texture2D( tDiffuse, vUv );';
+    m.fragmentShader = m.fragmentShader.replace(at, `${at}
+      float sum = texel.r + texel.g + texel.b;
+      texel = sum > 0.0 && sum < 1e5 ? vec4( clamp( texel.rgb, 0.0, ${GLOW_TOP.toFixed(1)} ), 1.0 ) : vec4( 0.0, 0.0, 0.0, 1.0 );`);
+  }
   // the composer draws into a multisampled target, so edges stay smooth
   let composer, bloom;
   function makeComposer(w, h, dpr, samples) {
@@ -143,6 +156,7 @@ export function create3d(r, R) {
     composer.addPass(new RenderPass(scene, cam));
     {
       bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.14, 0.3, 1.2);
+      glowGuard(bloom);
       composer.addPass(bloom);
     }
     composer.addPass(new OutputPass());
@@ -242,7 +256,7 @@ export function create3d(r, R) {
     stats() {
       const i = gl.info;
       return { calls: i.render.calls, tris: i.render.triangles, tex: i.memory.textures, geo: i.memory.geometries,
-        dpr: gl.getPixelRatio(), glow: level && level.bloom ? `glow aa${level.samples}` : 'no glow', bake: small ? '2k' : '4k' };
+        dpr: gl.getPixelRatio(), glow: level && level.bloom ? `glow aa${AA ? AA[1] : level.samples}` : 'no glow', bake: small ? '2k' : '4k' };
     },
     resize(r) {
       level = LITE ? LEVELS[0] : r.max ? MAX : LEVELS[r.quality] || LEVELS[2];
@@ -251,7 +265,7 @@ export function create3d(r, R) {
       gl.setPixelRatio(dpr);
       gl.setSize(r.W, r.H);
       if (composer) composer.renderTarget1.dispose(), composer.renderTarget2.dispose(), composer = null;
-      if (level.bloom) makeComposer(r.W, r.H, dpr, level.samples);
+      if (level.bloom) makeComposer(r.W, r.H, dpr, AA ? +AA[1] : level.samples);
     },
     draw(r, g, human, now) {
       gl.info.reset();   // counted over all the passes (?prof)

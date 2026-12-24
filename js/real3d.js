@@ -63,16 +63,19 @@ vec3 rNight(vec3 d, float r) {
 // rFacing: how squarely it faces the eye, never less than the average over a
 // pixel at the outline of something of this roundness (m), so that the glow
 // at grazing angles fades with distance and is not a thin bright line.
-// rCap: a lone very bright sample would outweigh the rest of its pixel.
-// EDGE: on an outline only part of a pixel is on the shape, so what the
-// corners hand on is read there and not at the pixel's middle, off the shape.
+// rCap: a lone very bright sample would outweigh the rest of its pixel. And
+// a broken one (not a number: some phones' chips make them where a surface
+// is seen edge-on) is black, before the glow pass can spread it (glowGuard
+// in render3d.js).
 const CALM = (round) => `
 uniform float rPx;
 float rTurn(vec3 n) { vec3 a = dFdx(n), b = dFdy(n); return min(0.25 * (dot(a, a) + dot(b, b)), 0.09); }
 float rFacing(vec3 n, vec3 at) { return clamp(max(dot(n, normalize(at)), sqrt(at.z / rPx * ${(0.72 / round).toFixed(2)})), 0.0, 1.0); }
-vec3 rCap(vec3 c) { return c * min(1.0, 1.6 / max(max(c.r, c.g), max(c.b, 1e-4))); }
+vec3 rCap(vec3 c) {
+  float s = c.r + c.g + c.b;
+  return s > 0.0 && s < 1e6 ? c * min(1.0, 1.6 / max(max(c.r, c.g), max(c.b, 1e-4))) : vec3(0.0);
+}
 `;
-const EDGE = (way) => `#undef varying\n#define varying centroid ${way}\n`;
 const LIGHT = `
 #include <lights_fragment_begin>
 for (int i = 0; i < ${NL}; i++) {
@@ -110,7 +113,7 @@ const SOFT_V = `
 }`;
 const SOFT = `
 {
-  vec3 v = normalize(vViewPosition), l = normalize(vFrom), h = normalize(l + v);
+  vec3 v = normalize(vViewPosition), l = normalize(vFrom + v * 1e-4), h = normalize(l + v);
   float r = max(surf.x, 0.06), a2 = min(r * r * r * r + 2.0 * rTurn(normal), 1.0), nh = max(dot(normal, h), 0.0), lh = max(dot(l, h), 0.1), d = nh * nh * (a2 - 1.0) + 1.0;
   vec3 dif = diffuseColor.rgb * (1.0 - surf.y), f0 = mix(vec3(0.04), diffuseColor.rgb, surf.y);
   float nv = 1.0 - rFacing(normal, vViewPosition), nv2 = nv * nv;
@@ -140,7 +143,8 @@ const GRAIN_N = `
   float det = dot(sx, r1) * faceDirection;
   // (too fine to see from here: it turns into roughness instead)
   float fine = smoothstep(0.005, 0.022, length(fwidth(vRest)) * grainSize);
-  normal = normalize(abs(det) * normal - sign(det) * grainBump * (1.0 - fine) * (dFdx(gr) * r1 + dFdy(gr) * r2));
+  // (the last bit: seen edge-on, det can be 0, and nothing can't be made a direction)
+  normal = normalize((abs(det) + 1e-9) * normal - sign(det) * grainBump * (1.0 - fine) * (dFdx(gr) * r1 + dFdy(gr) * r2));
   roughnessFactor = min(roughnessFactor + 0.16 * fine, 1.0);
 }`;
 // A PBR material (three's MeshStandardMaterial settings) lit as above.
@@ -164,14 +168,12 @@ export function litMat(params, { rim = 0x000000, rimK = 0, grain = null, round =
     s.fragmentShader = HEAD + CALM(round) + s.fragmentShader
       .replace('#include <lights_fragment_begin>', LIGHT)
       .replace('#include <opaque_fragment>', 'float fr = 1.0 - rFacing(normal, vViewPosition);\noutgoingLight = rCap(outgoingLight + rRim * fr * fr * fr);\n#include <opaque_fragment>');
-    if (!grain) { s.vertexShader = EDGE('out') + s.vertexShader; s.fragmentShader = EDGE('in') + s.fragmentShader; return; }
+    if (!grain) return;
     Object.assign(s.uniforms, { grain: { value: grain.map }, grainSize: { value: grain.size }, grainBump: { value: grain.bump } });
     s.vertexShader = s.vertexShader.replace('#include <common>', GRAIN_V).replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position; vRestN = normal;');
     s.fragmentShader = GRAIN_F + s.fragmentShader
       .replace('#include <color_fragment>', '#include <color_fragment>\nfloat gr = grainAt();\ndiffuseColor.rgb *= 0.72 + 0.5 * gr;')
       .replace('#include <normal_fragment_maps>', light ? '' : GRAIN_N);
-    s.vertexShader = EDGE('out') + s.vertexShader;
-    s.fragmentShader = EDGE('in') + s.fragmentShader;
   };
   m.customProgramCacheKey = () => 'real3d' + (grain ? '-grain' : '') + (light ? '-light' : '');
   return m;

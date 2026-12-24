@@ -75,3 +75,11 @@ test('the 3D players and cars are there, and kept for offline once fetched', () 
   }
   for (const f of ['people3d', 'rig3d', 'real3d', 'cars3d', 'render3d']) assert.match(`/js/${f}.js`, lazy);
 });
+
+test('a broken pixel never reaches the glow', () => {
+  // (render3d.js rewrites this line of three.js's shader: if an update of
+  // three.js words it differently, the guard would quietly do nothing)
+  const at = /at = '(vec4 texel = [^']+)'/.exec(read('js/render3d.js'))[1];
+  assert.equal(read('vendor/three/addons/shaders/LuminosityHighPassShader.js').split(at).length, 2);
+  assert.match(read('js/render3d.js'), /bloom = new UnrealBloomPass\([^\n]+\n\s*glowGuard\(bloom\);/);
+});
