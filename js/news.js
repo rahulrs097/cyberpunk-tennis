@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.4.0";
+  CT.VERSION = "1.5.0";
   CT.NEWS = [
+    {
+      "v": "1.5.0",
+      "date": "2026-12-24",
+      "notes": [
+        "Golden Set is now its own trophy for any set won without dropping a point, with new Golden Tiebreak and Golden Match trophies for the other formats."
+      ]
+    },
     {
       "v": "1.4.0",
       "date": "2026-12-24",
