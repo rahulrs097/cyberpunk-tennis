@@ -355,13 +355,33 @@
   .opts { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; }
   .opts .seg button { padding-top: 8px; padding-bottom: 8px; }
   #trophies .sheet { margin-top: 0; }
-  #pauseMenu .sheet { margin: auto auto 0; }
-  #pauseMenu .btns { flex-direction: column; }
+  /* the pause menu fits the screen without scrolling: Stats and Settings
+     under tabs, the switches two to a line, Restart and Quit side by side */
+  #pauseMenu .sheet { margin: auto auto 0; gap: 12px; }
+  #pauseMenu .pcol { display: contents; }
+  #pauseMenu .title { order: 1; font-size: clamp(30px, 9vw, 44px); }
+  #pauseScore { order: 2; }
+  #pauseNote { order: 3; }
+  #pauseTabs { order: 4; }
+  #pauseStats, #pauseSet { order: 5; }
+  #pauseMenu .btns { order: 6; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #pauseMenu .btns .primary { grid-column: 1 / -1; }
+  #pauseMenu .btns .btn { min-height: 46px; padding-top: 6px; padding-bottom: 6px; }
+  #pauseMenu .pset { display: grid; gap: 0; }
+  #pauseMenu .pset[hidden], #pauseTabs[hidden] { display: none; }
+  #pauseMenu .pset > .phead:first-child { margin-top: 0; }
+  @media (orientation: landscape) and (max-height: 520px) {
+    #pauseMenu .sheet { max-width: 860px; grid-template-columns: 2fr 3fr; column-gap: 20px; margin: auto; }
+    #pauseMenu .pcol { display: grid; gap: 8px; align-content: start; }
+    #pauseMenu .title { font-size: 26px; }
+    #pauseMenu .phead { margin: 4px 0 2px; }
+    #pauseMenu .seg.toggles.list.plist button { min-height: 38px; }
+    #pauseMenu .vs-stats th, #pauseMenu .vs-stats td { padding: 1px 6px; }
+  }
   /* the first point's end card has three choices: one under another */
   #end .btns:has(#endTut:not([hidden])) { flex-direction: column; }
   #pauseScore { color: var(--ink); font-variant-numeric: tabular-nums; }
   .hist .vs-stats { margin: 0 10px 10px; width: calc(100% - 20px); }
-  #pauseStats { margin-bottom: 32px; }
   .vs-stats { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
   .vs-stats th, .vs-stats td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: center; }
   .vs-stats th:first-child { text-align: left; font-weight: 400; color: var(--muted); }
@@ -421,8 +441,17 @@
   .seg.toggles.pills button[aria-pressed]::after { content: none; }
   .seg.toggles.pills button small { display: inline; margin: 0; font: inherit; color: var(--cyan); }
   .seg.toggles.pills #camPause, .seg.toggles.pills #stylePause { color: var(--ink); }
-  .phead { margin: 14px 0 6px; text-align: center; font-size: 11px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--cyan); }
-  .phead + .seg.toggles.pills { margin-top: 0; }
+  .phead { margin: 10px 0 4px; text-align: center; font-size: 11px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--cyan); }
+  /* the pause menu's switches: Settings' rows, two to a line */
+  .seg.toggles.list.plist { display: grid; grid-template-columns: 1fr 1fr; }
+  .seg.toggles.list.plist button { min-height: 44px; padding: 6px 10px; font-size: 12px; letter-spacing: 0.03em; column-gap: 8px;
+    border-bottom: 1px solid rgba(122, 92, 255, 0.25); }
+  .seg.toggles.list.plist button:nth-child(odd of :not([hidden])) { border-right: 1px solid rgba(122, 92, 255, 0.25); }
+  .seg.toggles.list.plist button[hidden] { display: none; }
+  .seg.toggles.list.plist button[aria-pressed]::after { width: 36px; height: 20px; border-radius: 10px;
+    background: radial-gradient(circle at 10px 50%, #d8d2f5 0 6px, transparent 7px), rgba(157, 149, 201, 0.22); }
+  .seg.toggles.list.plist button[aria-pressed="true"]::after { background: radial-gradient(circle at 26px 50%, #14001a 0 6px, transparent 7px), var(--gold); }
+  .seg.toggles.list.plist .pchoice small { grid-column: 2; grid-row: 1; margin: 0; font: 600 12px var(--ui); letter-spacing: 0.04em; text-transform: uppercase; color: var(--gold); }
   /* Settings: one list of rows in sections */
   .slist { display: flex; flex-direction: column; gap: 0; }
   .shead { margin: 18px 2px 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--cyan); }
@@ -853,37 +882,51 @@
 
 <div class="overlay" id="pauseMenu" hidden>
   <div class="sheet">
+    <!-- Stats and Settings take turns under their tabs, so the menu fits
+         the screen. Held sideways: the title, tabs and buttons on the left,
+         the tab's page on the right. -->
+    <div class="pcol">
     <div class="title"><b id="pauseTitle">Paused</b></div>
     <p class="lede" id="pauseScore"></p>
-    <table class="vs-stats" id="pauseStats" hidden></table>
     <p class="lede" id="pauseNote" hidden>An online match can't pause: play carries on behind this menu.</p>
-    <!-- quick switches: pills, as on the front page, lit while on, in the
-         same groups as Settings -->
-    <div class="phead">On screen</div>
-    <div class="seg toggles pills">
-      <button id="stylePause">Style: <small>Cyberpunk</small></button>
-      <button data-show="hints" aria-pressed="true">Hints</button>
-      <button data-show="board" aria-pressed="true">Scoreboard</button>
-      <button data-show="ring" aria-pressed="true">Timing circle</button>
-    </div>
-    <div class="phead">Audio</div>
-    <div class="seg toggles pills">
-      <button id="musicPause" aria-pressed="true">Music: <small>Cyberpunk</small></button>
-      <button data-sfx aria-pressed="true">Sound</button>
-    </div>
-    <div class="phead">Play</div>
-    <div class="seg toggles pills">
-      <button data-auto aria-pressed="true">Automove</button>
-      <button id="camPause">Camera: <small>Chase</small></button>
-      <button data-full aria-pressed="true">Full screen</button>
-      <!-- (online, against a friend who has set either) -->
-      <button id="friendPill" aria-pressed="true" hidden>Friend's name and picture</button>
+    <div class="seg tabs" id="pauseTabs">
+      <button data-ptab="stats" aria-pressed="true">Stats</button>
+      <button data-ptab="settings" aria-pressed="false">Settings</button>
     </div>
     <div class="btns">
       <button class="btn primary" id="resume">Resume</button>
       <button class="btn" id="restart" hidden>Restart match<small id="restartNote">Start this match again from 0–0</small></button>
       <button class="btn" id="pickShot" hidden>Pick another shot</button>
       <button class="btn" id="quit">Quit to menu<small id="quitNote">This match is saved</small></button>
+    </div>
+    </div>
+    <div class="pcol">
+    <table class="vs-stats" id="pauseStats" hidden></table>
+    <div class="pset" id="pauseSet">
+    <!-- quick switches, in the same groups and look as Settings, two to a
+         line so the menu never scrolls. A switch row is lit while on; a row
+         with a few choices shows the picked one and steps on a tap. -->
+    <div class="phead">On screen</div>
+    <div class="seg toggles list plist">
+      <button id="stylePause" class="pchoice">Style<small>Cyberpunk</small></button>
+      <button data-show="hints" aria-pressed="true">Hints</button>
+      <button data-show="board" aria-pressed="true">Scoreboard</button>
+      <button data-show="ring" aria-pressed="true">Timing circle</button>
+    </div>
+    <div class="phead">Audio</div>
+    <div class="seg toggles list plist">
+      <button id="musicPause" class="pchoice">Music<small>Cyberpunk</small></button>
+      <button data-sfx aria-pressed="true">Sound</button>
+    </div>
+    <div class="phead">Play</div>
+    <div class="seg toggles list plist">
+      <button data-auto aria-pressed="true">Automove</button>
+      <button id="camPause" class="pchoice">Camera<small>Chase</small></button>
+      <button data-full aria-pressed="true">Full screen</button>
+      <!-- (online, against a friend who has set either) -->
+      <button id="friendPill" aria-pressed="true" hidden>Friend's name and picture</button>
+    </div>
+    </div>
     </div>
   </div>
 </div>

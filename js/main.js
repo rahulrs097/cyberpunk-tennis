@@ -2038,7 +2038,6 @@
     try { localStorage.setItem('ct.music', v); } catch (e) { /* storage is optional */ }
     document.querySelectorAll('[data-music]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.music === v)));
     $('musicPause').querySelector('small').textContent = MUSIC_NAME[v];
-    $('musicPause').setAttribute('aria-pressed', String(v !== 'off'));
     if (!boot) ensureAudio();
     if (v !== 'off') CT.Music.setTrack(v === 'zen' ? 'zen' : 'match');
     CT.Music.setOn(v !== 'off');
@@ -2175,6 +2174,12 @@
   let quitArmed = 0;   // when Quit was first tapped in an online match
   let wasLoading = false;   // the 3D rooftop was loading last frame (hides the hints)
   let restartArmed = 0;   // when Restart was first tapped
+  let pauseTab = 'stats';   // the pause menu's open tab (kept between pauses)
+  function showPauseTab(k) {
+    $('pauseStats').hidden = k !== 'stats';
+    $('pauseSet').hidden = k !== 'settings';
+    document.querySelectorAll('[data-ptab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ptab === k)));
+  }
   function setPaused(v) {
     if (!game || game.phase === 'matchOver') return;
     paused = v;
@@ -2186,7 +2191,9 @@
       $('pauseScore').textContent = tut && tut.practice ? `Practice: ${tut.practice.title} · ${tut.made} of ${tut.tried} made` : tut ? `Lesson ${tut.i + 1} of ${LESSONS.length}: ${LESSONS[tut.i].title}` : `${name(me)}${sc}${name(o)}${tbPts}${pts}`;
       // this match's numbers so far, you against them, a row per stat
       const t = !tut && tracker && tracker.state().totals, u = t && oppTracker && oppTracker.state().totals;
-      $('pauseStats').hidden = !t;
+      // Stats or Settings, under their tabs (no stats in the tutorial: Settings only)
+      $('pauseTabs').hidden = !t;
+      showPauseTab(t ? pauseTab : 'settings');
       if (t) {
         const rows = matchStatRows(t, u);
         vsTable($('pauseStats'), name(o).replace('Your opponent', 'Opponent'), rows);
@@ -2483,11 +2490,11 @@
     document.querySelectorAll('[data-auto]').forEach((b) => b.addEventListener('click', () => setAutoMove(!autoMove)));
     setAutoMove(autoMove);
     document.querySelectorAll('#settings [data-music]').forEach((b) => b.addEventListener('click', () => setMusic(b.dataset.music)));
-    // (the pause menu's Music pill steps Cyberpunk, Zen, Off)
+    // (the pause menu's Music row steps Cyberpunk, Zen, Off)
     $('musicPause').addEventListener('click', () => setMusic(music === 'cyber' ? 'zen' : music === 'zen' ? 'off' : 'cyber'));
     document.querySelectorAll('[data-show]').forEach((b) => b.addEventListener('click', () => setShown(b.dataset.show, !shown[b.dataset.show])));
     document.querySelectorAll('#settings [data-style]').forEach((b) => b.addEventListener('click', () => setStyle(b.dataset.style)));
-    // (and its Style pill swaps between the two; from Custom it goes to Zen)
+    // (and its Style row swaps between the two; from Custom it goes to Zen)
     $('stylePause').addEventListener('click', () => setStyle(styleNow() === 'zen' ? 'cyberpunk' : 'zen'));
     document.querySelectorAll('[data-sfx]').forEach((b) => b.addEventListener('click', () => { ensureAudio(); setSfx(muted); }));
     setSfx(!muted);
@@ -2526,6 +2533,7 @@
       b.hidden = !navigator.vibrate;   // (iPhones can't buzz from a web page)
       b.addEventListener('click', () => setHaptics(!haptics));
     });
+    document.querySelectorAll('[data-ptab]').forEach((b) => b.addEventListener('click', () => { pauseTab = b.dataset.ptab; showPauseTab(pauseTab); }));
     $('camPause').addEventListener('click', () => setView(view === 'first' ? 'chase' : 'first'));
     $('friendPill').addEventListener('click', () => {
       if (!net) return;
