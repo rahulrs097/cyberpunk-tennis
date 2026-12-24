@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.7.1 - 2026-12-24
+
+- Fixed big white blobs blocking the view when playing online from the far end of a 3D court.
+
 ## 1.7.0 - 2026-12-24
 
 - Settings has a Style choice: Cyberpunk, or Zen for a clear screen and calm music.
