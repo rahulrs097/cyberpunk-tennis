@@ -190,3 +190,13 @@ test('two tabs asking for an update share one download, and both hear it is done
   assert.deepEqual(said.map((m) => m.done), [true, true]);
   assert.equal(sw.stores.size, 1);
 });
+
+test('the announcer has a voice clip for every achievement name', () => {
+  // (the same file name main.js's voiceUrl makes from the name)
+  const names = new Set([...read('js/achievements.js').matchAll(/name: '((?:[^'\\]|\\.)*)'/g)].map((x) => x[1]));
+  assert.ok(names.size > 20);
+  for (const n of names) {
+    const f = `sound/voice/${n.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '')}.mp3`;
+    assert.ok(fs.existsSync(path.join(root, f)), `${n}: ${f} is missing`);
+  }
+});

@@ -2,14 +2,21 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.5.0";
+  CT.VERSION = "1.6.0";
   CT.NEWS = [
     {
-      "v": "1.5.0",
+      "v": "1.6.0",
       "date": "2026-12-24",
       "notes": [
         "An announcer now calls out each achievement as it goes up on the billboard.",
         "Turn the announcer off in Settings > Audio. It stays quiet in Zen."
+      ]
+    },
+    {
+      "v": "1.5.0",
+      "date": "2026-12-24",
+      "notes": [
+        "Golden Set is now its own trophy for any set won without dropping a point, with new Golden Tiebreak and Golden Match trophies for the other formats."
       ]
     },
     {
