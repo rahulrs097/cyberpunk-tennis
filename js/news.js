@@ -2,8 +2,17 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.3.0";
+  CT.VERSION = "1.4.0";
   CT.NEWS = [
+    {
+      "v": "1.4.0",
+      "date": "2026-12-24",
+      "notes": [
+        "Lifelike players in the 3D courts, lit by the court's lamps.",
+        "New parked cars, from sports cars to pickups.",
+        "The lamps cast the 3D players' shadows. Auto graphics drops them if your phone needs it."
+      ]
+    },
     {
       "v": "1.3.0",
       "date": "2026-12-22",
