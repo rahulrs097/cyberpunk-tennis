@@ -2,8 +2,17 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.3.0";
+  CT.VERSION = "1.4.0";
   CT.NEWS = [
+    {
+      "v": "1.4.0",
+      "date": "2026-12-24",
+      "notes": [
+        "Settings has a Style choice: Cyberpunk, or Zen for a clear screen and calm music.",
+        "Hints, the scoreboard and the timing circle each have their own switch.",
+        "Music can be Cyberpunk, Zen or off."
+      ]
+    },
     {
       "v": "1.3.0",
       "date": "2026-12-22",

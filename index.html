@@ -217,10 +217,12 @@
   @keyframes ghostUp { 0% { transform: translateY(0) rotate(calc(-1 * var(--rot, 0deg))); opacity: 0; } 15% { opacity: 1; } 75% { transform: translateY(calc(-1 * var(--len))) rotate(calc(-1 * var(--rot, 0deg))); opacity: 1; } 100% { transform: translateY(calc(-1 * var(--len))) rotate(calc(-1 * var(--rot, 0deg))); opacity: 0; } }
   @keyframes ghostTap { 0%, 100% { transform: scale(1); opacity: 0.9; } 50% { transform: scale(0.7); opacity: 0.5; } }
 
-  /* Zen mode: nothing on screen but the pause button. The score goes up on
-     the sky billboard instead, and the guides on the court are gone too. */
-  body.zen .board, body.zen #camBtn, body.zen #msg, body.zen #foot, body.zen #ghost { display: none !important; }
-  body.zen #pauseBtn { margin-left: auto; }
+  /* Hints off: no hint line, shot chips, messages or ghost finger.
+     Scoreboard off: the score goes up on the sky billboard instead, and the
+     camera button waits in the pause menu, so the pause button is alone. */
+  body.nohints #msg, body.nohints #foot, body.nohints #ghost { display: none !important; }
+  body.noboard .board, body.noboard #camBtn { display: none !important; }
+  body.noboard #pauseBtn { margin-left: auto; }
   /* while the 3D rooftop loads the match waits, so no "Tap to toss" yet */
   body.loading3d #foot, body.loading3d #ghost, body.loading3d #msg { display: none !important; }
   /* the first visit's one point: no scoreboard */
@@ -419,7 +421,7 @@
   .seg.toggles.pills button[aria-pressed="true"] { border-color: var(--cyan); color: var(--ink); background: rgba(37,217,255,0.12); }
   .seg.toggles.pills button[aria-pressed]::after { content: none; }
   .seg.toggles.pills button small { display: inline; margin: 0; font: inherit; color: var(--cyan); }
-  .seg.toggles.pills #camPause { color: var(--ink); }
+  .seg.toggles.pills #camPause, .seg.toggles.pills #stylePause { color: var(--ink); }
   /* Settings: one list of rows in sections */
   .slist { display: flex; flex-direction: column; gap: 0; }
   .shead { margin: 18px 2px 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--cyan); }
@@ -634,7 +636,22 @@
         <button data-auto aria-pressed="true">Automove<small>Run to the ball for you</small></button>
         <button data-ballcam aria-pressed="true">Ball cam<small>Follow the ball on a fast winner</small></button>
         <button data-haptics aria-pressed="false">Haptics<small>A short buzz as you hit</small></button>
-        <button data-zen aria-pressed="false">Zen<small>Only the court, the score on the sign</small></button>
+      </div>
+
+      <div class="shead">On screen</div>
+      <!-- Cyberpunk and Zen set the rows below and Music at once; Custom
+           is shown (never picked) when they no longer match either -->
+      <div class="srow choice"><span>Style<small>Zen: zen music, nothing on screen but pause</small></span>
+        <div class="seg">
+          <button data-style="cyberpunk" aria-pressed="true">Cyberpunk</button>
+          <button data-style="zen" aria-pressed="false">Zen</button>
+          <button data-style="custom" aria-pressed="false" disabled hidden>Custom</button>
+        </div>
+      </div>
+      <div class="seg toggles list">
+        <button data-show="hints" aria-pressed="true">Hints<small>Tips, shot names, messages and the landing X</small></button>
+        <button data-show="board" aria-pressed="true">Scoreboard<small>Off: the score goes on the billboard</small></button>
+        <button data-show="ring" aria-pressed="true">Timing circle<small>The ring that closes round the ball</small></button>
       </div>
 
       <div class="shead">Camera</div>
@@ -681,8 +698,12 @@
           <button data-sound="off" aria-pressed="false">Off</button>
         </div>
       </div>
-      <div class="seg toggles list">
-        <button data-music aria-pressed="true">Music</button>
+      <div class="srow choice"><span>Music</span>
+        <div class="seg">
+          <button data-music="cyber" aria-pressed="true">Cyberpunk</button>
+          <button data-music="zen" aria-pressed="false">Zen</button>
+          <button data-music="off" aria-pressed="false">Off</button>
+        </div>
       </div>
 
       <div class="shead">Online</div>
@@ -697,7 +718,7 @@
 
       <div class="shead">About</div>
       <!-- the game's version: tools/bump.js changes it (tests/version.test.js checks it matches package.json) -->
-      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.3.0</span></small></span></button>
+      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.4.0</span></small></span></button>
       <a class="srow link" href="privacy.html"><span>Privacy policy</span></a>
     </div>
     <button class="btn primary" id="settingsClose">Done</button>
@@ -765,7 +786,7 @@
     <div class="cards" data-help-part="move" hidden>
       <div class="card"><svg viewBox="0 0 44 56" aria-hidden="true"><rect class="scr" x="4" y="2" width="36" height="52" rx="5"/><circle cx="22" cy="28" r="5"/><circle class="dim" cx="22" cy="28" r="11"/></svg><div><b>Tap to run</b><span>Tap the court and your player runs to that spot.</span></div></div>
       <div class="card text"><div><b>Automove</b><span>With automove on, your player chases the ball for you. A tap overrides it until the next shot. Switch it off in Settings or the pause menu to do all the running yourself.</span></div></div>
-      <div class="card text"><div><b>Camera</b><span>The 1P button swaps between the chase view and your player's own eyes. In zen mode it's in the pause menu.</span></div></div>
+      <div class="card text"><div><b>Camera</b><span>The 1P button swaps between the chase view and your player's own eyes. With the scoreboard off it's in the pause menu.</span></div></div>
     </div>
     <div class="cards" data-help-part="stamina" hidden>
       <div class="card text"><div><b>The bar under your name</b><span>Running, every swing and repeated power shots tire you. You only get part of it back between points.</span></div></div>
@@ -774,7 +795,7 @@
     </div>
     <div class="cards" data-help-part="modes" hidden>
       <div class="card text"><div><b>Level</b><span>Chill is slower and the CPU covers less court. Club is full pace against a steady CPU. Pro rarely misses.</span></div></div>
-      <div class="card text"><div><b>Zen</b><span>Clears the screen: no scoreboard, hints, timing ring or landing X, just the pause button. The score goes up on the billboard, with calm music and real court sounds.</span></div></div>
+      <div class="card text"><div><b>Zen</b><span>Settings &gt; Style &gt; Zen clears the screen: no scoreboard, hints or timing circle, just the pause button. The score goes up on the billboard, with calm music. Each can also be switched on its own.</span></div></div>
       <div class="card text web-only"><div><b>Full screen</b><span>The game fills the screen when a match starts. If Safari on iPad stops the match with a "typing while in full screen" warning, switch it off. On iPhone and iPad, Add to Home Screen plays full screen anyway.</span></div></div>
     </div>
     <div class="btns sticky">
@@ -832,9 +853,9 @@
     <!-- quick switches: pills, as on the front page, lit while on -->
     <div class="seg toggles pills">
       <button data-auto aria-pressed="true">Automove</button>
-      <button data-music aria-pressed="true">Music</button>
+      <button id="musicPause" aria-pressed="true">Music: <small>Cyberpunk</small></button>
       <button data-sfx aria-pressed="true">Sound</button>
-      <button data-zen aria-pressed="false">Zen</button>
+      <button id="stylePause">Style: <small>Cyberpunk</small></button>
       <button data-full aria-pressed="true">Full screen</button>
       <button id="camPause">Camera: <small>Chase</small></button>
       <!-- (online, against a friend who has set either) -->

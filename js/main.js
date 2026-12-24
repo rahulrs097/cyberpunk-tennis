@@ -33,8 +33,17 @@
   const SERVE_CLOCK = 20;   // seconds to start a serve in an online match
   let autoMove = true;
   try { const v = localStorage.getItem('ct.autoMove'); if (v !== null) autoMove = v === '1'; } catch (e) { /* storage is optional */ }
-  let musicOn = true;
-  try { const v = localStorage.getItem('ct.music'); if (v !== null) musicOn = v === '1'; } catch (e) { /* storage is optional */ }
+  // Music: 'cyber' (the match track), 'zen' (the slow ambient one) or 'off'.
+  // (Before 1.4 it was on/off, saved as '1'/'0', and the Zen setting picked
+  // the zen track; those saves still count.)
+  let oldZen = false;
+  try { oldZen = localStorage.getItem('ct.zen') === '1'; } catch (e) { /* storage is optional */ }
+  let music = oldZen ? 'zen' : 'cyber';
+  try {
+    const v = localStorage.getItem('ct.music');
+    if (v === '0') music = 'off';
+    else if (v === 'cyber' || v === 'zen' || v === 'off') music = v;
+  } catch (e) { /* storage is optional */ }
   // Full screen during matches, where the browser supports it for pages
   // (iPhones don't). On iPads Safari can stop a match with a "typing while
   // in full screen" warning; players can switch it off there.
@@ -52,9 +61,20 @@
   const canFull = !installed && !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
   let fullOn = canFull;
   try { const v = localStorage.getItem('ct.full'); if (v !== null) fullOn = canFull && v === '1'; } catch (e) { /* storage is optional */ }
-  // Zen mode: no HUD but the pause button, no guides; the score is on the billboard
-  let zen = false;
-  try { zen = localStorage.getItem('ct.zen') === '1'; } catch (e) { /* storage is optional */ }
+  // What's on screen in a match (Rahul, 2026-12-24, in place of the old Zen
+  // setting): Hints (the hint line, shot chips, messages, ghost finger and
+  // landing X), the Scoreboard (off: the score goes up on the billboard, and
+  // the camera button goes to the pause menu) and the Timing circle (the
+  // rings round the ball and the toss). The Style row's Cyberpunk and Zen
+  // set all of these and the music at once (Zen: zen music, all off).
+  const shown = { hints: !oldZen, board: !oldZen, ring: !oldZen };
+  try {
+    for (const k in shown) { const v = localStorage.getItem('ct.' + k); if (v !== null) shown[k] = v === '1'; }
+  } catch (e) { /* storage is optional */ }
+  const STYLES = {
+    cyberpunk: { music: 'cyber', hints: true, board: true, ring: true },
+    zen: { music: 'zen', hints: false, board: false, ring: false },
+  };
   let view = 'chase';  // camera: 'chase' (behind and above) or 'first' (your eyes)
   // (a saved 'vr', from when Cardboard VR was a camera choice, is chase now)
   try { const v = localStorage.getItem('ct.view'); if (v === 'first') view = v; } catch (e) { /* storage is optional */ }
@@ -425,7 +445,8 @@
     rainOut = audio.createGain();
     rainOut.gain.value = makeup.gain.value;
     rainOut.connect(out);
-    CT.Music.setOn(musicOn);
+    CT.Music.setTrack(music === 'zen' ? 'zen' : 'match');
+    CT.Music.setOn(music !== 'off');
     CT.Music.start(audio, master);
     loadSamples();
     updateRain();
@@ -882,7 +903,7 @@
   function updateHud() {
     const m = game.match;
     const srv = game.phase === 'preServe' || game.phase === 'toss' ? game.server : CT.currentServer(m);
-    // zen mode hides the scoreboard, so its rows aren't kept up to
+    // with the scoreboard off its rows aren't kept up to
     // date (put() writes whatever changed once it shows again)
     const rows = !boardScore();
     for (const side of rows ? [0, 1] : []) {
@@ -940,17 +961,17 @@
     }
   }
 
-  // Zen applies to matches, not the tutorial (its lessons live in the hints)
-  // or the rally behind the menu.
-  function zenOn() { return zen && !!game && !tut && $('menu').hidden; }
-  function boardScore() { return zenOn(); }
-  function applyZen() {
-    const on = zenOn();
-    document.body.classList.toggle('zen', boardScore());
-    CT.setZen(renderer, on);
-    CT.Music.setTrack(on ? 'zen' : 'match');
+  // Hints, Scoreboard and Timing circle apply to matches, not the tutorial
+  // (its lessons live in the hints) or the rally behind the menu.
+  function matchView() { return !!game && !tut && $('menu').hidden; }
+  function hidden(k) { return !shown[k] && matchView(); }
+  function boardScore() { return hidden('board'); }
+  function applyShown() {
+    document.body.classList.toggle('nohints', hidden('hints'));
+    document.body.classList.toggle('noboard', boardScore());
+    CT.setGuides(renderer, { ring: !hidden('ring') });
     if (!boardScore()) CT.showScore(renderer, null);
-    if (game) layout();
+    if (game) { updateHud(); layout(); }
   }
 
   function hintForState() {
@@ -1103,7 +1124,7 @@
     } else if (type === 'whiff') {
       if (d.side === me) showShot([{ text: d.reason, cls: 'bad' }]);
     } else if (type === 'fault') {
-      if (boardScore()) CT.showBillboard(renderer, d.text === 'Net' || d.text === 'Serve clock' ? d.text.toUpperCase() : 'FAULT', '#ffc23d', 1.6);
+      if (boardScore() || hidden('hints')) CT.showBillboard(renderer, d.text === 'Net' || d.text === 'Serve clock' ? d.text.toUpperCase() : 'FAULT', '#ffc23d', 1.6);
       showMsg(d.text === 'Net' || d.text === 'Serve clock' ? d.text : 'Fault', 'Second serve', 'warn');
       realSfx('fault', d);
     } else if (type === 'point') {
@@ -1738,7 +1759,7 @@
     paused = false;
     $('menu').hidden = false;
     game = CT.createGame({ p0: 'octopus', p1: 'philosopher', timeScale: 0.6, control: ['cpu', 'cpu'], onEvent: () => {} });
-    applyZen();
+    applyShown();
     reloadIfNewBuild();
   }
 
@@ -1899,7 +1920,7 @@
     document.body.classList.remove('ended');
     $('pauseMenu').hidden = true;
     paused = false;
-    applyZen();
+    applyShown();
     updateHud();
     hintForState();
     if (cfg.resume) {
@@ -1946,7 +1967,7 @@
     if (game) {
       // draw the ball where it's shown (online it can lag the real one briefly)
       const info = paused ? null : CT.incomingInfo(game, me), ball = game.ball;
-      const land = paused || zenOn() ? null : CT.landingFor(game, me, info);
+      const land = paused || hidden('hints') ? null : CT.landingFor(game, me, info);
       game.ball = CT.viewBall(game);
       try { CT.renderGame(renderer, game, me, info, land); } finally { game.ball = ball; }
       placeListener();
@@ -2002,12 +2023,45 @@
     hintForState();
   }
 
-  function setMusic(on) {
-    musicOn = on;
-    try { localStorage.setItem('ct.music', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
-    document.querySelectorAll('[data-music]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
-    ensureAudio();
-    CT.Music.setOn(on);
+  const MUSIC_NAME = { cyber: 'Cyberpunk', zen: 'Zen', off: 'Off' };
+  function setMusic(v, boot) {
+    music = v;
+    try { localStorage.setItem('ct.music', v); } catch (e) { /* storage is optional */ }
+    document.querySelectorAll('[data-music]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.music === v)));
+    $('musicPause').querySelector('small').textContent = MUSIC_NAME[v];
+    $('musicPause').setAttribute('aria-pressed', String(v !== 'off'));
+    if (!boot) ensureAudio();
+    if (v !== 'off') CT.Music.setTrack(v === 'zen' ? 'zen' : 'match');
+    CT.Music.setOn(v !== 'off');
+    showStyle();
+  }
+
+  function setShown(k, on) {
+    shown[k] = on;
+    try { localStorage.setItem('ct.' + k, on ? '1' : '0'); } catch (e) { /* storage is optional */ }
+    document.querySelectorAll('[data-show="' + k + '"]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
+    applyShown();
+    showStyle();
+  }
+
+  // the Style row: Cyberpunk or Zen when every setting it covers matches, else Custom
+  function styleNow() {
+    for (const k in STYLES) {
+      const st = STYLES[k];
+      if (st.music === music && st.hints === shown.hints && st.board === shown.board && st.ring === shown.ring) return k;
+    }
+    return 'custom';
+  }
+  function showStyle() {
+    const v = styleNow();
+    document.querySelectorAll('[data-style]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.style === v)));
+    $('stylePause').querySelector('small').textContent = v === 'zen' ? 'Zen' : v === 'cyberpunk' ? 'Cyberpunk' : 'Custom';
+  }
+  function setStyle(k) {
+    const st = STYLES[k];
+    if (!st) return;
+    for (const s of ['hints', 'board', 'ring']) setShown(s, st[s]);
+    setMusic(st.music);
   }
 
   function inMatch() { return !!game && $('menu').hidden; }
@@ -2056,13 +2110,6 @@
     if (!on) leaveFullscreen(); else if (inMatch()) goFullscreen('portrait');
   }
 
-  function setZen(on) {
-    zen = on;
-    try { localStorage.setItem('ct.zen', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
-    document.querySelectorAll('[data-zen]').forEach((b) => b.setAttribute('aria-pressed', String(on)));
-    applyZen();
-  }
-
   function setView(v) {
     view = v;
     try { localStorage.setItem('ct.view', v); } catch (e) { /* storage is optional */ }
@@ -2071,7 +2118,7 @@
     const cb = $('camBtn');
     cb.textContent = v === 'first' ? '3P' : '1P';
     cb.setAttribute('aria-label', v === 'first' ? 'Switch to chase view' : 'Switch to first-person view');
-    // the pause menu's camera switch, so zen (no 1P/3P button) can still change view
+    // the pause menu's camera switch, so with the scoreboard off (no 1P/3P button) the view can still change
     $('camPause').querySelector('small').textContent = v === 'first' ? 'First person' : 'Chase';
   }
 
@@ -2407,8 +2454,13 @@
     pickLevel(level);
     document.querySelectorAll('[data-auto]').forEach((b) => b.addEventListener('click', () => setAutoMove(!autoMove)));
     setAutoMove(autoMove);
-    document.querySelectorAll('[data-music]').forEach((b) => b.addEventListener('click', () => setMusic(!musicOn)));
-    document.querySelectorAll('[data-music]').forEach((b) => b.setAttribute('aria-pressed', String(musicOn)));
+    document.querySelectorAll('#settings [data-music]').forEach((b) => b.addEventListener('click', () => setMusic(b.dataset.music)));
+    // (the pause menu's Music pill steps Cyberpunk, Zen, Off)
+    $('musicPause').addEventListener('click', () => setMusic(music === 'cyber' ? 'zen' : music === 'zen' ? 'off' : 'cyber'));
+    document.querySelectorAll('[data-show]').forEach((b) => b.addEventListener('click', () => setShown(b.dataset.show, !shown[b.dataset.show])));
+    document.querySelectorAll('#settings [data-style]').forEach((b) => b.addEventListener('click', () => setStyle(b.dataset.style)));
+    // (and its Style pill swaps between the two; from Custom it goes to Zen)
+    $('stylePause').addEventListener('click', () => setStyle(styleNow() === 'zen' ? 'cyberpunk' : 'zen'));
     document.querySelectorAll('[data-sfx]').forEach((b) => b.addEventListener('click', () => { ensureAudio(); setSfx(muted); }));
     setSfx(!muted);
     const setHaptics = (on) => {
@@ -2446,7 +2498,6 @@
       b.hidden = !navigator.vibrate;   // (iPhones can't buzz from a web page)
       b.addEventListener('click', () => setHaptics(!haptics));
     });
-    document.querySelectorAll('[data-zen]').forEach((b) => b.addEventListener('click', () => setZen(!zen)));
     $('camPause').addEventListener('click', () => setView(view === 'first' ? 'chase' : 'first'));
     $('friendPill').addEventListener('click', () => {
       if (!net) return;
@@ -2600,7 +2651,8 @@
     let demoDone = true;
     try { demoDone = localStorage.getItem('ct.demo') === '1'; } catch (e) { /* storage is optional */ }
     if (!seen && !demoDone && !loadSaved() && !new URLSearchParams(location.search).has('menu')) startDemo();
-    setZen(zen);
+    for (const k in shown) setShown(k, shown[k]);
+    setMusic(music, true);
     setFull(fullOn);
     const fontsReady = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
     fontsReady.then(() => { drawPortraits(); if (game) layout(); });

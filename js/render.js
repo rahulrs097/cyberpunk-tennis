@@ -851,7 +851,7 @@
     const photo = !!img && img.complete && img.naturalWidth > 0 ? img : null;
     if (p && p.held) return { text: p.ms + ' MS', label: 'PAUSED', color: PAL.warn, from: p.from, photo };
     if (b && now < b.until) return b;
-    // in zen mode the score stands in for the tag, with a slow ping under it
+    // with the scoreboard off the score stands in for the tag, with a slow ping under it
     const s = r.score;
     if (s) return { score: true, text: s.text, label: s.label, server: s.server, ping: p, color: PAL.ball, from: Math.max(s.from, p ? p.from : 0, b ? b.until : 0) };
     if (p) return { text: p.ms + ' MS', label: p.direct ? 'DIRECT PING' : 'RELAY PING', color: p.red ? PAL.warn : p.slow ? '#e4ff4a' : '#25d9ff', from: Math.max(p.from, b ? b.until : 0), photo };
@@ -1490,8 +1490,9 @@
     r.score = { ...s, from: was && was.text === s.text ? was.from : performance.now() / 1000 };
   }
 
-  // Zen mode hides the timing rings and the landing X.
-  function setZen(r, on) { r.zen = on; }
+  // The Timing circle setting: { ring: false } hides the rings round the
+  // ball and the toss. (main.js leaves out the landing X when hints are off.)
+  function setGuides(r, o) { r.noRing = !o.ring; }
 
   // Online lag for the billboard: { ms, red, held }, or null to hide it.
   function showPing(r, p) {
@@ -1933,7 +1934,6 @@
       if (groundEllipse(ctx, r, p.tx, p.ty, 0.35)) ctx.stroke();
       ctx.restore();
     }
-    if (r.zen) return;
     if (land) {
       ctx.save();
       ctx.strokeStyle = 'rgba(228,255,74,0.7)';
@@ -1943,6 +1943,7 @@
       strokeSeg(ctx, r, [L.x + k, L.y - k], [L.x - k, L.y + k]);
       ctx.restore();
     }
+    if (r.noRing) return;
     if (r.view !== 'first') drawTimingRing(ctx, r, g, info);
     if (g.phase === 'toss' && g.server === human) {
       const peakZ = 1.5 + (5.3 * 5.3) / (2 * 9.81);
@@ -2127,7 +2128,7 @@
     drawGuides(ctx, r, g, human, info, land);
     if (r.view === 'first') {
       drawRacketView(ctx, r, g, g.players[human]);
-      if (!r.zen) drawTimingRing(ctx, r, g, info);
+      if (!r.noRing) drawTimingRing(ctx, r, g, info);
     }
   }
 
@@ -2175,7 +2176,7 @@
     }
     if (r.view === 'first') {
       drawRacketView(ctx, r, g, g.players[human]);
-      if (!r.zen) drawTimingRing(ctx, r, g, info);
+      if (!r.noRing) drawTimingRing(ctx, r, g, info);
     }
   }
 
@@ -2206,7 +2207,7 @@
   CT.ballSize = ballSize;
   CT.showPing = showPing;
   CT.showScore = showScore;
-  CT.setZen = setZen;
+  CT.setGuides = setGuides;
   CT.unproject = unproject;
   CT.project = proj;
 })();
