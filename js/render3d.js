@@ -460,6 +460,7 @@ function buildStorm(scene, cam, hash) {
         vec2 p = vDir.xz / (vDir.y + 0.12) * 0.22 + vec2(drift, drift * 0.35);
         float n = texture2D(map, p).r * 0.7 + texture2D(map, p * 2.7 + 0.3).r * 0.3;
         float a = smoothstep(1.0 - cover * 1.15, 1.15 - cover * 1.15, n) * smoothstep(0.02, 0.16, vDir.y);
+        if (a < 0.002) discard;   // (clear sky between them: nothing to lay over it)
         // dark, a little purple from the city below; lit from inside by a strike
         vec3 c = mix(vec3(0.075, 0.045, 0.1), vec3(0.03, 0.032, 0.05), smoothstep(0.08, 0.5, vDir.y)) * (0.35 + 1.3 * n * n);
         float near = pow(max(dot(vDir, flashDir), 0.0), 6.0);
@@ -1596,7 +1597,8 @@ function buildRain(scene) {
         p.y += top;
         vec4 mv = viewMatrix * vec4(p, 1.0);
         vA = (1.0 - smoothstep(6.0, ${(BOX / 2).toFixed(1)}, length(mv.xyz))) * smoothstep(0.6, 2.0, length(mv.xyz)) * (0.4 + top * 1.2);
-        gl_Position = projectionMatrix * mv;
+        // (half the box is too far off or too close to show: those aren't drawn)
+        gl_Position = vA > 0.002 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0);
       }`,
     fragmentShader: `uniform float bright; varying float vA; void main() { gl_FragColor = vec4(vec3(0.55, 0.62, 0.75) * vA * 0.32 * bright, 1.0); }`,
   });

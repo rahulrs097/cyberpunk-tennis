@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.6.1 - 2026-12-24
+
+- Rain 3D's storm clouds take less work to draw.
+
 ## 1.6.0 - 2026-12-24
 
 - Max now draws the 3D courts at your phone's full resolution, and Sharp at 75%, so Sharp looks like the old Max.

@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.6.0";
+  CT.VERSION = "1.6.1";
   CT.NEWS = [
+    {
+      "v": "1.6.1",
+      "date": "2026-12-24",
+      "notes": [
+        "Rain 3D's storm clouds take less work to draw."
+      ]
+    },
     {
       "v": "1.6.0",
       "date": "2026-12-24",
