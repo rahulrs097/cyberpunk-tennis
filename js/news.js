@@ -2,16 +2,26 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.6.0";
+  CT.VERSION = "1.7.0";
   CT.NEWS = [
     {
-      "v": "1.6.0",
+      "v": "1.7.0",
       "date": "2026-12-24",
       "notes": [
         "An announcer now calls out each achievement as it goes up on the billboard.",
         "The announcer is also the umpire: it calls outs, faults and the score after each point.",
         "Thunder drops under the announcer so you can always hear it.",
         "Turn the announcer off in Settings > Audio. It stays quiet in Zen."
+      ]
+    },
+    {
+      "v": "1.6.0",
+      "date": "2026-12-24",
+      "notes": [
+        "Max now draws the 3D courts at your phone's full resolution, and Sharp at 75%, so Sharp looks like the old Max.",
+        "Lighter 3D drawing, so the extra pixels cost less.",
+        "Fixed the whole screen blinking at Sharp graphics on some phones.",
+        "Fixed the lamps and string lights sometimes not glowing."
       ]
     },
     {

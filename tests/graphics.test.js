@@ -86,7 +86,7 @@ test('without 3D players there are no shadows to drop', () => {
 });
 
 test('the remembered choice comes back with its shadows, without a test', () => {
-  const slot = 'rain+3ds 412x915@2.6';
+  const slot = 'rain+3ds+share 412x915@2.6';
   const p = phone(ms({ 1: 18 }), { saved: { [slot]: { q: 1, s: false, at: Date.now() } } });
   assert.equal(p.r.calib, null);
   assert.equal(at(p), '1');
