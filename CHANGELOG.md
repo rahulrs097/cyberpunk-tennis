@@ -23,9 +23,15 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
-## 1.6.1 - 2026-12-24
+## 1.7.1 - 2026-12-24
 
 - Rain 3D's storm clouds take less work to draw.
+
+## 1.7.0 - 2026-12-24
+
+- Settings has a Style choice: Cyberpunk, or Zen for a clear screen and calm music.
+- Hints, the scoreboard and the timing circle each have their own switch.
+- Music can be Cyberpunk, Zen or off.
 
 ## 1.6.0 - 2026-12-24
 
