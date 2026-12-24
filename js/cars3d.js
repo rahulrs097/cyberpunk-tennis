@@ -38,7 +38,7 @@ function beadPicture(hash) {
 // The car's one material. map: everything but the paint; mat: red = the
 // paint (in the instance's colour), green = roughness, blue = a lamp.
 function carMat(map, mat, light) {
-  const m = litMat({ map, roughness: 1, metalness: 0 }, { light });
+  const m = litMat({ map, roughness: 1, metalness: 0 }, { round: 0.3, light });
   const lit = m.onBeforeCompile;
   m.onBeforeCompile = (s) => {
     lit(s);
@@ -67,7 +67,8 @@ function carMat(map, mat, light) {
         // shows the lamp heads, the city round the roof and the dark ground
         float gloss = max(paint, smoothstep(0.35, 0.05, cm.g));
         vec3 v = normalize(vViewPosition), r = reflect(-v, normal);
-        float f = 0.045 + 0.955 * pow(1.0 - clamp(dot(dry, v), 0.0, 1.0), 5.0);
+        float f = 0.045 + 0.955 * pow(1.0 - rFacing(dry, vViewPosition), 5.0);
+        float turn = 4.0 * rTurn(normal), k1 = 1.0 / (1.0 + 1400.0 * turn), k2 = 1.0 / (1.0 + 90.0 * turn);   // (highlights spread, and dimmed to match)
         vec3 rw = inverseTransformDirection(r, viewMatrix);
         vec3 env = rNight(r, 0.02);
         if (skyOn > 0.5) {
@@ -78,9 +79,9 @@ function carMat(map, mat, light) {
         for (int i = 0; i < 6; i++) {
           vec3 l = rLamp[i] + vViewPosition; float d2 = dot(l, l); l /= sqrt(d2);
           float a = dot(r, l);
-          if (a > 0.9) hot += rLampC[i] / 190.0 * (pow(a, 1400.0) * 34.0 + pow(a, 90.0) * 0.55) * smoothstep(0.1, 0.4, dot(l, rUp));
+          if (a > 0.9) hot += rLampC[i] / 190.0 * (pow(a, 1400.0 * k1) * 34.0 * k1 + pow(a, 90.0 * k2) * 0.55 * k2) * smoothstep(0.1, 0.4, dot(l, rUp));
         }
-        outgoingLight += gloss * f * (env * 1.5 + hot);
+        outgoingLight = rCap(outgoingLight + gloss * f * (env * 1.5 + hot));
       }
       #include <opaque_fragment>`);
   };

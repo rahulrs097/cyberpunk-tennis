@@ -5,8 +5,9 @@
 // The rooftop is baked and has no live lights, so adding three.js lights
 // (and shadow maps the whole court must read) would cost a phone dearly.
 // Instead: 1) litMat() adds the six lamps, the night sky and the city's
-// glow to their own material, nothing else in the scene pays for it; 2) LampShadows draws each player's outline as the two strongest
-// lamps throw it on the ground into one small picture, laid on the court.
+// glow to their own material, nothing else in the scene pays for it;
+// 2) LampShadows draws each player's outline as the two strongest lamps throw
+// it on the ground into one small picture, laid on the court.
 // Nothing here feeds back into the game.
 import * as THREE from 'three';
 
@@ -21,6 +22,7 @@ const U = {
   rLampC: { value: Array.from({ length: NL }, () => new THREE.Color()) },
   rUp: { value: new THREE.Vector3(0, 1, 0) },
   rFlash: { value: 0 },
+  rPx: { value: 600 },   // how many pixels a metre covers, a metre away
 };
 let lampsAt = [];
 
@@ -34,8 +36,10 @@ export function setLamps(lamps, V) {
   });
 }
 // once a frame, before drawing; flash: how bright the lightning is (0..1)
-export function lightFrame(cam, flash = 0) {
+// height: the picture's, in pixels
+export function lightFrame(cam, flash, height) {
   cam.updateMatrixWorld();
+  U.rPx.value = cam.projectionMatrix.elements[5] * height / 2;
   lampsAt.forEach((p, i) => U.rLamp.value[i].copy(p).applyMatrix4(cam.matrixWorldInverse));
   U.rUp.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
   U.rFlash.value = flash;
@@ -53,6 +57,22 @@ vec3 rNight(vec3 d, float r) {
   return c + rFlash * vec3(0.75, 0.8, 1.1) * smoothstep(-0.4, 1.0, y);
 }
 `;
+// Against shimmer: what is brighter than its surroundings and smaller than a
+// pixel comes and goes as things move.
+// rTurn: how much the surface turns within a pixel (highlights spread by it).
+// rFacing: how squarely it faces the eye, never less than the average over a
+// pixel at the outline of something of this roundness (m), so that the glow
+// at grazing angles fades with distance and is not a thin bright line.
+// rCap: a lone very bright sample would outweigh the rest of its pixel.
+// EDGE: on an outline only part of a pixel is on the shape, so what the
+// corners hand on is read there and not at the pixel's middle, off the shape.
+const CALM = (round) => `
+uniform float rPx;
+float rTurn(vec3 n) { vec3 a = dFdx(n), b = dFdy(n); return min(0.25 * (dot(a, a) + dot(b, b)), 0.09); }
+float rFacing(vec3 n, vec3 at) { return clamp(max(dot(n, normalize(at)), sqrt(at.z / rPx * ${(0.72 / round).toFixed(2)})), 0.0, 1.0); }
+vec3 rCap(vec3 c) { return c * min(1.0, 1.6 / max(max(c.r, c.g), max(c.b, 1e-4))); }
+`;
+const EDGE = (way) => `#undef varying\n#define varying centroid ${way}\n`;
 const LIGHT = `
 #include <lights_fragment_begin>
 for (int i = 0; i < ${NL}; i++) {
@@ -91,9 +111,9 @@ const SOFT_V = `
 const SOFT = `
 {
   vec3 v = normalize(vViewPosition), l = normalize(vFrom), h = normalize(l + v);
-  float r = max(surf.x, 0.06), a2 = r * r * r * r, nh = max(dot(normal, h), 0.0), lh = max(dot(l, h), 0.1), d = nh * nh * (a2 - 1.0) + 1.0;
+  float r = max(surf.x, 0.06), a2 = min(r * r * r * r + 2.0 * rTurn(normal), 1.0), nh = max(dot(normal, h), 0.0), lh = max(dot(l, h), 0.1), d = nh * nh * (a2 - 1.0) + 1.0;
   vec3 dif = diffuseColor.rgb * (1.0 - surf.y), f0 = mix(vec3(0.04), diffuseColor.rgb, surf.y);
-  float nv = 1.0 - clamp(dot(normal, v), 0.0, 1.0), nv2 = nv * nv;
+  float nv = 1.0 - rFacing(normal, vViewPosition), nv2 = nv * nv;
   reflectedLight.directDiffuse += dif * (vLit * RECIPROCAL_PI + rNight(normal, 0.9) * 1.1)
     + f0 * vSum * max(dot(normal, l), 0.0) * a2 / (PI * d * d * 4.0 * lh * lh * (r + 0.5))
     + (f0 + max(vec3(1.0 - r) - f0, 0.0) * nv2 * nv2 * nv) * rNight(reflect(-v, normal), r) * 1.9 * (1.0 - 0.45 * r);
@@ -118,13 +138,17 @@ const GRAIN_N = `
 {
   vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx);
   float det = dot(sx, r1) * faceDirection;
-  normal = normalize(abs(det) * normal - sign(det) * grainBump * (dFdx(gr) * r1 + dFdy(gr) * r2));
+  // (too fine to see from here: it turns into roughness instead)
+  float fine = smoothstep(0.005, 0.022, length(fwidth(vRest)) * grainSize);
+  normal = normalize(abs(det) * normal - sign(det) * grainBump * (1.0 - fine) * (dFdx(gr) * r1 + dFdy(gr) * r2));
+  roughnessFactor = min(roughnessFactor + 0.16 * fine, 1.0);
 }`;
 // A PBR material (three's MeshStandardMaterial settings) lit as above.
 // rim: a faint glow round the edge in the character's colour;
 // grain: { map, size (tiles across the resting shape), bump (m) }
+// round: how round its outline mostly is (m)
 // light: the cheaper lighting (SOFT)
-export function litMat(params, { rim = 0x000000, rimK = 0, grain = null, light = false } = {}) {
+export function litMat(params, { rim = 0x000000, rimK = 0, grain = null, round = 0.1, light = false } = {}) {
   const { roughness = 1, metalness = 0, ...rest } = params;
   const m = light ? new THREE.MeshLambertMaterial(rest) : new THREE.MeshStandardMaterial(params);
   const c = new THREE.Color(rim).multiplyScalar(rimK);
@@ -137,17 +161,74 @@ export function litMat(params, { rim = 0x000000, rimK = 0, grain = null, light =
         .replace('#include <color_fragment>', 'surf = rSurf;\n#include <color_fragment>')
         .replace('#include <lights_fragment_begin>', SOFT).replace('#include <lights_fragment_maps>', '').replace('#include <lights_fragment_end>', '');
     }
-    s.fragmentShader = HEAD + s.fragmentShader
+    s.fragmentShader = HEAD + CALM(round) + s.fragmentShader
       .replace('#include <lights_fragment_begin>', LIGHT)
-      .replace('#include <opaque_fragment>', 'float fr = 1.0 - abs(dot(normal, normalize(vViewPosition)));\noutgoingLight += rRim * fr * fr * fr;\n#include <opaque_fragment>');
-    if (!grain) return;
+      .replace('#include <opaque_fragment>', 'float fr = 1.0 - rFacing(normal, vViewPosition);\noutgoingLight = rCap(outgoingLight + rRim * fr * fr * fr);\n#include <opaque_fragment>');
+    if (!grain) { s.vertexShader = EDGE('out') + s.vertexShader; s.fragmentShader = EDGE('in') + s.fragmentShader; return; }
     Object.assign(s.uniforms, { grain: { value: grain.map }, grainSize: { value: grain.size }, grainBump: { value: grain.bump } });
     s.vertexShader = s.vertexShader.replace('#include <common>', GRAIN_V).replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position; vRestN = normal;');
     s.fragmentShader = GRAIN_F + s.fragmentShader
       .replace('#include <color_fragment>', '#include <color_fragment>\nfloat gr = grainAt();\ndiffuseColor.rgb *= 0.72 + 0.5 * gr;')
       .replace('#include <normal_fragment_maps>', light ? '' : GRAIN_N);
+    s.vertexShader = EDGE('out') + s.vertexShader;
+    s.fragmentShader = EDGE('in') + s.fragmentShader;
   };
   m.customProgramCacheKey = () => 'real3d' + (grain ? '-grain' : '') + (light ? '-light' : '');
+  return m;
+}
+
+// ---------------- thin lights ----------------
+// The glowing dots and trims are thinner than a pixel from across the net,
+// and would blink as they move. thicken() notes how each corner sits round
+// the middle of its dot or strip; glowMat() then draws them no thinner than
+// a couple of pixels, with soft sides, and as much fainter as they are wider
+// than they should be. unit: metres to one step of the shape's own size
+export function thicken(geo, unit) {
+  const p = geo.attributes.position, nor = geo.attributes.normal, n = p.count, ix = geo.index.array;
+  const up = Int32Array.from({ length: n }, (_, i) => i), top = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  for (let i = 0; i < ix.length; i += 3) { up[top(ix[i])] = top(ix[i + 1]); up[top(ix[i + 2])] = top(ix[i + 1]); }
+  const sets = {}, P = [], N = [], v = new THREE.Vector3(), mid = new THREE.Vector3(), along = new THREE.Vector3(), out = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    (sets[top(i)] || (sets[top(i)] = [])).push(i);
+    P.push(new THREE.Vector3().fromBufferAttribute(p, i).multiplyScalar(unit)); N.push(new THREE.Vector3().fromBufferAttribute(nor, i));
+  }
+  const thin = new Float32Array(n * 4), mean = (o, s, of) => { o.set(0, 0, 0); for (const i of s) o.add(of[i]); return o.divideScalar(s.length); };
+  for (const s of Object.values(sets)) {
+    mean(mid, s, P);
+    const dot = s.every((i) => P[i].distanceTo(mid) < 0.02);
+    let r = 0;
+    const at = s.map((i) => {
+      if (dot) return P[i].clone().sub(mid);
+      // a strip: from the middle of the stretch round here, straight across
+      // (not along it, and not out from the body it lies on)
+      mean(out, s.filter((j) => P[j].distanceTo(P[i]) < 0.017), N).normalize();
+      const near = s.filter((j) => P[j].distanceTo(P[i]) < 0.05 && N[j].dot(out) > 0.3);
+      if (!near.length) return new THREE.Vector3();
+      mean(mid, near, P);
+      let far = 0;
+      for (const j of near) { v.copy(P[j]).sub(P[i]); if (v.lengthSq() > far) { far = v.lengthSq(); along.copy(v); } }
+      along.addScaledVector(out, -along.dot(out)).normalize();
+      v.copy(P[i]).sub(mid);
+      return v.addScaledVector(along, -v.dot(along)).addScaledVector(out, -v.dot(out)).clampLength(0, 0.008).clone();
+    });
+    for (const a of at) r = Math.max(r, a.length());
+    s.forEach((i, k) => thin.set([...at[k].divideScalar(r || 1).toArray(), dot ? r : -r], i * 4));
+  }
+  geo.setAttribute('thin', new THREE.BufferAttribute(thin, 4));
+}
+export function glowMat(unit, params) {
+  const m = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, transparent: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, ...params });
+  m.onBeforeCompile = (s) => {
+    s.uniforms.rPx = U.rPx;
+    // (as far off as the figure's feet are)
+    s.vertexShader = 'uniform float rPx; attribute vec4 thin; varying vec4 vThin;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      float r = max(abs(thin.w), 0.001), wide = max(1.0, 1.3 * -modelViewMatrix[3].z / (rPx * r));
+      transformed += thin.xyz * r * (wide - 1.0) / ${unit.toFixed(4)};
+      vThin = vec4(thin.xyz, thin.w > 0.0 ? wide * wide * 0.5 : wide * 0.67);`);
+    s.fragmentShader = 'varying vec4 vThin;\n' + s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      diffuseColor.a *= mix(1.0, min(1.0, max(0.0, 1.0 - dot(vThin.xyz, vThin.xyz)) / vThin.w), clamp(vThin.w * 2.0 - 1.4, 0.0, 1.0));`);
+  };
+  m.customProgramCacheKey = () => 'real3d-thin' + unit.toFixed(4);
   return m;
 }
 

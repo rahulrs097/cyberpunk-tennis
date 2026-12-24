@@ -51,6 +51,9 @@ test('3D players and Shadows are on unless switched off', () => {
   assert.match(html, /<button data-shadows aria-pressed="true">Shadows</);
   assert.match(js, /models3d = localStorage\.getItem\('ct\.chars3d'\) !== '0';/);
   assert.match(js, /shadowsOn = localStorage\.getItem\('ct\.shadows'\) !== '0';/);
+  // (on Auto, the switch only shows what Auto graphics chose)
+  assert.match(js, /if \(!auto\) renderer\.lampShadows = shadowsOn;/);
+  assert.match(js, /renderer\.onAuto = showShadows;/);
   for (const k of ['models', 'shadows']) assert.match(js, new RegExp(`querySelectorAll\\('\\[data-${k}\\]'\\)\\.forEach\\(\\(b\\) => b\\.addEventListener\\('click'`));
 });
 

@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { litMat } from './real3d.js';
+import { glowMat, litMat, thicken } from './real3d.js';
 import { OctopusRig, PhilosopherRig, clamp01, joint3, set } from './rig3d.js';
 
 const DIR = 'models/players/';
@@ -49,6 +49,7 @@ async function loadKit(id, light) {
     for (let i = 0; i < c.count; i++) for (let k = 0; k < 3; k++) out[i * 3 + k] = Math.round(c.getComponent(i, k) ** 2 * 65535);
     o.geometry.setAttribute('color', new THREE.BufferAttribute(out, 3, true));
   });
+  thicken(kit.geo.glow, kit.inverses[0].elements[0]);
   kits[fileOf(id, light)] = kit;
 }
 
@@ -130,7 +131,7 @@ function buildPhilosopher(kit, colors, light) {
     cloth: litMat({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide }, { light }),
     hair: litMat({ map: tex.hair, vertexColors: true, roughness: 0.45 }, { light }),
     metal: litMat({ vertexColors: true, roughness: 0.3, metalness: 1 }, { light }),
-    glow: new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(1.5, 1.5, 1.5), toneMapped: false }),
+    glow: glowMat(kit.inverses[0].elements[0], { color: new THREE.Color(1.5, 1.5, 1.5) }),
     cast: new THREE.MeshBasicMaterial(),
   });
   const racket = buildRacket(colors.glow, light);
@@ -308,7 +309,7 @@ function lay(P, bones, rest, under, q) {
 
 function buildOctopus(kit, colors, light) {
   const root = new THREE.Group();
-  const glow = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+  const glow = glowMat(kit.inverses[0].elements[0]);
   const { bone, at } = assemble(kit, root, {
     // (the file's shape is scaled to fit -1..1: its first bone knows by how much)
     skin: litMat({ vertexColors: true, roughness: 0.27 }, { rim: colors.glow, rimK: 0.12, grain: { map: kit.tex.grain, size: kit.inverses[0].elements[0] / 0.27, bump: 0.003 }, light }),

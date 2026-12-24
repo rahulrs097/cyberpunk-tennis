@@ -32,7 +32,7 @@ const LITE = /[?&]3d=lite\b/.test(location.search);
 // player looked jagged next to Smooth's (Rahul, 2026-12-14), so it has 4x
 // (phone GPUs resolve MSAA in their tiles, so at 1x pixels it is cheap).
 // small: 2048 px baked textures.
-const LEVELS = [{ dpr: 1, bloom: false, small: true }, { dpr: 1, bloom: true, samples: 4, small: true }, { dpr: 1.25, bloom: true, samples: 2 }];
+const LEVELS = [{ dpr: 1, bloom: false, small: true }, { dpr: 1, bloom: true, samples: 4, small: true }, { dpr: 1.25, bloom: true, samples: 4 }];
 const MAX = { dpr: 2, bloom: true, samples: 4 };
 // Smooth and Balanced draw lighter models (js/people3d.js, js/cars3d.js)
 const isLight = (r) => LITE || (!r.max && r.quality < 2);
@@ -235,6 +235,8 @@ export function create3d(r, R) {
     // everything loaded, and drawn once out of sight (so the shaders are
     // built before it is seen): render.js shows the view only then
     loaded: () => complete && warm,
+    // the models this graphics level draws are all here (Auto's test waits)
+    settled: (r) => { const l = isLight(r); return !r.chars3d || (carsReady(l) && ['philosopher', 'octopus'].every((id) => personReady(id, l))); },
     progress: () => (complete ? 1 : self3dProgress()),
     // ?prof: what the last frame cost the GPU, roughly
     stats() {
@@ -262,7 +264,7 @@ export function create3d(r, R) {
       ball.update(r, g, cam);
       makeWet(!!r.wet, now, r);
       storm.update(r, now, f, sky.stars, !!r.wet);
-      lightFrame(cam, storm.flash());
+      lightFrame(cam, storm.flash(), gl.domElement.height);
       parkCars(!!r.wet, isLight(r));
       if (r.chars3d && r.lampShadows) lampShadows.render(gl);
       if (composer) composer.render(); else gl.render(scene, cam);

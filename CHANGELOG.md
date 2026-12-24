@@ -26,7 +26,7 @@ makes a GitHub release from the same notes.
 
 - Lifelike players in the 3D courts, lit by the court's lamps.
 - New parked cars, from sports cars to pickups.
-- The lamps cast the 3D players' shadows. Settings has a switch for them.
+- The lamps cast the 3D players' shadows. Auto graphics drops them if your phone needs it.
 
 ## 1.2.1 - 2026-12-22
 

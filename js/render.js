@@ -51,7 +51,8 @@
       quality: AUTO_START,
       auto: true,      // false once the player picks a Graphics level (setQuality)
       frames: [],
-      tried: [],       // quality levels whose trial step down didn't help (watchFrameRate)
+      step: 0,         // where Auto is among its steps (autoSteps)
+      tried: [],       // steps whose trial step down didn't help (watchFrameRate)
       trial: null,
       lastT: 0,
       anim: [],
@@ -473,35 +474,43 @@
   // ?gfxtest ignores the remembered level.
   const AUTO_KEY = 'ct.autoGfx', AUTO_DAYS = 14;
   const AUTO_RETEST = /[?&]gfxtest\b/.test(location.search);
+  // Auto's steps, best look first: [graphics level, the lamps' real shadows].
+  // The level brings its own detail with it: the 3D players and cars are the
+  // light models at 0 and 1 (render3d.js isLight). Shadows go before the
+  // glow does (Rahul, 2026-12-24: Auto takes care of both).
+  const STEPS_3D = [[2, true], [1, true], [1, false], [0, false]], STEPS = [[2, true], [1, true], [0, true]];
+  const autoSteps = (r) => (r.want3d && r.chars3d ? STEPS_3D : STEPS);
   function autoSlot(r) {
     const s = window.screen || {}, a = s.width || 0, b = s.height || 0;
     // (3D models cost more than the flat cards, so each look is tested apart)
-    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? '+3dx' + (r.lampShadows ? 's' : '') : '') : 'flat'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
+    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? '+3ds' : '') : 'flat'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
   }
+  // the remembered step, or -1
   function autoSaved(r) {
-    if (AUTO_RETEST) return null;
+    if (AUTO_RETEST) return -1;
     try {
       const v = (JSON.parse(localStorage.getItem(AUTO_KEY)) || {})[autoSlot(r)];
-      if (v && [0, 1, 2].includes(v.q) && Date.now() - v.at < AUTO_DAYS * 864e5) return v.q;
+      if (v && Date.now() - v.at < AUTO_DAYS * 864e5) return autoSteps(r).findIndex(([q, s]) => q === v.q && (s === v.s || v.s == null));
     } catch (e) { /* storage is optional */ }
-    return null;
+    return -1;
   }
-  function autoSave(r, q = r.quality) {
+  function autoSave(r, i = r.step) {
     try {
-      const all = JSON.parse(localStorage.getItem(AUTO_KEY)) || {};
-      all[autoSlot(r)] = { q, at: Date.now() };
+      const all = JSON.parse(localStorage.getItem(AUTO_KEY)) || {}, [q, s] = autoSteps(r)[i];
+      all[autoSlot(r)] = { q, s, at: Date.now() };
       localStorage.setItem(AUTO_KEY, JSON.stringify(all));
     } catch (e) { /* storage is optional */ }
   }
-  // (Re)start Auto for the look now chosen: the remembered level, or a test
+  // (Re)start Auto for the look now chosen: the remembered step, or a test
   // starting from AUTO_START.
   function autoBegin(r) {
     const saved = autoSaved(r);
-    const q = saved == null ? AUTO_START : saved;
-    r.quality = q;
+    r.step = saved >= 0 ? saved : autoSteps(r).findIndex(([q]) => q === AUTO_START);
+    [r.quality, r.lampShadows] = autoSteps(r)[r.step];
     r.frames.length = 0; r.tried = []; r.trial = null; r.want = null;
     r.autoSlot = autoSlot(r);
-    r.calib = saved == null ? { skip: CAL_SKIP, from: null, gap: 0, t0: 0, from0: 0, w0: 0, n: 0 } : null;
+    r.calib = saved >= 0 ? null : { skip: CAL_SKIP, log: [], t0: 0, from0: 0, w0: 0, n: 0, held: 0 };
+    if (r.onAuto) r.onAuto();
   }
 
   // Theme: 'cyberpunk' is the flat neon view drawn here; 'concrete' is the
@@ -587,25 +596,32 @@
   // Auto graphics' test (r.calib, before play; see autoBegin): skip
   // CAL_SKIP frames after each change (shaders and buffers being built),
   // then time CAL_N. Slower than CAL_SLOW (~45 fps) steps a level down and
-  // times again. If a step down didn't speed things up, the screen itself
-  // is what's slow (an iPhone in Low Power Mode shows 30 frames a second),
-  // so the level above comes back. A test that can't finish in CAL_MAX
-  // seconds keeps what it has, without remembering it.
+  // times again (two steps if it's twice too slow). If a step down didn't
+  // speed things up at all, the lowest is timed next: when even that is no
+  // faster, the screen itself is what's slow (an iPhone in Low Power Mode
+  // shows 30 frames a second). When nothing is fast enough, the best look
+  // that runs as well as the fastest (within CAL_SAME) stays. A test that
+  // can't finish in CAL_MAX seconds keeps what it has, without remembering
+  // it. A step that changes models waits for them to load, CAL_HOLD at most.
   //
   // (Frame times, not drawing times, decide: Chrome on Android just records
   // our drawing calls, and its GPU does the real drawing afterwards, so a
   // struggling phone there looks quick if you only time the calls.)
-  const CAL_SKIP = 20, CAL_N = 40, CAL_SLOW = 0.022, CAL_MAX = 8;
+  const CAL_SKIP = 20, CAL_N = 40, CAL_SLOW = 0.022, CAL_SAME = 1.07, CAL_MAX = 8, CAL_HOLD = 4;
   // After the test, frames are averaged over WATCH_N (3 s): slower than ~22
   // fps, or ~33 fps while drawing takes most of a frame, steps down for
-  // good; slower than ~36 fps gets a trial step down that's kept only if
-  // the frame rate rises. In a match a step waits for the point to end.
+  // good; slower than ~36 fps gets a trial step down, and another, until the
+  // frame rate rises; if none helps the look comes back. In a match each
+  // step waits for the point to end.
   const WATCH_N = 180;
 
-  function autoStep(r, q) {
-    r.quality = q;
+  function autoStep(r, i) {
+    const was = r.quality;
+    r.step = i;
+    [r.quality, r.lampShadows] = autoSteps(r)[i];
     r.frames.length = 0;
-    if (r.args) resize(r, ...r.args);
+    if (r.quality !== was && r.args) resize(r, ...r.args);   // (shadows alone need no new canvases)
+    if (r.onAuto) r.onAuto();
   }
 
   function autoSettle(r) {
@@ -628,6 +644,7 @@
       c.last = now;
       if (!c.t0) { c.t0 = now; return; }
       if (long > 1) { c.t0 += long; if (c.skip < 0) { c.w0 = now; c.n = 0; } return; }
+      if (r.want3d && r.three && r.three.settled && c.held < CAL_HOLD && !r.three.settled(r)) { c.held += long; c.t0 += long; c.skip = CAL_SKIP; c.from0 = 0; return; }
       if (now - c.t0 > CAL_MAX) { r.calib = null; return; }
       // Frames are timed by the clock between their ends (not the capped dt),
       // and skipping and timing stop early after 0.4 s and 1 s, so a very
@@ -637,13 +654,15 @@
       if (c.skip >= 0) { c.skip = -1; c.w0 = now; c.n = 0; return; }   // the timing starts at the end of this frame
       c.n++;
       if (c.n < CAL_N && !(c.n >= 2 && now - c.w0 > 1)) return;
-      const gap = (now - c.w0) / c.n;
-      if (c.from != null && gap > c.gap * 0.85) { autoStep(r, c.from); autoSettle(r); return; }
-      if (gap > CAL_SLOW && r.quality > 0) {
-        c.from = r.quality; c.gap = gap; c.skip = CAL_SKIP; c.from0 = 0;
-        autoStep(r, r.quality - 1);
+      const gap = (now - c.w0) / c.n, last = autoSteps(r).length - 1, prev = c.log[c.log.length - 1];
+      c.log.push({ i: r.step, gap });
+      if (gap > CAL_SLOW && r.step < last) {
+        c.skip = CAL_SKIP; c.from0 = 0; c.held = 0;
+        autoStep(r, prev && gap > prev.gap * 0.97 ? last : Math.min(last, r.step + (gap > CAL_SLOW * 2 ? 2 : 1)));
         return;
       }
+      const best = Math.min(...c.log.map((t) => t.gap)), keep = gap > CAL_SLOW ? c.log.find((t) => t.gap <= best * CAL_SAME).i : r.step;
+      if (keep !== r.step) autoStep(r, keep);
       autoSettle(r);
       return;
     }
@@ -656,25 +675,28 @@
       r.want = null;
       return;
     }
-    if (r.quality === 0 && !r.trial) return;
+    const last = autoSteps(r).length - 1;
+    if (r.step === last && !r.trial) return;
     r.frames.push([dt, work]);
     if (r.frames.length < WATCH_N) return;
     const avg = (i) => r.frames.reduce((a, f) => a + f[i], 0) / r.frames.length;
     const gap = avg(0), busy = avg(1);
     r.frames.length = 0;
-    const go = (q) => { if (rally) r.want = q; else autoStep(r, q); };
+    const go = (i) => { if (rally) r.want = i; else autoStep(r, i); };
     const t = r.trial;
     if (t) {
+      // it helped: keep the lighter look
+      if (gap < t.gap * 0.85 || (gap < 0.028 && gap < t.gap * 0.95)) { r.trial = null; autoSave(r); return; }
+      if (r.step < last) { go(r.step + 1); return; }
       r.trial = null;
-      if (gap < t.gap * 0.85) { autoSave(r, t.from - 1); return; }   // it helped: keep the lighter look
       r.tried.push(t.from);
       go(t.from);
       return;
     }
-    if ((gap > 0.03 && busy > 0.012) || gap > 0.045) { const q = r.quality - 1; go(q); autoSave(r, q); return; }
-    if (gap > 0.028 && !r.tried.includes(r.quality)) {
-      r.trial = { from: r.quality, gap };
-      go(r.quality - 1);
+    if ((gap > 0.03 && busy > 0.012) || gap > 0.045) { go(r.step + 1); autoSave(r, r.want != null ? r.want : r.step); return; }
+    if (gap > 0.028 && !r.tried.includes(r.step)) {
+      r.trial = { from: r.step, gap };
+      go(r.step + 1);
     }
   }
 
@@ -2094,9 +2116,10 @@
     if (f.t >= 1) { f.v = f.n / f.t; f.n = 0; f.t = 0; }
     ctx.save();
     ctx.font = '700 13px sans-serif'; ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(4, r.H - 24, 140, 20);
+    const words = `${f.v.toFixed(0)} fps${d3 ? ' 3D' : ''} x${d3 ? d3.stats().dpr : r.dpr}  ${r.auto ? 'Auto: ' : ''}${r.max ? 'Max' : ['Smooth', 'Balanced', 'Sharp'][r.quality]}${d3 && r.chars3d ? (r.lampShadows ? ' + shadows' : ', no shadows') : ''}`;
+    ctx.fillRect(4, r.H - 24, ctx.measureText(words).width + 12, 20);
     ctx.fillStyle = '#e4ff4a';
-    ctx.fillText(`${f.v.toFixed(0)} fps${d3 ? ' 3D' : ''} x${d3 ? d3.stats().dpr : r.dpr}`, 10, r.H - 9);
+    ctx.fillText(words, 10, r.H - 9);
     if (d3 && SHOW_PROF) {
       const s = d3.stats();
       const lines = [`${s.calls} draws  ${(s.tris / 1000).toFixed(0)}k tris`, `${s.tex} textures  ${s.geo} meshes`, `${s.glow}  bake ${s.bake}`];
@@ -2185,6 +2208,7 @@
   CT.loading3d = loading3d;
   CT.setView = setView;
   CT.setQuality = setQuality;
+  CT.watchFrameRate = watchFrameRate;
   CT.setTheme = setTheme;
   CT.setBall = setBall;
   CT.stormEvent = stormEvent;

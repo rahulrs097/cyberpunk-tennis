@@ -79,7 +79,8 @@
     models3d = localStorage.getItem('ct.chars3d') !== '0';
   } catch (e) { /* storage is optional */ }
   // Settings' Shadows toggle: the 3D players throw their real shadows from the
-  // lamps, or stand on a plain soft one. On unless switched off.
+  // lamps, or stand on a plain soft one. On unless switched off. (Auto
+  // graphics decides for itself, and the switch shows what it chose.)
   let shadowsOn = true;
   try { shadowsOn = localStorage.getItem('ct.shadows') !== '0'; } catch (e) { /* storage is optional */ }
   let ballLook = 'neon';
@@ -2163,6 +2164,7 @@
     const was = renderer.quality, wasMax = renderer.max;
     CT.setQuality(renderer, GFX[value]);
     if ((renderer.quality !== was || renderer.max !== wasMax) && renderer.args) CT.resizeRenderer(renderer, ...renderer.args);
+    showShadows();
   }
 
   function setTheme(value) {
@@ -2179,10 +2181,12 @@
   }
 
   function showShadows() {
-    renderer.lampShadows = shadowsOn;
+    const none = theme === 'cyberpunk' || !models3d, auto = gfx === 'auto';   // (only the 3D players throw them)
+    if (!auto) renderer.lampShadows = shadowsOn;
     document.querySelectorAll('[data-shadows]').forEach((b) => {
-      b.disabled = theme === 'cyberpunk' || !models3d;   // (only the 3D players throw them)
-      b.setAttribute('aria-pressed', String(shadowsOn));
+      b.disabled = none || auto;
+      b.classList.toggle('by-auto', auto && !none);
+      b.setAttribute('aria-pressed', String(auto ? !!renderer.lampShadows : shadowsOn));
     });
   }
 
@@ -2190,7 +2194,6 @@
     shadowsOn = on;
     try { localStorage.setItem('ct.shadows', on ? '1' : '0'); } catch (e) { /* storage is optional */ }
     showShadows();
-    CT.setTheme(renderer, theme);   // (as in setModels)
   }
 
   function setStorm(on) {
@@ -2505,6 +2508,7 @@
     });
     setView(view);
     document.querySelectorAll('[data-gfx]').forEach((b) => b.addEventListener('click', () => setGfx(b.dataset.gfx)));
+    renderer.onAuto = showShadows;   // (Auto graphics took a step)
     setGfx(gfx);
     document.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.theme)));
     // the menu's court pill steps through the themes: Rain 3D, Concrete 3D, Cyberpunk

@@ -480,6 +480,11 @@
   .seg.toggles.list button:disabled { opacity: 0.4; }
   .seg.toggles.list button:disabled::after { width: auto; height: auto; background: none; box-shadow: none; font-size: 11px; color: var(--muted); }
   .seg.toggles.list button[data-storm]:disabled::after { content: 'Rain 3D only'; }
+  .seg.toggles.list button[data-shadows]:disabled::after { content: '3D players only'; }
+  /* (Auto graphics decides: says so, and what it chose) */
+  .seg.toggles.list button.by-auto:disabled { opacity: 0.75; }
+  .seg.toggles.list button.by-auto[aria-pressed="true"]::after { content: 'Auto: on'; }
+  .seg.toggles.list button.by-auto[aria-pressed="false"]::after { content: 'Auto: off'; }
   .seg.tabs button { min-height: 44px; font-size: 12px; letter-spacing: 0.02em; padding: 0 2px; min-width: 0; }
   /* five graphics levels: each button only as wide as its word */
   .seg.tabs.gfx { gap: 5px; }
