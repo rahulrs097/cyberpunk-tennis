@@ -2,8 +2,18 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.5.1";
+  CT.VERSION = "1.6.0";
   CT.NEWS = [
+    {
+      "v": "1.6.0",
+      "date": "2026-12-24",
+      "notes": [
+        "Max now draws the 3D courts at your phone's full resolution, and Sharp at 75%, so Sharp looks like the old Max.",
+        "Lighter 3D drawing, so the extra pixels cost less.",
+        "Fixed the whole screen blinking at Sharp graphics on some phones.",
+        "Fixed the lamps and string lights sometimes not glowing."
+      ]
+    },
     {
       "v": "1.5.1",
       "date": "2026-12-24",
