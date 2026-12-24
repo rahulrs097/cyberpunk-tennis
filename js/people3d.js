@@ -108,7 +108,7 @@ function buildRacket(glow, light) {
     litMat({ color: c.clone().multiplyScalar(0.7), emissive: c.clone().multiplyScalar(0.1), roughness: 0.28, metalness: 0.35 }, { light }));
   handle.userData.casts = frame.userData.casts = true;   // (js/real3d.js LampShadows)
   const strings = new THREE.Mesh(new THREE.CircleGeometry(0.13, 24), new THREE.MeshBasicMaterial({
-    map: stringsTex(), color: c, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, toneMapped: false,
+    map: stringsTex(), color: c, transparent: true, opacity: 0.55, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, toneMapped: false,
   }));
   strings.scale.set(0.95, 1.25, 1);
   strings.position.y = 0.53;

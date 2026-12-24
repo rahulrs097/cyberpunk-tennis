@@ -602,6 +602,14 @@
       });
     }
   }
+  // Thunder has its own way into the mix, so it can drop under the announcer
+  // (Rahul: the voice shouldn't fight the thunder). thunderAt: when the last
+  // crack began, on the audio clock; the voice waits out its first blast.
+  let thunderBus = null, thunderAt = -1;
+  function thunderOut() {
+    if (!thunderBus) { thunderBus = audio.createGain(); thunderBus.connect(master); }
+    return thunderBus;
+  }
   // a strike `dist` m away: the crack arrives at the speed of sound, and a
   // far one is quieter and duller (the air takes the top off it)
   function thunder(dist) {
@@ -612,8 +620,9 @@
       const t = audio.currentTime + dist / 343, far = CT.clamp((dist - 150) / 550, 0, 1);
       const lp = audio.createBiquadFilter();
       lp.type = 'lowpass'; lp.frequency.value = 9000 - far * 7800;
-      lp.connect(master);
+      lp.connect(thunderOut());
       playSample(t, takes[crackTake++ % takes.length], 0.5 - far * 0.3, 1, lp);
+      thunderAt = t;
     } catch (e) { /* audio is optional */ }
   }
   // an unforced error: the sky grumbles, low and far off
@@ -621,7 +630,113 @@
     if (!audio || muted) return;
     const take = (samples.rumble || [])[0];
     if (!take) return;
-    try { playSample(audio.currentTime + 0.3, take, 0.3, 0.9 + Math.random() * 0.15, master); } catch (e) { /* audio is optional */ }
+    try { playSample(audio.currentTime + 0.3, take, 0.3, 0.9 + Math.random() * 0.15, thunderOut()); } catch (e) { /* audio is optional */ }
+  }
+
+  // The announcer: a voice calls out each achievement as it goes up on the
+  // billboard (Rahul picked voice "F dry", 2026-12-24), and is the umpire too:
+  // out, fault, then the score after each point (Rahul: "should also say umpire
+  // things"). Clips in sound/voice/ (achievement names) and sound/voice/umpire/
+  // (Kokoro TTS, Apache-2.0, voice af_bella pitched down, no reverb). One
+  // switch in Settings; quiet in Zen, with Sound off and in the tutorial.
+  let announcer = true;
+  try { announcer = localStorage.getItem('ct.announcer') !== '0'; } catch (e) { /* storage is optional */ }
+  const VOICE_VOL = 0.15;
+  const voiceClips = {};   // url -> decoded clip, or the promise of one
+  const voiceUrl = (name) => `sound/voice/${name.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '')}.mp3`;
+  const umpUrl = (key) => `sound/voice/umpire/${key}.mp3`;
+  // every umpire line: the score with the server's first (s-<server>-<receiver>),
+  // tiebreak numbers (n-*, said leader first, then the leader's name), and the rest
+  const UMPIRE = [
+    ...[0, 1, 2, 3].flatMap((a) => [0, 1, 2, 3].filter((b) => !(a === b && (a === 0 || a === 3))).map((b) => `s-${a}-${b}`)),
+    'deuce', 'adv-server', 'adv-receiver', 'game', 'set', 'match', 'out', 'fault', 'double-fault', 'time-violation', 'tiebreak',
+    ...['octopus', 'philosopher'].flatMap((c) => [`adv-${c}`, `game-${c}`, `set-${c}`, `match-${c}`, `name-${c}`]),
+    ...Array.from({ length: 21 }, (_, i) => `n-${i}`), ...Array.from({ length: 12 }, (_, i) => `all-${i + 1}`),
+  ];
+  function loadClip(url) {
+    if (!audio || voiceClips[url]) return voiceClips[url];
+    return (voiceClips[url] = fetch(url).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .then((ab) => new Promise((ok, no) => audio.decodeAudioData(ab, ok, no)))
+      .then((buf) => (voiceClips[url] = buf))
+      .catch(() => { delete voiceClips[url]; }));
+  }
+  const loadVoice = (name) => loadClip(voiceUrl(name));
+  // at a match's start: the umpire's lines decoded (they're short and come
+  // every point), and every achievement clip fetched once so it's kept for offline
+  let voiceWarm = false;
+  function warmVoice() {
+    if (!announcer || !audio) return;
+    UMPIRE.forEach((k) => loadClip(umpUrl(k)));
+    if (voiceWarm) return;
+    voiceWarm = true;
+    const names = new Set(CT.ACHIEVEMENTS.map((a) => a.name));
+    setTimeout(() => names.forEach((n) => fetch(voiceUrl(n)).catch(() => { /* offline: later */ })), 4000);
+  }
+  const voiceOn = () => audio && !muted && announcer && styleNow() !== 'zen' && !tut && !demo;
+  // One voice: lines are queued on the audio clock so the umpire and the
+  // achievements never talk over each other. A line that would start more
+  // than `late` s from now is dropped (a stale score is worse than none).
+  let voiceFreeAt = 0;
+  const THUNDER_CLEAR = 0.7, THUNDER_DUCK = 0.25;   // (s after a crack starts; thunder's level under the voice, about -12 dB)
+  function say(urls, late) {
+    if (!voiceOn()) return;
+    const clips = urls.map(loadClip);
+    const go = () => {
+      if (!voiceOn() || !clips.every((c) => c instanceof AudioBuffer)) return;
+      const now = audio.currentTime;
+      // (a far crack still on its way doesn't hold the voice: it'll arrive ducked)
+      const clear = thunderAt <= now + 0.3 ? thunderAt + THUNDER_CLEAR : 0;
+      let t = Math.max(now + 0.03, voiceFreeAt, clear);
+      if (t - now > late) return;
+      const from = t;
+      try {
+        for (const buf of clips) { playSample(t, buf, VOICE_VOL, 1, master); t += buf.duration; }
+        // thunder ducks under the voice, and comes back up after it
+        if (thunderBus) {
+          thunderBus.gain.setTargetAtTime(THUNDER_DUCK, from - 0.1, 0.03);
+          thunderBus.gain.setTargetAtTime(1, t + 0.05, 0.3);
+        }
+      } catch (e) { return; /* audio is optional */ }
+      voiceFreeAt = t + 0.2;
+    };
+    if (clips.every((c) => c instanceof AudioBuffer)) { go(); return; }
+    // not decoded yet: say it if it's ready within 0.6 s
+    const at = performance.now();
+    Promise.all(clips).then((bufs) => { bufs.forEach((b, i) => { clips[i] = b; }); if (performance.now() - at < 600) go(); });
+  }
+  const announce = (name) => say([voiceUrl(name)], 2);
+  // the umpire's call of the score after a point
+  function scoreCall(d) {
+    const ids = game.players.map((p) => p.ch.id), same = ids[0] === ids[1];
+    const who = (pre, side) => umpUrl(same ? pre : `${pre}-${ids[side]}`);
+    if (d.result === 'match') return [who('match', d.winner)];
+    if (d.result === 'set') return [who('set', d.winner)];
+    if (d.result === 'game') {
+      const tb = d.format !== 'tb' && d.games[0] === 6 && d.games[1] === 6;
+      return [who('game', d.winner), ...(tb ? [umpUrl('tiebreak')] : [])];
+    }
+    const p = d.points;
+    if (d.tiebreak) {
+      const hi = Math.max(p[0], p[1]), lo = Math.min(p[0], p[1]);
+      if (hi > 20) return null;
+      if (hi === lo) return [umpUrl(hi <= 12 ? `all-${hi}` : `n-${hi}`)];
+      const lead = p[0] > p[1] ? 0 : 1;
+      return [umpUrl(`n-${hi}`), umpUrl(`n-${lo}`), ...(same ? [] : [umpUrl(`name-${ids[lead]}`)])];
+    }
+    const s = d.server, a = p[s], b = p[1 - s];
+    if (a >= 3 && b >= 3) {
+      if (a === b) return [umpUrl('deuce')];
+      const lead = a > b ? s : 1 - s;
+      return [same ? umpUrl(lead === s ? 'adv-server' : 'adv-receiver') : umpUrl(`adv-${ids[lead]}`)];
+    }
+    return [umpUrl(`s-${a}-${b}`)];
+  }
+  function umpirePoint(d) {
+    if (!voiceOn()) return;
+    if (d.text === 'Out') say([umpUrl('out')], 0.4);
+    else if (d.text === 'Double fault') say([umpUrl('double-fault')], 0.4);
+    const call = scoreCall(d);
+    if (call) setTimeout(() => say(call, 1.5), 900);
   }
 
   // Rain 3D's rain: a steady recording, looped under everything while the
@@ -1063,6 +1178,7 @@
     const show = res.earned.filter((id) => fresh.includes(id) || !CT.achievement(id).common);
     if (!show.length) return;
     const now = performance.now() / 1000;
+    if (announcer) show.forEach((id) => loadVoice(CT.achievement(id).name));
     if (type === 'parked') { achQueue.unshift(...show); achFreeAt = Math.min(achFreeAt, now); return; }
     if (!achQueue.length) achFreeAt = Math.max(achFreeAt, now + ACH_DELAY);
     achQueue.push(...show);
@@ -1073,6 +1189,7 @@
     // a few have their own animation on the sign, which runs a little longer
     const anim = CT.BOARD_ANIMS.includes(a.id), secs = anim ? ANIM_SECS : ACH_SECS;
     CT.showBillboard(renderer, a.name.toUpperCase(), a.pro ? '#ffc23d' : '#25d9ff', secs, anim ? a.id : null, achData[a.id], true);
+    announce(a.name);
     achFreeAt = now + secs;
   }
 
@@ -1135,6 +1252,7 @@
     } else if (type === 'fault') {
       if (boardScore() || hidden('hints')) CT.showBillboard(renderer, d.text === 'Net' || d.text === 'Serve clock' ? d.text.toUpperCase() : 'FAULT', '#ffc23d', 1.6);
       showMsg(d.text === 'Net' || d.text === 'Serve clock' ? d.text : 'Fault', 'Second serve', 'warn');
+      say([umpUrl(d.text === 'Serve clock' ? 'time-violation' : 'fault')], 0.4);
       realSfx('fault', d);
     } else if (type === 'point') {
       if (tut) { onDrill({ ok: d.winner === me, text: d.winner === me ? 'Point' : d.text }); updateHud(); return; }
@@ -1159,11 +1277,13 @@
       setGhost(null);
       if (!seen && !net && d.result !== 'match' && tipNo < TIPS.length * 2) setHint(TIPS[tipNo++ % TIPS.length], true);
       if (word && !lineCallShown) CT.showBillboard(renderer, word[0], word[1], 2.6);
+      umpirePoint(d);
       realSfx(youWon ? 'won' : 'lost', d);
       stormPoint(d);
       updateHud();
     } else if (type === 'serveReady') {
       lineCallShown = false;
+      warmVoice();
       updateHud();
       hintForState();
     } else if (type === 'matchOver') {
@@ -1888,6 +2008,7 @@
     setDemo(false);
     retireSaved();
     clearSaved();
+    warmVoice();
     if (!$('newsNote').hidden) markNewsSeen();
     savedLevel = lv;
     canSave = true;
@@ -2524,6 +2645,16 @@
       b.setAttribute('aria-pressed', String(haptics));
       b.hidden = !navigator.vibrate;   // (iPhones can't buzz from a web page)
       b.addEventListener('click', () => setHaptics(!haptics));
+    });
+    document.querySelectorAll('[data-announcer]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(announcer));
+      b.addEventListener('click', () => {
+        announcer = !announcer;
+        try { localStorage.setItem('ct.announcer', announcer ? '1' : '0'); } catch (e) { /* storage is optional */ }
+        b.setAttribute('aria-pressed', String(announcer));
+        // a sample of the voice
+        if (announcer) { ensureAudio(); announce('Ace'); }
+      });
     });
     document.querySelectorAll('[data-ptab]').forEach((b) => b.addEventListener('click', () => { pauseTab = b.dataset.ptab; showPauseTab(pauseTab); }));
     $('friendPill').addEventListener('click', () => {

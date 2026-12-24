@@ -190,3 +190,24 @@ test('two tabs asking for an update share one download, and both hear it is done
   assert.deepEqual(said.map((m) => m.done), [true, true]);
   assert.equal(sw.stores.size, 1);
 });
+
+test('the announcer has a voice clip for every achievement name', () => {
+  // (the same file name main.js's voiceUrl makes from the name)
+  const names = new Set([...read('js/achievements.js').matchAll(/name: '((?:[^'\\]|\\.)*)'/g)].map((x) => x[1]));
+  assert.ok(names.size > 20);
+  for (const n of names) {
+    const f = `sound/voice/${n.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '')}.mp3`;
+    assert.ok(fs.existsSync(path.join(root, f)), `${n}: ${f} is missing`);
+  }
+});
+
+test('the umpire has every line main.js can ask for', () => {
+  const main = read('js/main.js');
+  const keys = new Set([...main.matchAll(/umpUrl\('([a-z-]+)'\)/g)].map((x) => x[1]));
+  for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) if (!(a === b && (a === 0 || a === 3))) keys.add(`s-${a}-${b}`);
+  for (let i = 0; i <= 20; i++) keys.add(`n-${i}`);
+  for (let i = 1; i <= 12; i++) keys.add(`all-${i}`);
+  for (const c of ['octopus', 'philosopher']) for (const pre of ['adv', 'game', 'set', 'match', 'name']) keys.add(`${pre}-${c}`);
+  for (const k of ['game', 'set', 'match']) keys.add(k);
+  for (const k of keys) assert.ok(fs.existsSync(path.join(root, `sound/voice/umpire/${k}.mp3`)), `umpire line ${k} is missing`);
+});

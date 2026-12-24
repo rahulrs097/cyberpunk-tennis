@@ -2,13 +2,31 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.7.1";
+  CT.VERSION = "1.8.1";
   CT.NEWS = [
+    {
+      "v": "1.8.1",
+      "date": "2026-12-24",
+      "notes": [
+        "Smoother storms in Rain 3D, above all at the first lightning strike.",
+        "The music and the 3D court take less work to play and draw."
+      ]
+    },
+    {
+      "v": "1.8.0",
+      "date": "2026-12-24",
+      "notes": [
+        "An announcer now calls out each achievement as it goes up on the billboard.",
+        "The announcer is also the umpire: it calls outs, faults and the score after each point.",
+        "Thunder drops under the announcer so you can always hear it.",
+        "Turn the announcer off in Settings > Audio. It stays quiet in the Zen style."
+      ]
+    },
     {
       "v": "1.7.1",
       "date": "2026-12-24",
       "notes": [
-        "Rain 3D's storm clouds take less work to draw."
+        "Fixed big white blobs blocking the view when playing online from the far end of a 3D court."
       ]
     },
     {
