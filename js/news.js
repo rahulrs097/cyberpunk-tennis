@@ -2,8 +2,16 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.3.0";
+  CT.VERSION = "1.4.0";
   CT.NEWS = [
+    {
+      "v": "1.4.0",
+      "date": "2026-12-24",
+      "notes": [
+        "An announcer now calls out each achievement as it goes up on the billboard.",
+        "Turn the announcer off in Settings > Audio. It stays quiet in Zen."
+      ]
+    },
     {
       "v": "1.3.0",
       "date": "2026-12-22",

@@ -23,6 +23,11 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.4.0 - 2026-12-24
+
+- An announcer now calls out each achievement as it goes up on the billboard.
+- Turn the announcer off in Settings > Audio. It stays quiet in Zen.
+
 ## 1.3.0 - 2026-12-22
 
 - Rebalanced shots: swing early and they go long, late and they hit the net.

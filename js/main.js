@@ -597,6 +597,39 @@
     try { playSample(audio.currentTime + 0.3, take, 0.3, 0.9 + Math.random() * 0.15, master); } catch (e) { /* audio is optional */ }
   }
 
+  // The announcer: a voice calls out each achievement as it goes up on the
+  // billboard (Rahul picked voice "F dry", 2026-12-24). One clip per name in
+  // sound/voice/ (Kokoro TTS, Apache-2.0, voice af_bella pitched down, no
+  // reverb). Its own switch in Settings; quiet in Zen and with Sound off.
+  let announcer = true;
+  try { announcer = localStorage.getItem('ct.announcer') !== '0'; } catch (e) { /* storage is optional */ }
+  const VOICE_VOL = 0.15;
+  const voiceClips = {};   // name -> decoded clip, or the promise of one
+  const voiceUrl = (name) => `sound/voice/${name.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '')}.mp3`;
+  function loadVoice(name) {
+    if (!audio || voiceClips[name]) return;
+    voiceClips[name] = fetch(voiceUrl(name)).then((r) => r.arrayBuffer())
+      .then((ab) => new Promise((ok, no) => audio.decodeAudioData(ab, ok, no)))
+      .then((buf) => { voiceClips[name] = buf; return buf; })
+      .catch(() => { delete voiceClips[name]; });
+  }
+  // warm the saved copy with every clip once, so they play offline too
+  let voiceWarm = false;
+  function warmVoice() {
+    if (voiceWarm || !announcer) return;
+    voiceWarm = true;
+    const names = new Set(CT.ACHIEVEMENTS.map((a) => a.name));
+    setTimeout(() => names.forEach((n) => fetch(voiceUrl(n)).catch(() => { /* offline: later */ })), 4000);
+  }
+  function announce(name) {
+    if (!audio || muted || !announcer || zenOn()) return;
+    const clip = voiceClips[name];
+    const play = (buf) => { try { if (buf) playSample(audio.currentTime + 0.02, buf, VOICE_VOL, 1, master); } catch (e) { /* audio is optional */ } };
+    if (clip instanceof AudioBuffer) play(clip);
+    else if (clip) { const at = performance.now(); clip.then((buf) => { if (performance.now() - at < 600) play(buf); }); }
+    else loadVoice(name);
+  }
+
   // Rain 3D's rain: a steady recording, looped under everything while the
   // wet court is showing (Rahul: the silence felt wrong). Fetched the first
   // time it's needed; it fades in and out with the theme and the sound switch.
@@ -1033,6 +1066,7 @@
     const show = res.earned.filter((id) => fresh.includes(id) || !CT.achievement(id).common);
     if (!show.length) return;
     const now = performance.now() / 1000;
+    if (announcer) show.forEach((id) => loadVoice(CT.achievement(id).name));
     if (type === 'parked') { achQueue.unshift(...show); achFreeAt = Math.min(achFreeAt, now); return; }
     if (!achQueue.length) achFreeAt = Math.max(achFreeAt, now + ACH_DELAY);
     achQueue.push(...show);
@@ -1043,6 +1077,7 @@
     // a few have their own animation on the sign, which runs a little longer
     const anim = CT.BOARD_ANIMS.includes(a.id), secs = anim ? ANIM_SECS : ACH_SECS;
     CT.showBillboard(renderer, a.name.toUpperCase(), a.pro ? '#ffc23d' : '#25d9ff', secs, anim ? a.id : null, achData[a.id], true);
+    announce(a.name);
     achFreeAt = now + secs;
   }
 
@@ -1858,6 +1893,7 @@
     setDemo(false);
     retireSaved();
     clearSaved();
+    warmVoice();
     if (!$('newsNote').hidden) markNewsSeen();
     savedLevel = lv;
     canSave = true;
@@ -2445,6 +2481,16 @@
       b.setAttribute('aria-pressed', String(haptics));
       b.hidden = !navigator.vibrate;   // (iPhones can't buzz from a web page)
       b.addEventListener('click', () => setHaptics(!haptics));
+    });
+    document.querySelectorAll('[data-announcer]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(announcer));
+      b.addEventListener('click', () => {
+        announcer = !announcer;
+        try { localStorage.setItem('ct.announcer', announcer ? '1' : '0'); } catch (e) { /* storage is optional */ }
+        b.setAttribute('aria-pressed', String(announcer));
+        // a sample of the voice
+        if (announcer) { ensureAudio(); loadVoice('Ace'); announce('Ace'); }
+      });
     });
     document.querySelectorAll('[data-zen]').forEach((b) => b.addEventListener('click', () => setZen(!zen)));
     $('camPause').addEventListener('click', () => setView(view === 'first' ? 'chase' : 'first'));
