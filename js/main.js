@@ -708,7 +708,7 @@
   // in turn, so each choice still goes through that button's own handler.
   // A tap on the row itself steps forward.
   function pickRows() {
-    document.querySelectorAll('#settings .srow.choice').forEach((row) => {
+    document.querySelectorAll('#settings .srow.choice, #pauseMenu .srow.choice').forEach((row) => {
       const seg = row.querySelector('.seg');
       const name = row.querySelector('span').textContent;
       const arrow = (text, label) => {
@@ -2032,12 +2032,10 @@
     hintForState();
   }
 
-  const MUSIC_NAME = { cyber: 'Cyberpunk', zen: 'Zen', off: 'Off' };
   function setMusic(v, boot) {
     music = v;
     try { localStorage.setItem('ct.music', v); } catch (e) { /* storage is optional */ }
     document.querySelectorAll('[data-music]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.music === v)));
-    $('musicPause').querySelector('small').textContent = MUSIC_NAME[v];
     if (!boot) ensureAudio();
     if (v !== 'off') CT.Music.setTrack(v === 'zen' ? 'zen' : 'match');
     CT.Music.setOn(v !== 'off');
@@ -2063,7 +2061,6 @@
   function showStyle() {
     const v = styleNow();
     document.querySelectorAll('[data-style]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.style === v)));
-    $('stylePause').querySelector('small').textContent = v === 'zen' ? 'Zen' : v === 'cyberpunk' ? 'Cyberpunk' : 'Custom';
   }
   function setStyle(k) {
     const st = STYLES[k];
@@ -2126,8 +2123,6 @@
     const cb = $('camBtn');
     cb.textContent = v === 'first' ? '3P' : '1P';
     cb.setAttribute('aria-label', v === 'first' ? 'Switch to chase view' : 'Switch to first-person view');
-    // the pause menu's camera switch, so with the scoreboard off (no 1P/3P button) the view can still change
-    $('camPause').querySelector('small').textContent = v === 'first' ? 'First person' : 'Chase';
   }
 
   // Settings' Sound row: which of Real, Cyberpunk and Off is picked
@@ -2176,9 +2171,10 @@
   let restartArmed = 0;   // when Restart was first tapped
   let pauseTab = 'stats';   // the pause menu's open tab (kept between pauses)
   function showPauseTab(k) {
-    $('pauseStats').hidden = k !== 'stats';
-    $('pauseSet').hidden = k !== 'settings';
-    document.querySelectorAll('[data-ptab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ptab === k)));
+    // (both stay laid out, so the box is as tall as the taller page)
+    $('pauseStats').classList.toggle('off', k !== 'stats');
+    $('pauseSet').classList.toggle('off', k !== 'settings');
+    document.querySelectorAll('[data-ptab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.ptab === k)));
   }
   function setPaused(v) {
     if (!game || game.phase === 'matchOver') return;
@@ -2489,13 +2485,9 @@
     pickLevel(level);
     document.querySelectorAll('[data-auto]').forEach((b) => b.addEventListener('click', () => setAutoMove(!autoMove)));
     setAutoMove(autoMove);
-    document.querySelectorAll('#settings [data-music]').forEach((b) => b.addEventListener('click', () => setMusic(b.dataset.music)));
-    // (the pause menu's Music row steps Cyberpunk, Zen, Off)
-    $('musicPause').addEventListener('click', () => setMusic(music === 'cyber' ? 'zen' : music === 'zen' ? 'off' : 'cyber'));
+    document.querySelectorAll('[data-music]').forEach((b) => b.addEventListener('click', () => setMusic(b.dataset.music)));
     document.querySelectorAll('[data-show]').forEach((b) => b.addEventListener('click', () => setShown(b.dataset.show, !shown[b.dataset.show])));
-    document.querySelectorAll('#settings [data-style]').forEach((b) => b.addEventListener('click', () => setStyle(b.dataset.style)));
-    // (and its Style row swaps between the two; from Custom it goes to Zen)
-    $('stylePause').addEventListener('click', () => setStyle(styleNow() === 'zen' ? 'cyberpunk' : 'zen'));
+    document.querySelectorAll('[data-style]').forEach((b) => b.addEventListener('click', () => setStyle(b.dataset.style)));
     document.querySelectorAll('[data-sfx]').forEach((b) => b.addEventListener('click', () => { ensureAudio(); setSfx(muted); }));
     setSfx(!muted);
     const setHaptics = (on) => {
@@ -2534,7 +2526,6 @@
       b.addEventListener('click', () => setHaptics(!haptics));
     });
     document.querySelectorAll('[data-ptab]').forEach((b) => b.addEventListener('click', () => { pauseTab = b.dataset.ptab; showPauseTab(pauseTab); }));
-    $('camPause').addEventListener('click', () => setView(view === 'first' ? 'chase' : 'first'));
     $('friendPill').addEventListener('click', () => {
       if (!net) return;
       showFriend(!!net.hideFriend);
