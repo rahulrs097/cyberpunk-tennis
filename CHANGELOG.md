@@ -23,9 +23,12 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
-## 1.5.1 - 2026-12-24
+## 1.6.0 - 2026-12-24
 
+- Max now draws the 3D courts at your phone's full resolution, and Sharp at 75%, so Sharp looks like the old Max.
+- Lighter 3D drawing, so the extra pixels cost less.
 - Fixed the whole screen blinking at Sharp graphics on some phones.
+- Fixed the lamps and string lights sometimes not glowing.
 
 ## 1.5.0 - 2026-12-24
 

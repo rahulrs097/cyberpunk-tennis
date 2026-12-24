@@ -449,7 +449,8 @@
 
   // Pick the graphics level (0 smooth, 1 balanced, 2 sharp, 'max') or 'auto'.
   // Max is Sharp drawn at the screen's full resolution (crisp, anti-aliased
-  // edges, about 3x the pixels on a 2.6x phone); Auto never picks it.
+  // edges, about 3x the pixels on a 2.6x phone); Auto never picks it. (The 3D
+  // themes have their own shares of the screen's pixels: render3d.js LEVELS.)
   // Auto works its level out before play (autoBegin, watchFrameRate).
   // Call resizeRenderer after.
   function setQuality(r, level) {
@@ -482,8 +483,9 @@
   const autoSteps = (r) => (r.want3d && r.chars3d ? STEPS_3D : STEPS);
   function autoSlot(r) {
     const s = window.screen || {}, a = s.width || 0, b = s.height || 0;
-    // (3D models cost more than the flat cards, so each look is tested apart)
-    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? '+3ds' : '') : 'flat'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
+    // (3D models cost more than the flat cards, so each look is tested apart;
+    // +share: since the 3D levels draw a share of the screen's own pixels)
+    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? '+3ds' : '') + '+share' : 'flat'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
   }
   // the remembered step, or -1
   function autoSaved(r) {
@@ -2116,7 +2118,7 @@
     if (f.t >= 1) { f.v = f.n / f.t; f.n = 0; f.t = 0; }
     ctx.save();
     ctx.font = '700 13px sans-serif'; ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    const words = `${f.v.toFixed(0)} fps${d3 ? ' 3D' : ''} x${d3 ? d3.stats().dpr : r.dpr}  ${r.auto ? 'Auto: ' : ''}${r.max ? 'Max' : ['Smooth', 'Balanced', 'Sharp'][r.quality]}${d3 && r.chars3d ? (r.lampShadows ? ' + shadows' : ', no shadows') : ''}`;
+    const words = `${f.v.toFixed(0)} fps${d3 ? ' 3D' : ''} x${+(d3 ? d3.stats().dpr : r.dpr).toFixed(2)}  ${r.auto ? 'Auto: ' : ''}${r.max ? 'Max' : ['Smooth', 'Balanced', 'Sharp'][r.quality]}${d3 && r.chars3d ? (r.lampShadows ? ' + shadows' : ', no shadows') : ''}`;
     ctx.fillRect(4, r.H - 24, ctx.measureText(words).width + 12, 20);
     ctx.fillStyle = '#e4ff4a';
     ctx.fillText(words, 10, r.H - 9);

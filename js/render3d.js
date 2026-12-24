@@ -10,34 +10,41 @@
 // Game coordinates are x across, y down the court, z up; three.js has y up,
 // so a game point (x, y, z) is (x, z, -y) here.
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { buildPerson, loadPeople, personReady } from './people3d.js';
 import { buildRealCars, carFrame, carsReady, loadRealCars } from './cars3d.js';
 import { LampShadows, lightFrame, setLamps } from './real3d.js';
+import { Picture } from './glow3d.js';
 
 const CT = window.CT;
 const V = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
 // ?3d=lite: the lightest graphics level whatever Settings says (to compare speed)
 const LITE = /[?&]3d=lite\b/.test(location.search);
-// Graphics levels (render.js r.quality, r.max) for this theme: pixel ratio
-// and whether the glow pass runs. Smooth draws straight to the screen.
-// samples: anti-aliasing (MSAA) of the glow pass's buffer. Smooth gets
-// the screen's own anti-aliasing; Balanced had none and its net and far
-// player looked jagged next to Smooth's (Rahul, 2026-12-14), so it has 4x
-// (phone GPUs resolve MSAA in their tiles, so at 1x pixels it is cheap).
+// Graphics levels (render.js r.quality, r.max) for this theme.
+// share: of the screen's own resolution, across and down (Rahul, 2026-12-24;
+// Max is always all of it, however slow, to see the game at its best).
+// bloom: with the glow pass (js/glow3d.js), or straight to the screen.
+// glow: the glow's size in pixels for each CSS pixel. It blurs by so many of
+// its own pixels, so this sets how wide it looks, whatever the resolution.
+// Anti-aliasing (MSAA): Smooth gets the screen's own; Balanced had none and
+// its net and far player looked jagged next to Smooth's (Rahul, 2026-12-14),
+// so the glow pass's buffer has 4x. From FINE pixels to a CSS pixel on, 2x is
+// as smooth to the eye, for half the memory traffic.
 // small: 2048 px baked textures.
-const LEVELS = [{ dpr: 1, bloom: false, small: true }, { dpr: 1, bloom: true, samples: 4, small: true }, { dpr: 1.25, bloom: true, samples: 4 }];
-const MAX = { dpr: 2, bloom: true, samples: 4 };
+const LEVELS = [{ share: 0.4, bloom: false, small: true }, { share: 0.5, bloom: true, glow: 0.5, small: true }, { share: 0.75, bloom: true, glow: 0.625 }];
+const MAX = { share: 1, bloom: true, glow: 1 };
+const FINE = 1.75;
+// (never under one pixel to a CSS pixel: a computer's screen has no more than that)
+const pixelRatio = (level) => { const all = window.devicePixelRatio || 1; return Math.min(all, Math.max(1, all * level.share)); };
 // ?aa=0 / 2 / 4 sets the samples by hand, to find out what a phone's chip trips over
 const AA = /[?&]aa=([024])\b/.exec(location.search);
 // Smooth and Balanced draw lighter models (js/people3d.js, js/cars3d.js)
 const isLight = (r) => LITE || (!r.max && r.quality < 2);
+// and Sharp does for the player across the net, whose small triangles would
+// each be finer than a pixel
+const isLightAcross = (r) => LITE || !r.max;
 // ?3d=plain: the simple lit scenery instead of the baked rooftop
 const PLAIN = /[?&]3d=plain\b/.test(location.search);
 // The baked rooftop (made in Blender: art/rooftop-bake/). Its light is in
@@ -65,7 +72,12 @@ export function create3d(r, R) {
   const { COURT: C, hash } = R;
   let small = false;   // the 2048 px bake (see loadBaked below)
   const canvas = document.createElement('canvas');
-  const gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+  // The screen's own anti-aliasing is only for a level without the glow pass
+  // (or if Auto's test may end on one): the others draw the screen in one flat
+  // piece, and would carry four times the pixels about for nothing. It can't be
+  // changed later, so stepping down to Smooth from there goes by way of Picture.
+  const ownAA = LITE || !!r.calib || (!r.max && !LEVELS[r.quality].bloom);
+  const gl = new THREE.WebGLRenderer({ canvas, antialias: ownAA, powerPreference: 'high-performance', preserveDrawingBuffer: false });
   gl.info.autoReset = false;
   gl.toneMapping = THREE.ACESFilmicToneMapping;
   gl.toneMappingExposure = 0.9;
@@ -120,7 +132,7 @@ export function create3d(r, R) {
       .catch((e) => console.warn('baked skyline unavailable', e)));
     for (const f of ['asphalt.jpg', 'asphalt_nor.jpg', 'post_rust.jpg']) loads.push(fileTex('models/rain/' + f).loaded);
     loads.push(loadRealCars(small));
-    if (r.chars3d) loads.push(loadPeople(small));
+    if (r.chars3d) for (const light of new Set([isLight(r), isLightAcross(r)])) loads.push(loadPeople(light));
     let left = loads.length;
     for (const l of loads) l.then(() => { left--; });
     const total = loads.length;
@@ -135,32 +147,7 @@ export function create3d(r, R) {
 
   const cam = new THREE.PerspectiveCamera(50, 1, 0.3, 2400);
   const storm = buildStorm(scene, cam, hash);
-  // The glow blurs over most of the screen, so one broken pixel (not a
-  // number) in the scene turned the whole picture black for a frame: Sharp
-  // kept blinking on a Nothing Phone (4a) (Rahul, 2026-12-24). It takes in
-  // only real numbers, and nothing brighter than GLOW_TOP.
-  const GLOW_TOP = 40;
-  function glowGuard(pass) {
-    const m = pass.materialHighPassFilter, at = 'vec4 texel = texture2D( tDiffuse, vUv );';
-    m.fragmentShader = m.fragmentShader.replace(at, `${at}
-      float sum = texel.r + texel.g + texel.b;
-      texel = sum > 0.0 && sum < 1e5 ? vec4( clamp( texel.rgb, 0.0, ${GLOW_TOP.toFixed(1)} ), 1.0 ) : vec4( 0.0, 0.0, 0.0, 1.0 );`);
-  }
-  // the composer draws into a multisampled target, so edges stay smooth
-  let composer, bloom;
-  function makeComposer(w, h, dpr, samples) {
-    const rt = new THREE.WebGLRenderTarget(w * dpr, h * dpr, { type: THREE.HalfFloatType, samples });
-    composer = new EffectComposer(gl, rt);
-    composer.setPixelRatio(dpr);
-    composer.setSize(w, h);
-    composer.addPass(new RenderPass(scene, cam));
-    {
-      bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.14, 0.3, 1.2);
-      glowGuard(bloom);
-      composer.addPass(bloom);
-    }
-    composer.addPass(new OutputPass());
-  }
+  let picture = null;   // how the scene gets to the screen (js/glow3d.js); null: straight there
 
   // dry or wet; when wet, what the puddles mirror this frame
   // the open cars (js/cars3d.js), in every bay loadCars leaves without a covered one
@@ -250,22 +237,24 @@ export function create3d(r, R) {
     // built before it is seen): render.js shows the view only then
     loaded: () => complete && warm,
     // the models this graphics level draws are all here (Auto's test waits)
-    settled: (r) => { const l = isLight(r); return !r.chars3d || (carsReady(l) && ['philosopher', 'octopus'].every((id) => personReady(id, l))); },
+    settled: (r) => !r.chars3d || (carsReady(isLight(r)) && ['philosopher', 'octopus'].every((id) => personReady(id, isLight(r)) && personReady(id, isLightAcross(r)))),
     progress: () => (complete ? 1 : self3dProgress()),
     // ?prof: what the last frame cost the GPU, roughly
     stats() {
       const i = gl.info;
       return { calls: i.render.calls, tris: i.render.triangles, tex: i.memory.textures, geo: i.memory.geometries,
-        dpr: gl.getPixelRatio(), glow: level && level.bloom ? `glow aa${AA ? AA[1] : level.samples}` : 'no glow', bake: small ? '2k' : '4k' };
+        dpr: gl.getPixelRatio(), glow: picture ? `${level.bloom ? 'glow ' : ''}aa${picture.scene.samples}` : 'no glow', bake: small ? '2k' : '4k' };
     },
     resize(r) {
       level = LITE ? LEVELS[0] : r.max ? MAX : LEVELS[r.quality] || LEVELS[2];
       levelKey = key(r);
-      const dpr = Math.min(level.dpr, window.devicePixelRatio || 1);
+      const dpr = pixelRatio(level);
       gl.setPixelRatio(dpr);
       gl.setSize(r.W, r.H);
-      if (composer) composer.renderTarget1.dispose(), composer.renderTarget2.dispose(), composer = null;
-      if (level.bloom) makeComposer(r.W, r.H, dpr, AA ? +AA[1] : level.samples);
+      if (picture) picture.dispose(), picture = null;
+      // (a rain streak is one pixel wide: the finer the pixels, the brighter, to look the same)
+      rain.material.uniforms.bright.value = Math.max(1, dpr / 2);
+      if (level.bloom || !ownAA) picture = new Picture(gl, { w: canvas.width, h: canvas.height, samples: AA ? +AA[1] : dpr < FINE ? 4 : 2, glow: level.bloom && [r.W * level.glow, r.H * level.glow] });
     },
     draw(r, g, human, now) {
       gl.info.reset();   // counted over all the passes (?prof)
@@ -274,14 +263,14 @@ export function create3d(r, R) {
       setCamera(cam, r);
       const f = human === 1 ? -1 : 1;
       board.update(r, f);
-      for (const p of g.players) players[p.side].update(r, g, p, r.view === 'first' && p.side === human, cam);
+      for (const p of g.players) players[p.side].update(r, g, p, r.view === 'first' && p.side === human, cam, p.side !== human);
       ball.update(r, g, cam);
       makeWet(!!r.wet, now, r);
       storm.update(r, now, f, sky.stars, !!r.wet);
       lightFrame(cam, storm.flash(), gl.domElement.height);
       parkCars(!!r.wet, isLight(r));
       if (r.chars3d && r.lampShadows) lampShadows.render(gl);
-      if (composer) composer.render(); else gl.render(scene, cam);
+      if (picture) picture.render(scene, cam); else gl.render(scene, cam);
       if (complete) warm = true;
     },
   };
@@ -392,6 +381,7 @@ function buildSky(scene, hash) {
   });
   const dome = new THREE.Mesh(new THREE.SphereGeometry(1100, 32, 16), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false }));
   dome.userData.clear = tex;
+  dome.renderOrder = 2;   // the last of the solid things: only where nothing hides it
   scene.add(dome);
   const pts = [];
   for (let i = 0; i < 1400; i++) {
@@ -596,6 +586,10 @@ function buildLampGlows(scene, LAMPS) {
 // bake, so a smooth bake reads as rough concrete close up instead of glass
 function bakedMaterial(map, gain = 1.0, hot = 3, detail = null) {
   const m = new THREE.MeshBasicMaterial({ map });
+  // (three.js shares one shader between materials whose onBeforeCompile reads
+  // the same, whatever numbers it closes over: on some loads the props were
+  // drawn with the ground's, and their lamps and bulbs didn't glow)
+  m.customProgramCacheKey = () => `baked ${gain} ${hot} ${detail ? [detail.repeat, detail.amount, detail.desat] : ''}`;
   m.onBeforeCompile = (sh) => {
     let head = `#define BAKE_GAIN ${gain.toFixed(2)}\n#define BAKE_HOT ${hot.toFixed(2)}\n`;
     let grain = '';
@@ -667,6 +661,9 @@ async function loadBaked(scene, small, R) {
   for (const x of [-45 + side / 2, 45 - side / 2]) beyond.add(flat(new THREE.PlaneGeometry(side, G.y1 - G.y0), dark, x, (G.y0 + G.y1) / 2, 0));
   const mat = bakedMaterial(atlas);
   gltf.scene.traverse((o) => { if (o.isMesh) o.material = mat; });
+  // the ground is the dearest thing to draw, so it comes after all that
+  // stands in front of it, and only what shows of it is worked out
+  deck.renderOrder = 1;
   scene.add(beyond, deck, gltf.scene);
   const out = { deck, dry, ground, grain, props: gltf.scene, cars: null };
   // (the roof is ready with or without the cars)
@@ -1165,11 +1162,11 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
   return {
     card, tex,
     refresh() { drawn = -1e9; },
-    update(r, g, p, hidden, cam) {
+    update(r, g, p, hidden, cam, across) {
       card.visible = shadow.visible = ring.visible = casts[0].pivot.visible = casts[1].pivot.visible = !hidden;
-      // The light ones at Smooth and Balanced; while a change loads, whichever
+      // The light ones at Smooth and Balanced, and across the net at Sharp; while a change loads, whichever
       // is here, and the drawn card until one is.
-      const want = isLight(r), id = p.ch.id;
+      const want = across ? isLightAcross(r) : isLight(r), id = p.ch.id;
       if (r.chars3d && !personReady(id, want)) loadPeople(want);
       const light = personReady(id, want) ? want : !want, as3d = !!r.chars3d && personReady(id, light);
       const thrown = as3d && !!r.lampShadows;   // their real shadows from the lamps
@@ -1194,7 +1191,7 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
         model.root.rotation.y = f > 0 ? Math.PI : 0;
         model.root.scale.setScalar(R.SPRITE_SCALE);
         model.update(pose, run * (p.dirX || 0) * f, run * (p.dirY || 0) * f, { g, p });
-        lampShadows.soft = !want;
+        lampShadows.soft = !isLight(r);
         if (thrown) lampShadows.place(index, model.root.position);
       }
       // the drawing (and its upload) at 30 fps; the card still moves every frame
@@ -1472,14 +1469,16 @@ function groundMaterial(ground, grain, LAMPS, wet) {
         // (a softer mip, so the grit doesn't sparkle and shimmer as the camera moves)
         vec3 tn = texture2D(asphaltN, aUv, 1.0).xyz * 2.0 - 1.0;
         vec3 n = normalize(vec3(tn.x * 1.1, tn.z, -tn.y * 1.1));
-        vec2 gp = vW.xz * 2.5;   // rings: one drop per 40 cm cell, a ring every 0.8 s or so
-        vec2 cell = floor(gp), f = fract(gp) - 0.5;
-        float ph = h21(cell), age = fract(time * 1.3 + ph);
-        vec2 off = vec2(h21(cell + 7.1), h21(cell + 3.7)) - 0.5;
-        float dr = length(f - off * 0.5), rad = age * 0.45;
-        float ring = sin(clamp((dr - rad) * 40.0, -PI, PI)) * (1.0 - age) * step(abs(dr - rad), 0.08) * step(h21(cell + 1.3), rainAmt);   // (fewer drops while the rain starts)
-        vec3 nw = normalize(vec3((f - off * 0.5).x / max(dr, 1e-3) * ring * 0.12, 1.0, (f - off * 0.5).y / max(dr, 1e-3) * ring * 0.12));
-        n = normalize(mix(n, nw, pud));
+        if (pud > 0.0) {
+          vec2 gp = vW.xz * 2.5;   // rings: one drop per 40 cm cell, a ring every 0.8 s or so
+          vec2 cell = floor(gp), f = fract(gp) - 0.5;
+          float ph = h21(cell), age = fract(time * 1.3 + ph);
+          vec2 off = vec2(h21(cell + 7.1), h21(cell + 3.7)) - 0.5;
+          float dr = length(f - off * 0.5), rad = age * 0.45;
+          float ring = sin(clamp((dr - rad) * 40.0, -PI, PI)) * (1.0 - age) * step(abs(dr - rad), 0.08) * step(h21(cell + 1.3), rainAmt);   // (fewer drops while the rain starts)
+          vec3 nw = normalize(vec3((f - off * 0.5).x / max(dr, 1e-3) * ring * 0.12, 1.0, (f - off * 0.5).y / max(dr, 1e-3) * ring * 0.12));
+          n = normalize(mix(n, nw, pud));
+        }
         // water sits in the pits, so they are glossier than the stone tops
         float rough = WET > 0 ? mix(mix(0.16, 0.36, smoothstep(0.5, 0.75, as.b)) * (0.8 + as.g * 0.25), 0.03, pud)
           : 0.42 + as.g * 0.15;   // dry: a dull sheen, worn tops a little shinier
@@ -1490,7 +1489,7 @@ function groundMaterial(ground, grain, LAMPS, wet) {
         float lod = rough * 9.0;
         // the night sky, and the baked city where the strip is (loadSkyline: -4..14 degrees)
         vec3 env = mix(vec3(0.02, 0.022, 0.05), vec3(0.09, 0.05, 0.11), exp(-rd.y * 6.0));
-        if (WET > 0 && skyOn > 0.5) {
+        if (WET > 0 && skyOn > 0.5 && rd.y < 0.242) {   // (under 14 degrees)
           float lat = degrees(asin(min(rd.y, 1.0)));
           vec2 su = vec2(atan(rd.x, -rd.z) / (2.0 * PI) + 0.5, (lat + 4.0) / 18.0);
           if (su.y < 1.0) { vec4 s = textureLod(sky, su, lod); env = mix(env, s.rgb * SKY_DIM, s.a); }
@@ -1509,15 +1508,17 @@ function groundMaterial(ground, grain, LAMPS, wet) {
         // the lamp lenses: a glossy highlight each (GGX)
         vec3 spec = vec3(0.0);
         float a2 = rough * rough * rough * rough + 1e-5;
+        float nv = dot(n, -v);
         for (int i = 0; i < NL; i++) {
           vec3 l = lampPos[i] - vW;
-          float dl = length(l); l /= dl;
-          vec3 h = normalize(l - v);
-          float nh = max(dot(n, h), 0.0), q = nh * nh * (a2 - 1.0) + 1.0;
-          spec += lampCol[i] * (a2 / (PI * q * q)) * max(dot(n, l), 0.0) * 40.0 / (dl * dl);
+          float d2 = dot(l, l); l *= inversesqrt(d2);
+          // (nh: the surface against halfway between the lamp and the eye; both
+          // are unit long, so halfway's length needs no root)
+          float nl = max(dot(n, l), 0.0), nh = max(nl + nv, 0.0), q = nh * nh / (2.0 - 2.0 * dot(l, v)) * (a2 - 1.0) + 1.0;
+          spec += lampCol[i] * (a2 * nl * 40.0 / (PI * q * q * d2));
         }
         // more mirror at a glancing look (Fresnel); water mirrors more than wet asphalt
-        float cosv = clamp(dot(n, -v), 0.0, 1.0);   // (pow below of a negative would be NaN)
+        float cosv = clamp(nv, 0.0, 1.0);   // (pow below of a negative would be NaN)
         float fr = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
         float k = mix(0.12 + 0.45 * fr, 0.35 + 0.65 * fr, pud);
         vec3 col = base * mix(0.62, 0.22, pud) * mix(1.0, 0.8, damp) * (1.0 - k * 0.5) + env * k + spec * mix(0.07 + 0.22 * fr, 1.0, pud);
@@ -1537,7 +1538,7 @@ function groundMaterial(ground, grain, LAMPS, wet) {
         d = min(d, max(abs(a.y - SL), a.x - SW));
         d = min(d, max(a.x, a.y - SL));
         d = max(d, 0.0);
-        if (WET > 0) col += LINE_GLOW * (exp(-d / 0.06) * 0.45 + exp(-d / 0.22) * 0.07) * mix(0.8, 1.3, max(pud, damp * 0.5));
+        if (WET > 0 && d < 1.6) col += LINE_GLOW * (exp(-d / 0.06) * 0.45 + exp(-d / 0.22) * 0.07) * mix(0.8, 1.3, max(pud, damp * 0.5));
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -1581,7 +1582,7 @@ function buildRain(scene) {
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('seed', new THREE.BufferAttribute(seed, 4));
   const mat = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, cam: { value: new THREE.Vector3() } },
+    uniforms: { time: { value: 0 }, bright: { value: 1 }, cam: { value: new THREE.Vector3() } },
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
       attribute vec4 seed; uniform float time; uniform vec3 cam; varying float vA;
@@ -1597,7 +1598,7 @@ function buildRain(scene) {
         vA = (1.0 - smoothstep(6.0, ${(BOX / 2).toFixed(1)}, length(mv.xyz))) * smoothstep(0.6, 2.0, length(mv.xyz)) * (0.4 + top * 1.2);
         gl_Position = projectionMatrix * mv;
       }`,
-    fragmentShader: `varying float vA; void main() { gl_FragColor = vec4(vec3(0.55, 0.62, 0.75) * vA * 0.32, 1.0); }`,
+    fragmentShader: `uniform float bright; varying float vA; void main() { gl_FragColor = vec4(vec3(0.55, 0.62, 0.75) * vA * 0.32 * bright, 1.0); }`,
   });
   const lines = new THREE.LineSegments(geo, mat);
   lines.frustumCulled = false;
