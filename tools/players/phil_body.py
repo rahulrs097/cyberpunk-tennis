@@ -26,7 +26,7 @@ for n in B:
     GROUP[n] = g
 NAMES = ['pelvis', 'spine', 'chest', 'neck', 'head'] + [a + s for s in ('.L', '.R') for a in ('armA', 'armB', 'foreA', 'foreB', 'hand', 'thigh', 'shin', 'foot')]
 IX = {n: i for i, n in enumerate(NAMES)}
-# the game's skeleton (js/chars3d.js), standing with straight legs
+# the game's skeleton (js/rig3d.js), standing with straight legs
 HIPY = .955; THIGH, SHIN = .44, .42; UARM, FARM = .3, .29
 def J(n, end=0): return B[n][1 + end]
 k = .0935

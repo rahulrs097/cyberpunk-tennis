@@ -1,12 +1,11 @@
-// The Photorealistic players and cars (Settings > 3D models, js/people3d.js
-// and js/cars3d.js) lit by the rooftop's own lamps, and the players' real
-// shadows on the court (Settings > Shadows, either look).
+// The 3D players and parked cars (js/people3d.js and js/cars3d.js) lit by the
+// rooftop's own lamps, and the players' real shadows on the court (Settings >
+// Shadows).
 //
 // The rooftop is baked and has no live lights, so adding three.js lights
 // (and shadow maps the whole court must read) would cost a phone dearly.
 // Instead: 1) litMat() adds the six lamps, the night sky and the city's
-// glow to the players' own material, nothing else in the scene pays for
-// it; 2) LampShadows draws each player's outline as the two strongest
+// glow to their own material, nothing else in the scene pays for it; 2) LampShadows draws each player's outline as the two strongest
 // lamps throw it on the ground into one small picture, laid on the court.
 // Nothing here feeds back into the game.
 import * as THREE from 'three';
@@ -71,6 +70,35 @@ for (int i = 0; i < ${NL}; i++) {
   reflectedLight.indirectSpecular += rNight(reflect(-geometryViewDir, geometryNormal), material.roughness) * 1.9 * sp;
 }
 `;
+// The light models' cheaper way (Smooth and Balanced): the lamps are summed
+// at each corner of the shape, and each pixel gets the sum, with one shine
+// from where most of the light comes from. On a plain Lambert material;
+// surf is how rough the surface is and how metal.
+const SOFT_V = `
+{
+  vec3 n = normalize(vNormal);
+  vLit = vSum = vFrom = vec3(0.0);
+  for (int i = 0; i < ${NL}; i++) {
+    vec3 l = rLamp[i] - mvPosition.xyz;
+    float d2 = dot(l, l);
+    l /= sqrt(d2);
+    vec3 c = rLampC[i] / (d2 + 4.0) * smoothstep(0.1, 0.55, dot(l, rUp));
+    vLit += c * max(dot(n, l), 0.0);
+    vSum += c;
+    vFrom += l * (c.r + c.g + c.b);
+  }
+}`;
+const SOFT = `
+{
+  vec3 v = normalize(vViewPosition), l = normalize(vFrom), h = normalize(l + v);
+  float r = max(surf.x, 0.06), a2 = r * r * r * r, nh = max(dot(normal, h), 0.0), lh = max(dot(l, h), 0.1), d = nh * nh * (a2 - 1.0) + 1.0;
+  vec3 dif = diffuseColor.rgb * (1.0 - surf.y), f0 = mix(vec3(0.04), diffuseColor.rgb, surf.y);
+  float nv = 1.0 - clamp(dot(normal, v), 0.0, 1.0), nv2 = nv * nv;
+  reflectedLight.directDiffuse += dif * (vLit * RECIPROCAL_PI + rNight(normal, 0.9) * 1.1)
+    + f0 * vSum * max(dot(normal, l), 0.0) * a2 / (PI * d * d * 4.0 * lh * lh * (r + 0.5))
+    + (f0 + max(vec3(1.0 - r) - f0, 0.0) * nv2 * nv2 * nv) * rNight(reflect(-v, normal), r) * 1.9 * (1.0 - 0.45 * r);
+}
+`;
 // Fine grain (warts, pores) tiled over a body from three sides, by where
 // each point sat on it at rest, so it needs no unwrapping: a height picture
 // that tilts the surface and shades the colour
@@ -95,11 +123,20 @@ const GRAIN_N = `
 // A PBR material (three's MeshStandardMaterial settings) lit as above.
 // rim: a faint glow round the edge in the character's colour;
 // grain: { map, size (tiles across the resting shape), bump (m) }
-export function litMat(params, rim = 0x000000, rimK = 0, grain = null) {
-  const m = new THREE.MeshStandardMaterial(params);
+// light: the cheaper lighting (SOFT)
+export function litMat(params, { rim = 0x000000, rimK = 0, grain = null, light = false } = {}) {
+  const { roughness = 1, metalness = 0, ...rest } = params;
+  const m = light ? new THREE.MeshLambertMaterial(rest) : new THREE.MeshStandardMaterial(params);
   const c = new THREE.Color(rim).multiplyScalar(rimK);
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, U, { rRim: { value: c } });
+    if (light) {
+      s.uniforms.rSurf = { value: new THREE.Vector2(roughness, metalness) };
+      s.vertexShader = `uniform vec3 rLamp[${NL}]; uniform vec3 rLampC[${NL}]; uniform vec3 rUp; varying vec3 vLit, vSum, vFrom;\n` + s.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>' + SOFT_V);
+      s.fragmentShader = 'varying vec3 vLit, vSum, vFrom; uniform vec2 rSurf; vec2 surf;\n' + s.fragmentShader
+        .replace('#include <color_fragment>', 'surf = rSurf;\n#include <color_fragment>')
+        .replace('#include <lights_fragment_begin>', SOFT).replace('#include <lights_fragment_maps>', '').replace('#include <lights_fragment_end>', '');
+    }
     s.fragmentShader = HEAD + s.fragmentShader
       .replace('#include <lights_fragment_begin>', LIGHT)
       .replace('#include <opaque_fragment>', 'float fr = 1.0 - abs(dot(normal, normalize(vViewPosition)));\noutgoingLight += rRim * fr * fr * fr;\n#include <opaque_fragment>');
@@ -108,17 +145,18 @@ export function litMat(params, rim = 0x000000, rimK = 0, grain = null) {
     s.vertexShader = s.vertexShader.replace('#include <common>', GRAIN_V).replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position; vRestN = normal;');
     s.fragmentShader = GRAIN_F + s.fragmentShader
       .replace('#include <color_fragment>', '#include <color_fragment>\nfloat gr = grainAt();\ndiffuseColor.rgb *= 0.72 + 0.5 * gr;')
-      .replace('#include <normal_fragment_maps>', GRAIN_N);
+      .replace('#include <normal_fragment_maps>', light ? '' : GRAIN_N);
   };
-  m.customProgramCacheKey = () => (grain ? 'real3d-grain' : 'real3d');
+  m.customProgramCacheKey = () => 'real3d' + (grain ? '-grain' : '') + (light ? '-light' : '');
   return m;
 }
 
 // ---------------- the shadows ----------------
 // A patch of ground for each player and lamp, its long side pointing away
 // from the lamp: BACK behind the feet, as far ahead as a raised racket's
-// shadow reaches (place), WIDE across. The outline is thrown flat on the ground from the lamp's position, seen from
-// straight above, into one cell of a 2 x 2 picture.
+// shadow reaches (place), WIDE across. The outline is thrown flat on the
+// ground from the lamp's position, seen from straight above, into one cell of
+// a 2 x 2 picture.
 const CELL = 256, BACK = 1.4, WIDE = 3.8;
 const BLACK = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, fog: false, toneMapped: false, depthTest: false, depthWrite: false });
 const PATCH = (() => {   // metres across x, 0..1 along z (the shader stretches it); uv in the cell
@@ -132,6 +170,7 @@ const PATCH = (() => {   // metres across x, 0..1 along z (the shader stretches 
 
 export class LampShadows {
   constructor(scene) {
+    this.soft = true;              // softer edges (not at Smooth and Balanced)
     this.rt = new THREE.WebGLRenderTarget(CELL * 2, CELL * 2, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
     this.rt.scissorTest = true;
     this.cam = new THREE.Camera();
@@ -139,19 +178,20 @@ export class LampShadows {
     this.cells = [0, 1, 2, 3].map((i) => {
       const mat = new THREE.ShaderMaterial({
         transparent: true, depthWrite: false,
-        uniforms: { map: { value: this.rt.texture }, cell: { value: new THREE.Vector2((i % 2) * 0.5, i > 1 ? 0.5 : 0) }, k: { value: 0 }, len: { value: 1 } },
+        uniforms: { map: { value: this.rt.texture }, cell: { value: new THREE.Vector2((i % 2) * 0.5, i > 1 ? 0.5 : 0) }, k: { value: 0 }, len: { value: 1 }, soft: { value: 1 } },
         vertexShader: `uniform float len; varying vec2 vUv;
           void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position.x, 0.0, position.z * len - ${BACK.toFixed(1)}, 1.0); }`,
         // Sharp at the feet, softer the further it falls (a lamp head is
         // wide), from the picture's blurred copies
-        fragmentShader: `uniform sampler2D map; uniform vec2 cell; uniform float k, len; varying vec2 vUv;
+        fragmentShader: `uniform sampler2D map; uniform vec2 cell; uniform float k, len, soft; varying vec2 vUv;
           float at(vec2 p, float lod) { return textureLod(map, cell + clamp(p, 0.012, 0.988) * 0.5, lod).r; }
           void main() {
             // (most of the patch is empty ground: one look at a tiny copy settles it)
             if (at(vUv, 4.0) < 0.004) discard;
             float far = max(0.0, vUv.y * len - ${BACK.toFixed(1)}), r = 0.018 + 0.024 * far, lod = 0.4 + 0.55 * far;
             vec2 s = r / vec2(${WIDE.toFixed(1)}, len);
-            float a = (at(vUv + s * vec2(1.0, 0.4), lod) + at(vUv + s * vec2(-0.4, 1.0), lod) + at(vUv + s * vec2(-1.0, -0.4), lod) + at(vUv + s * vec2(0.4, -1.0), lod)) * 0.25;
+            float a = soft < 0.5 ? at(vUv, lod + 0.9)
+              : (at(vUv + s * vec2(1.0, 0.4), lod) + at(vUv + s * vec2(-0.4, 1.0), lod) + at(vUv + s * vec2(-1.0, -0.4), lod) + at(vUv + s * vec2(0.4, -1.0), lod)) * 0.25;
             vec2 e = smoothstep(0.0, 0.06, vUv) * smoothstep(0.0, 0.06, 1.0 - vUv);
             gl_FragColor = vec4(0.006, 0.004, 0.014, a * k * e.x * e.y);
             #include <colorspace_fragment>
@@ -202,6 +242,7 @@ export class LampShadows {
       const c = this.cells[pi * 2 + j], { p, e: el } = e[j];
       const fade = Math.min(1, Math.max(0, (el - e[2].e) / (0.25 * el)));
       c.mesh.material.uniforms.k.value = Math.min(0.85, 2.1 * el / sum) * fade;
+      c.mesh.material.uniforms.soft.value = this.soft ? 1 : 0;
       c.mesh.visible = fade > 0.01;
       const len = BACK + Math.min(5, 1.7 + 0.5 * Math.hypot(pos.x - p.x, pos.z - p.z));
       c.mesh.material.uniforms.len.value = len;

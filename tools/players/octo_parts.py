@@ -121,12 +121,18 @@ for nm, mat, half, off, col in (('band', 'glass', .026, .007, (.12, .12, .15)), 
     if e @ (vb[fb[1][0]] - ce) < 0: fb = [q[::-1] for q in fb]
     w = np.zeros((len(vb), len(BN))); w[:, IX['r7']] = .7; w[:, IX['r8']] = .3; add(nm, mat, vb, fb, col, w)
 print('parts', time.time() - t0)
-MATS = dict(skin=('skin',), glass=('glass',), glow=('glow',)); M = X.merge(parts, MATS, dict(skin=.10, suckers=1), lambda p: None); 
-for m in M:
-    if m['name'] == 'skin': m['n'] = np.where(np.isfinite(m['n']), m['n'], 0)
-X.ao(M, dist=.30, rays=36); C1 = X.merge([p for p in parts if p['name'] == 'skin'], dict(cast=('skin',)), dict(skin=.018), None)[0]; C1['ao'] = np.ones(len(C1['v'])); C1['bare'] = True
-for m in M: m['uv'] = m['uv'] * 0
-pickle.dump(dict(M=M), open(WORK + 'octo_m.pkl', 'wb')); X.glb(WORK + 'out/octopus.glb', M + [C1], BN, bind); print(time.time() - t0)
+MATS = dict(skin=('skin',), glass=('glass',), glow=('glow',)); 
+def figure(ratio, shade):
+    M = X.merge(parts, MATS, ratio, lambda p: None)
+    for m in M:
+        if m['name'] == 'skin': m['n'] = np.where(np.isfinite(m['n']), m['n'], 0)
+    X.ao(M, dist=.30, rays=36); C1 = X.merge([p for p in parts if p['name'] == 'skin'], dict(cast=('skin',)), dict(skin=shade), None)[0]; C1['ao'] = np.ones(len(C1['v'])); C1['bare'] = True
+    for m in M: m['uv'] = m['uv'] * 0
+    return M + [C1]
+print({p['name']: sum(len(q) - 2 for q in p['f']) for p in parts})
+X.glb(WORK + 'out/octopus.glb', figure(dict(skin=.10, suckers=1), .018), BN, bind)
+# (and the light one for the Smooth and Balanced graphics)
+X.glb(WORK + 'out/octopus_light.glb', figure(dict(skin=.023, suckers=.13, visor=.25, rim=.25, dots=.30, band=.5, bandlight=.5), .007), BN, bind); print(time.time() - t0)
 print('EYE', [round(float(np.linalg.norm(skinat(VY, a, .0)[[0, 2]])), 4) for a in (-.3, 0, .3)])
 # ---- the skin's fine grain, to tile over him: warts and pores (height in grey)
 S = 256; yy, xx = np.mgrid[0:S, 0:S] / S; h = np.zeros((S, S)); r2 = np.random.default_rng(8)

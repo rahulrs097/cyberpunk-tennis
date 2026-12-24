@@ -50,10 +50,10 @@ those: a quarter of the GPU memory.
 
 ## car.glb (the covered cars)
 
-The 3D themes park Poly Haven's scanned **Covered Car** (https://polyhaven.com/a/covered_car, CC0) in about a third of the bays (a hash pick); `props.glb` no longer holds the baked cars in those bays. To redo it after a new bake, download the 1k glTF and then run:
+The 3D themes park Poly Haven's scanned **Covered Car** (https://polyhaven.com/a/covered_car, CC0) in about a third of the bays (a hash pick); `js/cars3d.js` parks open cars in the rest, and `props.glb` no longer holds the baked ones. To redo it after a new bake, download the 1k glTF and then run:
 
 ```
-python3 covered_car.py <folder with covered_car_1k.gltf>   # car.glb, car.jpg (colour x AO), car_nor.jpg; strips those bays' cars from props.glb (run once per fresh props.glb)
+python3 covered_car.py <folder with covered_car_1k.gltf>   # car.glb, car.jpg (colour x AO), car_nor.jpg; strips the baked cars from props.glb (run once per fresh props.glb)
 npm i meshoptimizer@0.21.0 && node car_lod.mjs 2000 160    # 12.6k -> ~4.1k triangles (cover, each wheel)
 ```
 

@@ -29,6 +29,11 @@ def smin(a, b, r): return -smax(-a, -b, r)
 
 
 class Car:
+    # (what only some of them have) high: the top of the drawing; win_top: how high the side windows go; two_tone: a
+    # black roof; cover: a pickup's black bed cover, from x to x; split: the gap between its cab and its bed
+    # inset: how far the cabin's back stands in from the tail
+    high, win_top, two_tone, cover, split, inset = 1.74, 9, False, None, None, .06
+
     def __init__(self, name, **k):
         self.name = name
         self.__dict__.update(k)
@@ -66,7 +71,8 @@ class Car:
         top = (z - k + self.crown_r * v * v) / np.sqrt(1 + g * g)
         side = (y - self.glass_wide(x, z)) * .90
         f = smax(smax(top, side, .10), self.belt - .12 - z, .02)
-        return np.maximum(f, self.tail(z) + self.round_r * np.minimum(v, 1.3) ** 3.0 + .06 - x)   # (never past the tail)
+        back = self.tail(z) + self.round_r * np.minimum(v, 1.3) ** 3.0 + self.inset - x   # (never past the tail)
+        return smax(f, back, .09) if self.inset < .05 else np.maximum(f, back)
 
     def body(self, x, y, z):   # below 0 inside
         return smin(self.lower(x, y, z), self.upper(x, y, z), self.join)
@@ -137,4 +143,64 @@ SUV = Car('suv',
     door=.92, pillar=-.17, rear_door=-1.02, last=-1.62, quarter=-1.05, cowl=1.10, cowl_z=1.095, screen_top=1.565, back_low=1.25, back_top=1.54,
     intake=(.30, .455, .60), grille=(.645, .80, .56), lamp=.835, lamp_in=.50, lamp_back=.40, bar=False, badge=.725, tail_lamp=1.06, tail_in=.38, tail_back=.32)
 
-CARS = [SEDAN, HATCH, SUV]
+COUPE = Car('coupe',
+    half=.930, floor=.135, belt=.855, axles=(1.33, -1.27), wheel=.338, arch=.376, mid=-.40,
+    deck=[(-2.25, .965), (-2.10, .945), (-1.75, .915), (-1.2, .915), (-.5, .885), (.5, .86), (1.0, .845), (1.5, .80), (1.9, .705), (2.12, .615), (2.28, .54)],
+    crown=.045, crown_r=.055,
+    plan=[(-2.25, .925), (-1.8, .985), (-1.27, 1.0), (-.55, .965), (.1, .955), (.7, .968), (1.33, 1.0), (1.85, .95), (2.2, .87)],
+    side=[(.12, -.080), (.20, -.034), (.30, -.022), (.42, -.034), (.54, -.022), (.64, .0), (.675, .003), (.71, -.006), (.78, -.030), (.86, -.062), (.96, -.11)],
+    nose=[(.12, 2.02), (.20, 2.14), (.30, 2.185), (.42, 2.19), (.52, 2.17), (.60, 2.11), (.70, 1.98)], round_f=.40,
+    tail=[(.12, -1.98), (.26, -2.13), (.40, -2.18), (.56, -2.18), (.72, -2.17), (.86, -2.22), (.93, -2.255), (1.0, -2.25)], round_r=.22,
+    roof=[(1.40, .60), (1.00, .82), (.50, 1.055), (.12, 1.205), (-.20, 1.265), (-.45, 1.275), (-.85, 1.235), (-1.3, 1.12), (-1.75, .965), (-2.1, .82)],
+    cab=.775, lean=.56, cabin=[(-1.9, .70), (-1.4, .84), (-.8, .965), (-.2, 1.0), (.4, .975), (1.0, .90)],
+    bow_f=.18, bow_r=.18, join=.07,
+    rims='five', mirror=(.52, .90), plate_f=.33, plate_r=.42, fin=-1.05, number='CT 9110', boot=True, glass_roof=None, clad=.03,
+    door=.72, pillar=-.52, rear_door=None, last=-1.18, quarter=None, cowl=.94, cowl_z=.845, screen_top=1.215, back_low=.965, back_top=1.195,
+    intake=(.18, .32, .66), grille=None, lamp=.565, lamp_in=.50, lamp_back=.46, bar=False, badge=.62, tail_lamp=.79, tail_in=.34, tail_back=.34)
+
+CITY = Car('city',
+    half=.815, floor=.165, belt=.955, axles=(1.12, -1.12), wheel=.295, arch=.340, mid=-.35, two_tone=True,
+    deck=[(-1.75, 1.01), (-1.1, 1.02), (-.4, 1.0), (.5, .985), (.85, .965), (1.2, .915), (1.48, .85), (1.66, .78), (1.78, .71)],
+    crown=.075, crown_r=.05,
+    plan=[(-1.75, .90), (-1.45, .965), (-1.1, 1.0), (0, .985), (1.1, 1.0), (1.45, .95), (1.72, .88)],
+    side=[(.14, -.080), (.23, -.036), (.35, -.020), (.50, -.028), (.62, -.014), (.74, .0), (.785, .003), (.82, -.006), (.90, -.030), (.98, -.056), (1.08, -.095)],
+    nose=[(.14, 1.60), (.23, 1.68), (.36, 1.72), (.52, 1.735), (.66, 1.73), (.76, 1.70), (.86, 1.58)], round_f=.33,
+    tail=[(.14, -1.55), (.27, -1.68), (.42, -1.725), (.58, -1.73), (.75, -1.72), (.95, -1.695), (1.1, -1.66)], round_r=.20,
+    roof=[(1.28, .74), (.98, .925), (.62, 1.20), (.34, 1.395), (.02, 1.485), (-.4, 1.51), (-.95, 1.485), (-1.32, 1.43), (-1.45, 1.35), (-1.58, 1.16), (-1.69, .98), (-1.82, .78)],
+    cab=.715, lean=.32, cabin=[(-1.7, .89), (-1.2, .95), (-.7, .99), (-.1, 1.0), (.4, .98), (.9, .92)],
+    bow_f=.15, bow_r=.09, join=.05,
+    rims='ten', mirror=(.66, 1.01), plate_f=.42, plate_r=.50, fin=-1.10, number='CT 0500', boot=False, glass_roof=None, clad=.05,
+    door=.80, pillar=-.38, rear_door=None, last=-1.22, quarter=None, cowl=.95, cowl_z=.965, screen_top=1.425, back_low=1.10, back_top=1.41,
+    intake=(.23, .36, .50), grille=None, lamp=.735, lamp_in=.42, lamp_back=.34, bar=False, badge=.70, tail_lamp=.92, tail_in=.46, tail_back=.26)
+
+VAN = Car('van',
+    half=.925, floor=.20, belt=1.08, axles=(1.40, -1.42), wheel=.335, arch=.385, mid=-.30, high=1.98, win_top=1.62, inset=.012,
+    deck=[(-2.3, 1.16), (-1.0, 1.16), (.6, 1.13), (1.15, 1.10), (1.6, 1.04), (1.95, .955), (2.15, .875), (2.28, .80)],
+    crown=.065, crown_r=.045,
+    plan=[(-2.3, .955), (-1.95, .985), (-1.4, 1.0), (0, .995), (1.4, 1.0), (1.85, .96), (2.22, .895)],
+    side=[(.17, -.075), (.28, -.034), (.40, -.018), (.56, -.022), (.70, -.010), (.82, .0), (.865, .003), (.90, -.004), (1.0, -.018), (1.10, -.032), (1.20, -.05)],
+    nose=[(.17, 2.04), (.28, 2.16), (.42, 2.205), (.60, 2.22), (.76, 2.215), (.86, 2.18), (.96, 2.05)], round_f=.32,
+    tail=[(.17, -2.12), (.30, -2.22), (.46, -2.25), (.66, -2.25), (.90, -2.235), (1.2, -2.215), (1.8, -2.17)], round_r=.12,
+    roof=[(1.70, .88), (1.32, 1.08), (.88, 1.40), (.52, 1.66), (.20, 1.79), (-.2, 1.835), (-1.0, 1.85), (-1.8, 1.84), (-2.08, 1.815), (-2.16, 1.68), (-2.23, 1.15), (-2.28, .90)],
+    cab=.885, lean=.17, cabin=[(-2.2, .965), (-1.6, .99), (-.8, 1.0), (.3, 1.0), (.8, .975), (1.3, .92)],
+    bow_f=.17, bow_r=.05, join=.05,
+    rims='steel', mirror=(.98, 1.17), plate_f=.50, plate_r=.62, fin=-.9, number='CT 4310', boot=False, glass_roof=None, clad=.10,
+    door=1.08, pillar=.10, rear_door=-.98, last=.02, quarter=None, cowl=1.27, cowl_z=1.10, screen_top=1.70, back_low=1.22, back_top=1.66,
+    intake=(.28, .42, .58), grille=(.60, .74, .50), lamp=.80, lamp_in=.50, lamp_back=.38, bar=False, badge=.67, tail_lamp=1.00, tail_in=.70, tail_back=.24)
+
+PICKUP = Car('pickup',
+    half=.955, floor=.25, belt=1.13, axles=(1.44, -1.40), wheel=.395, arch=.450, mid=.18, high=1.86, cover=(-2.16, -1.06), split=-.955,
+    deck=[(-2.35, 1.165), (-1.6, 1.165), (-.9, 1.16), (.2, 1.15), (.9, 1.145), (1.4, 1.115), (1.85, 1.06), (2.12, .985), (2.30, .90)],
+    crown=.050, crown_r=.05,
+    plan=[(-2.35, .965), (-1.95, .985), (-1.4, 1.0), (0, .985), (1.44, 1.0), (1.9, .965), (2.3, .91)],
+    side=[(.21, -.075), (.33, -.036), (.46, -.020), (.62, -.024), (.78, -.012), (.91, .0), (.955, .003), (.99, -.006), (1.07, -.026), (1.15, -.048), (1.25, -.08)],
+    nose=[(.21, 2.10), (.34, 2.22), (.48, 2.265), (.68, 2.285), (.86, 2.28), (.97, 2.25), (1.07, 2.12)], round_f=.28,
+    tail=[(.21, -2.12), (.34, -2.25), (.50, -2.29), (.70, -2.29), (.92, -2.285), (1.10, -2.28), (1.25, -2.27)], round_r=.12,
+    roof=[(1.58, .88), (1.26, 1.10), (.92, 1.38), (.62, 1.63), (.40, 1.735), (.10, 1.765), (-.40, 1.765), (-.62, 1.735), (-.73, 1.60), (-.85, 1.34), (-.95, 1.12), (-1.05, .90)],
+    cab=.835, lean=.27, cabin=[(-1.0, .97), (-.5, .985), (.1, 1.0), (.5, .985), (1.1, .92)],
+    bow_f=.16, bow_r=.05, join=.04,
+    rims='six', mirror=(.90, 1.20), plate_f=.56, plate_r=.60, fin=-.25, number='CT 1500', boot=False, glass_roof=None, clad=.16,
+    door=.98, pillar=.10, rear_door=-.72, last=-.74, quarter=None, cowl=1.22, cowl_z=1.14, screen_top=1.665, back_low=1.25, back_top=1.62,
+    intake=(.33, .50, .62), grille=(.68, .90, .60), lamp=.925, lamp_in=.58, lamp_back=.34, bar=False, badge=.79, tail_lamp=1.00, tail_in=.74, tail_back=.22)
+
+CARS = [SEDAN, HATCH, SUV, COUPE, CITY, VAN, PICKUP]

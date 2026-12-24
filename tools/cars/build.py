@@ -1,5 +1,5 @@
-"""Builds models/cars: three parked cars (sedan, hatchback, SUV) for Settings >
-3D models > Photorealistic. python build.py <python with bpy, numpy, scipy,
+"""Builds models/cars: the cars parked round the 3D courts (sedan, hatchback,
+SUV, sports car, city car, van, pickup). python build.py <python with bpy, numpy, scipy,
 scikit-image, pillow>; see README.md. Everything here is made from shape.py's
 curves and the drawing below; no outside models or pictures."""
 import json, os, struct, sys
@@ -19,14 +19,16 @@ S = 1024            # the atlas
 # (one half of it: the other mirrors it), and a patch of plain swatches.
 # name: (left, top, width, height) in pixels, then the metres they span
 X0, X1 = -2.44, 2.44
-CHART = {'side': (0, 0, 1024, 344, X0, X1, .10, 1.74), 'top': (0, 348, 1024, 224, X0, X1, 0, 1.067),
-         'front': (0, 576, 396, 446, 0, .99, .10, 1.215), 'rear': (400, 576, 396, 446, 0, .99, .10, 1.215)}
+def charts(c):
+    e = c.belt + .125
+    return {'side': (0, 0, 1024, 344, X0, X1, .10, c.high), 'top': (0, 348, 1024, 224, X0, X1, 0, 1.067),
+            'front': (0, 576, 396, 446, 0, .99, .10, e), 'rear': (400, 576, 396, 446, 0, .99, .10, c.high if c.inset < .05 else e)}
 SW = {'tyre': (804, 580), 'rim': (836, 580), 'dark': (868, 580), 'disc': (900, 580), 'black': (932, 580), 'paint': (964, 580), 'glass': (996, 580), 'lens': (804, 612)}
 PLATE = (804, 660, 216, 48)
 
 
-def uv_of(chart, P):
-    l, t, w, h, a0, a1, b0, b1 = CHART[chart]
+def uv_of(c, chart, P):
+    l, t, w, h, a0, a1, b0, b1 = charts(c)[chart]
     a = P[:, 0] if chart in ('side', 'top') else np.abs(P[:, 1]); b = np.abs(P[:, 1]) if chart == 'top' else P[:, 2]
     u = l + 1 + np.clip((a - a0) / (a1 - a0), 0, 1) * (w - 2); v = t + 1 + np.clip(1 - (b - b0) / (b1 - b0), 0, 1) * (h - 2)
     return np.stack([u, v], 1) / S
@@ -45,7 +47,7 @@ def decimate(V, F, n):
 def body(c, tris):
     """one half of the body, as [positions, normals, uvs, triangles]"""
     h = .0125
-    g = [np.arange(-2.5, 2.5, h), np.arange(-h, 1.06, h), np.arange(c.floor - .03, 1.72, h)]
+    g = [np.arange(-2.5, 2.5, h), np.arange(-h, 1.06, h), np.arange(c.floor - .03, c.high - .02, h)]
     f = c.f(*np.meshgrid(*g, indexing='ij')).astype('f4')
     V, F, _, _ = marching_cubes(f, 0, spacing=(h, h, h)); V = V + [a[0] for a in g]
     m = V[F].mean(1)
@@ -68,11 +70,11 @@ def body(c, tris):
     # which drawing each triangle takes its picture from
     fn = norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])); m = V[F].mean(1)
     low = m[:, 2] < c.belt - .02
-    score = np.stack([np.abs(fn[:, 1]), fn[:, 2] * 1.05, np.where(low & (m[:, 0] > 1.2), fn[:, 0], -1), np.where((m[:, 2] < c.belt + .1) & (m[:, 0] < -1.4), -fn[:, 0], -1)], 1)
+    score = np.stack([np.abs(fn[:, 1]), fn[:, 2] * 1.05, np.where(low & (m[:, 0] > 1.2), fn[:, 0], -1), np.where((m[:, 2] < (9 if c.inset < .05 else c.belt + .1)) & (m[:, 0] < -1.4), -fn[:, 0], -1)], 1)
     pick = score.argmax(1); under = fn[:, 2] < -.75
     out = []
     for i, name in enumerate(('side', 'top', 'front', 'rear')):
-        T = F[(pick == i) & ~under]; u = np.unique(T); out.append((V[u], N[u], uv_of(name, V[u]), np.searchsorted(u, T)))
+        T = F[(pick == i) & ~under]; u = np.unique(T); out.append((V[u], N[u], uv_of(c, name, V[u]), np.searchsorted(u, T)))
     T = F[under]; u = np.unique(T); out.append((V[u], N[u], swatch('black', len(u)), np.searchsorted(u, T)))
     return out
 
@@ -122,10 +124,10 @@ def wheel(R, seg, style):
         out = lathe([(r + .012, -.10), (R - .035, -.112), (R - .008, -.095), (R, -.065), (R, .065), (R - .008, .095), (R - .035, .112), (r + .012, .106)], seg, 'tyre')
         out += lathe([(r + .013, .104), (r + .002, .110), (r - .010, .100), (r - .016, .06), (r - .022, -.03)], seg, 'rim')   # (seen from the axle's side)
         out += lathe([(r - .02, -.03), (.0, -.028)], seg, 'black') + lathe([(R * .47, .0), (.06, .0)], max(10, seg // 2), 'disc')
-    n = {'five': 5, 'ten': 10, 'twin': 14}[style]
+    n = {'five': 5, 'ten': 10, 'twin': 14, 'six': 6, 'steel': 8}[style]
     for i in range(n):
         a = 2 * np.pi * (i + (.18 * (-1) ** i if style == 'twin' else 0)) / n
-        w0, w1 = {'five': (.040, .062), 'ten': (.017, .020), 'twin': (.013, .013)}[style]
+        w0, w1 = {'five': (.040, .062), 'ten': (.017, .020), 'twin': (.013, .013), 'six': (.030, .048), 'steel': (.024, .066)}[style]
         rad, tan = np.array([np.cos(a), 0, np.sin(a)]), np.array([-np.sin(a), 0, np.cos(a)]); Y = np.array([0, 1., 0])
         k = [(.030, .070, w0), (r * .6, .078, (w0 + w1) / 2), (r - .008, .098, w1)]
         if far: out.append(up(quad(*[rad * q + Y * y + tan * t for q, y, t in ((.03, .07, -w0), (r - .008, .098, -w1), (r - .008, .098, w1), (.03, .07, w0))], 'rim'))); continue
@@ -140,17 +142,17 @@ def wheel(R, seg, style):
     return out
 
 
-def box(at, half, sw, r=.02, turn=0):
-    """a rounded box (mirrors, plates), 8 x 3 faces with soft normals"""
-    V, N, T = [], [], []; g = np.linspace(-1, 1, 4)
+def box(at, half, sw, r=.02, turn=0, k=3):
+    """a rounded box (mirrors, plates), k x k faces a side with soft normals"""
+    V, N, T = [], [], []; g = np.linspace(-1, 1, k + 1)
     for ax in range(3):
         for s in (-1, 1):
             o = len(V); a, b = [i for i in range(3) if i != ax]
             for i in g:
                 for j in g:
                     p = np.zeros(3); p[ax], p[a], p[b] = s, i, j; V.append(p)
-            for i in range(3):
-                for j in range(3): k = o + i * 4 + j; T += [[k, k + 1, k + 4], [k + 1, k + 5, k + 4]]
+            for i in range(k):
+                for j in range(k): q = o + i * (k + 1) + j; T += [[q, q + 1, q + k + 1], [q + 1, q + k + 2, q + k + 1]]
     V = np.array(V); half = np.array(half); core = np.maximum(half - r, 0); q = np.clip(V * half * 1.0, -core, core); d = V * half - q; N = norm(np.where(np.abs(d).sum(1, keepdims=True) > 1e-6, d, V)); V = q + N * r
     ca, sa = np.cos(turn), np.sin(turn); M = np.array([[ca, -sa, 0], [sa, ca, 0], [0, 0, 1]])
     return face((V @ M.T + at, N @ M.T, swatch(sw, len(V)), np.array(T)))
@@ -169,22 +171,22 @@ def join(ms):
 
 
 def car(c, tris, seg):
-    half = body(c, tris)
+    half = body(c, tris); far = seg < 16; bk = 1 if far else 3   # (the plainer one)
     out = half + mirror(half)
     side = []
     # the arches' insides
     for ax in c.axles:
-        t = np.linspace(-.45, np.pi + .45, 17); x = ax + c.arch * np.cos(t); z = np.maximum(c.wheel + c.arch * np.sin(t), c.floor)
+        m = 8 if far else 16; t = np.linspace(-.45, np.pi + .45, m + 1); x = ax + c.arch * np.cos(t); z = np.maximum(c.wheel + c.arch * np.sin(t), c.floor)
         P = np.stack([x, np.full_like(x, .8), z], 1)
         for _ in range(6): P[:, 1] -= c.body(*P.T)
-        P[:, 1] -= .003; Q = P * [1, 0, 1] + [0, .5, 0]; n = norm(np.stack([ax - x, 0 * x, c.wheel - z], 1)); k = np.arange(16)
-        side.append(face((np.concatenate([P, Q]), np.concatenate([n, n]), swatch('black', 34), np.concatenate([np.stack([k, k + 1, k + 17], 1), np.stack([k + 1, k + 18, k + 17], 1)]))))
-        side.append(face((np.concatenate([Q, [[ax, .5, c.wheel]]]), np.tile([0, 1., 0], (18, 1)), swatch('black', 18), np.stack([k, k + 1, np.full(16, 17)], 1))))
+        P[:, 1] -= .003; Q = P * [1, 0, 1] + [0, .5, 0]; n = norm(np.stack([ax - x, 0 * x, c.wheel - z], 1)); k = np.arange(m)
+        side.append(face((np.concatenate([P, Q]), np.concatenate([n, n]), swatch('black', 2 * m + 2), np.concatenate([np.stack([k, k + 1, k + m + 1], 1), np.stack([k + 1, k + m + 2, k + m + 1], 1)]))))
+        side.append(face((np.concatenate([Q, [[ax, .5, c.wheel]]]), np.tile([0, 1., 0], (m + 2, 1)), swatch('black', m + 2), np.stack([k, k + 1, np.full(m, m + 1)], 1))))
         y = c.wide(np.array(ax + c.arch), np.array(c.wheel)) - .125
         side += [(v + [ax, y, c.wheel], n_, u, t_) for v, n_, u, t_ in wheel(c.wheel, seg, c.rims)]
     # door mirrors, on short arms
     mx, mz = c.mirror; my = float(c.glass_wide(np.array(mx), np.array(mz)))
-    side.append(box([mx + .01, my + .155, mz + .015], [.052, .105, .068], 'paint', .045, -.12)); side.append(box([mx + .02, my + .04, mz - .035], [.028, .07, .016], 'black', .014))
+    side.append(box([mx + .01, my + .155, mz + .015], [.052, .105, .068], 'paint', .045, -.12, k=2 if far else 3)); side.append(box([mx + .02, my + .04, mz - .035], [.028, .07, .016], 'black', .014, k=bk))
     side.append(quad(*[np.array([mx - .046, my + .155, mz + .015]) + q for q in ([0, -.08, -.045], [0, -.08, .045], [.0, .08, .045], [.0, .08, -.045])], 'glass'))
     out += side + mirror(side)
     # number plates and the aerial
@@ -193,7 +195,7 @@ def car(c, tris, seg):
         while c.body(np.array(x), np.array(.0), np.array(z)) < .004: x += .002 * s
         l, t, w, h = PLATE; m = quad([x, -.26 * s, z - .056], [x, .26 * s, z - .056], [x, .26 * s, z + .056], [x, -.26 * s, z + .056], 'black')
         out.append((m[0], m[1], np.array([[l + 1, t + h - 1], [l + w - 1, t + h - 1], [l + w - 1, t + 1], [l + 1, t + 1]]) / S, m[3]))
-        out.append(box([x - .012 * s, 0, z], [.011, .268, .064], 'black', .008))
+        out.append(box([x - .012 * s, 0, z], [.011, .268, .064], 'black', .008, k=bk))
     fx = c.fin; fz = float(c.roof(fx)); fin = np.array([[fx + .09, 0, fz - .012], [fx - .07, 0, fz + .055], [fx - .10, 0, fz - .012]])
     for s in (1, -1): f = fin + [[0, 0, 0], [0, 0, 0], [0, s * .02, 0]]; n = np.tile(norm(np.array([.2, s * 1., .3])), (3, 1)); out.append(face((f, n, swatch('paint', 3), np.array([[0, 1, 2]]))))
     return join(out)
@@ -203,10 +205,10 @@ def car(c, tris, seg):
 SS = 2   # drawn at twice the size
 def where(c, chart):
     """the point of the body each pixel of a drawing shows (traced at a quarter of the size: it's smooth)"""
-    l, t, w, h, a0, a1, b0, b1 = CHART[chart]; k = 2; W, H = w // k, h // k
+    l, t, w, h, a0, a1, b0, b1 = charts(c)[chart]; k = 2; W, H = w // k, h // k
     a = a0 + (np.arange(W) + .5) / W * (a1 - a0); b = b1 - (np.arange(H) + .5) / H * (b1 - b0); A, B = [q.ravel() for q in np.meshgrid(a, b)]
     if chart == 'side': P, d = np.stack([A, np.full_like(A, 1.1), B], 1), np.array([0, -1., 0])
-    elif chart == 'top': P, d = np.stack([A, B, np.full_like(A, 1.8)], 1), np.array([0, 0, -1.])
+    elif chart == 'top': P, d = np.stack([A, B, np.full_like(A, c.high + .06)], 1), np.array([0, 0, -1.])
     else: s = 1 if chart == 'front' else -1; P, d = np.stack([np.full_like(A, 2.5 * s), A, B], 1), np.array([-s, 0, 0.])
     go = np.arange(len(P)); hit = np.zeros(len(P), bool); far = np.zeros(len(P))
     for _ in range(160):
@@ -240,16 +242,17 @@ def paint(c, P, N, px):
     col *= (1 - .35 * np.exp(-np.maximum(z - c.floor, 0) / .10))[..., None]
     # doors, wings, bumpers
     sill = c.floor + .11
-    door1 = x - (c.door + .05 * np.cos((z - .6) * 4) - .02); door2 = x - (c.pillar + .03 * (B - z)); door3 = allof(x - (c.rear_door - .28 * (z - B + .1)), dr - c.arch - .075)
+    door1 = x - (c.door + .05 * np.cos((z - .6) * 4) - .02); door2 = x - (c.pillar + .03 * (B - z)); door3 = allof(x - (c.rear_door - .28 * (z - B + .1)), dr - c.arch - .075) if c.rear_door else door2
     up = B + .015 - z
     lines = np.where(sidey > .5, 1., 0) * (z < B + .02)
     for d in (door1, door2, door3): gap(np.where((z > sill) & (lines > 0), d, 9))
     gap(np.where((lines > 0) & (door1 < 0) & (door3 > 0), z - sill, 9))
     gap(np.where((lines > 0) & (z > .50 * k) & (z < c.lamp - .05) & (df > c.arch), x - f - c.arch - .10, 9)); gap(np.where((lines > 0) & (x > f) & (x < f + c.arch + .10) & (df > c.arch), z - .52 * k, 9))
     gap(np.where((lines > 0) & (z > .55 * k) & (z < c.tail_lamp - .05) & (x < r - .3), x - r + c.arch + .13, 9))
-    q = np.maximum(np.abs(x - r + .26) - .055, np.abs(z - B + .145) - .045); gap(np.where(lines > 0, np.hypot(np.maximum(np.abs(x - r + .26) - .05, 0), np.maximum(np.abs(z - B + .145) - .04, 0)) - .022, 9), .0025)
+    if c.split: gap(np.where((ny > .45) & (z > sill) & (z < B + .05), x - c.split, 9), .006)      # between a pickup's cab and its bed
+    gap(np.where(lines > 0, np.hypot(np.maximum(np.abs(x - r + .26) - .05, 0), np.maximum(np.abs(z - B + .145) - .04, 0)) - .022, 9), .0025)
     # door handles: a hollow, and a painted bar across it
-    for hx in (c.pillar + .20, c.rear_door + .30):
+    for hx in [c.pillar + .20] + ([c.rear_door + .30] if c.rear_door else []):
         e = (np.hypot((x - hx) / .085, (z - B + .135) / .030)); col *= (1 - .55 * sidey * np.clip(1.15 - e, 0, 1))[..., None]
         put(np.where(sidey > .5, cap(hx - .095, B - .130, hx + .095, B - .134, .0125), -9), (1.15, 1.15, 1.15), .25, 1)
     # bonnet, boot and roof
@@ -268,15 +271,17 @@ def paint(c, P, N, px):
     put(np.where((~isup | (z < c.cowl_z + .035)) & (z < B + .05), allof(x - c.cowl + .12, c.cowl + .045 - x - bow * 1.05, cabin + .02 - y), -9), (.02, .02, .022), .55)
     back = allof(inner - .085, z - c.back_low, c.back_top - .03 * v - z, c.mid - x); put(np.where(isup & (ny < .9), back + .020, -9), (.012, .012, .014), .10); put(np.where(isup & (ny < .9), back, -9), (.010, .013, .016), .03)
     if c.glass_roof: put(np.where(isup & (nz > .8), allof(.50 - y, x - c.glass_roof[0], c.glass_roof[1] - x), -9), (.008, .010, .013), .04)
+    if c.two_tone: put(np.where(isup & (ny < .93), allof(z - c.belt - .30, z - c.roof(x) + .075), -9), (.010, .010, .012), .06)
+    if c.cover: put(np.where(z > c.deck(x) - .10, allof(x - c.cover[0], c.cover[1] - x, .74 - y), -9), (.016, .016, .018), .55); gap(np.where(top & (y < .74) & (x < c.cover[1]), np.abs(((x - c.cover[0]) / .37) % 1 - .5) * .37 - .182, 9), .006)
     # side windows: under the roof's line, over the belt, back to the last pillar
     bl = B + .022 + .012 * (f - x) / 3
-    win = allof(z - bl, c.roof(x) - .088 - z, x - c.last - .35 * (z - B), 9)
+    win = allof(z - bl, c.roof(x) - .088 - z, x - c.last - (.35 * (z - B) if c.split is None else -.40 * (z - B)), c.win_top - z)
     w_side = isup & (ny > .55)
     put(np.where(w_side, win + .016, -9), (.02, .02, .022), .22); put(np.where(w_side, win, -9), (.009, .012, .015), .03)
     put(np.where(w_side, allof(win + .016, bl - z - .004), -9), (.62, .63, .66), .18)      # a bright strip along the belt
-    for p, w in ((c.pillar - .01, .042), (c.quarter, .016), (c.door - .16, .016)): put(np.where(w_side, allof(win, w - np.abs(x - p + .08 * (z - B))), -9), (.012, .012, .013), .15)
+    for p, w in [(c.pillar - .01, .042), (c.door - .16, .016)] + ([(c.quarter, .016)] if c.quarter else []): put(np.where(w_side, allof(win, w - np.abs(x - p + .08 * (z - B))), -9), (.012, .012, .013), .15)
     # what little shows of the seats
-    for sx in (c.pillar + .22, c.quarter + .16):
+    for sx in [c.pillar + .22] + ([c.quarter + .16] if c.quarter else []):
         e = np.hypot((x - sx + .1 * (z - B)) / .10, (z - B - .13) / .13); col += (.012 * np.clip(1.4 - e * 1.4, 0, 1) * (w_side & (win > .01)))[..., None]
     # the front: grille, intakes, lamps
     front = (nose < .55) & (x > f) & (z < B)
@@ -316,8 +321,8 @@ def srgb(v): v = np.clip(v, 0, 1); return np.where(v <= .0031308, v * 12.92, 1.0
 
 def pictures(c):
     A = np.zeros((S, S, 3)); M = np.zeros((S, S, 3)); M[..., 1] = .6
-    for ch in CHART:
-        l, t, w, h, a0, a1, b0, b1 = CHART[ch]; P, N = where(c, ch); q = paint(c, P, N, (a1 - a0) / w / SS)
+    for ch, at in charts(c).items():
+        l, t, w, h, a0, a1, b0, b1 = at; P, N = where(c, ch); q = paint(c, P, N, (a1 - a0) / w / SS)
         dn = lambda a: a.reshape(h, SS, w, SS, -1).mean((1, 3))
         # the picture holds everything but the paint; how light the paint is goes in the mask (x 0.8: some of it is over 1)
         A[t:t + h, l:l + w] = dn(q[0] * (1 - q[1][..., None])); M[t:t + h, l:l + w] = np.concatenate([dn(q[0].mean(-1) * q[1] * .8), dn(q[2]), dn(q[3])], -1)
@@ -327,8 +332,10 @@ def pictures(c):
     l, t, w, h = PLATE; im = Image.new('RGB', (w * 4, h * 4), (222, 224, 226)); d = ImageDraw.Draw(im); d.rectangle((0, 0, 26 * 4, h * 4), fill=(24, 60, 150)); d.rounded_rectangle((5, 5, w * 4 - 6, h * 4 - 6), 20, outline=(20, 20, 24), width=7)
     ft = ImageFont.load_default(150); d.text((w * 2 + 50, h * 2), c.number, font=ft, fill=(16, 16, 20), anchor='mm', stroke_width=5, stroke_fill=(16, 16, 20)); p = np.asarray(im.resize((w, h), Image.LANCZOS)) / 255.
     A[t:t + h, l:l + w] = p ** 2.2 * .8; M[t:t + h, l:l + w] = 0, .4, 0
-    Image.fromarray((srgb(A) * 255 + .5).astype('u1')).save(os.path.join(OUT, c.name + '.jpg'), quality=86, subsampling=0)
-    Image.fromarray((np.clip(M, 0, 1) * 255 + .5).astype('u1')).save(os.path.join(OUT, c.name + '_mat.png'), optimize=True)
+    for s, k in (('', 1), ('_small', 2)):   # (half the size for Smooth and Balanced)
+        a, m = [q.reshape(S // k, k, S // k, k, 3).mean((1, 3)) for q in (A, M)]
+        Image.fromarray((srgb(a) * 255 + .5).astype('u1')).save(os.path.join(OUT, f'{c.name}{s}.jpg'), quality=86, subsampling=0)
+        Image.fromarray((np.clip(m, 0, 1) * 255 + .5).astype('u1')).save(os.path.join(OUT, f'{c.name}_mat{s}.png'), optimize=True)
 
 
 # ---------------------------------------------------------------- the file
@@ -353,7 +360,7 @@ def glb(path, meshes):
 def work(job):
     kind, i = job; c = CARS[i]
     if kind == 'pic': pictures(c); return None
-    m = car(c, 2300, 22) if kind == 'near' else car(c, 650, 12); print(c.name, kind, len(m[0]), 'points', len(m[3]), 'triangles', flush=True); return m
+    m = car(c, 2300, 22) if kind == 'near' else car(c, 520, 10); print(c.name, kind, len(m[0]), 'points', len(m[3]), 'triangles', flush=True); return m
 
 
 if __name__ == '__main__':

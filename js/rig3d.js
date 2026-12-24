@@ -1,5 +1,4 @@
-// How the 3D players move (Settings > 3D models, js/chars3d.js and
-// js/people3d.js): from the same pose the flat cards are drawn from
+// How the 3D players move (Settings > 3D players, js/people3d.js): from the same pose the flat cards are drawn from
 // (render.js playerPose) to joints in space, each frame. Walk cycle, ready
 // position, backswing, ground strokes, serve and smash.
 // Nothing here draws, or feeds back into the game.
@@ -416,8 +415,8 @@ export function joint3(out, a, c, l1, l2, hint) {
 }
 
 // ---------------- the rigs ----------------
-// One player's pose this frame as joints, for either look to draw from:
-// the neon shapes (js/chars3d.js) or the sculpted models (js/people3d.js).
+// One player's pose this frame as joints, for the sculpted models
+// (js/people3d.js) to lay their bones along.
 
 // The Octopus: its mantle (body), the points down the middle of each
 // tentacle (legs, arms), where it looks, and the racket

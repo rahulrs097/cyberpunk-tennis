@@ -1,11 +1,11 @@
-// Settings > 3D models > Photorealistic: the Philosopher and the Octopus as sculpted
-// models (models/players, made by tools/players), lit by the rooftop's own
-// lamps (js/real3d.js). One skinned model each: its bones are laid along the
-// same joints the neon shapes are drawn from (js/rig3d.js), so both looks
-// move alike. Nothing here feeds back into the game.
+// Settings > 3D players: the Philosopher and the Octopus as sculpted models
+// (models/players, made by tools/players) in the 3D themes, in place of the
+// flat cards, lit by the rooftop's own lamps (js/real3d.js). One skinned
+// model each: its bones are laid along the joints js/rig3d.js works out from
+// the pose. Nothing here feeds back into the game.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { buildRacket } from './chars3d.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { litMat } from './real3d.js';
 import { OctopusRig, PhilosopherRig, clamp01, joint3, set } from './rig3d.js';
 
@@ -14,27 +14,29 @@ const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const Q = () => new THREE.Quaternion();
 
 // ---------------- loading ----------------
-const kits = {};   // id -> { geo: { part: geometry }, bones: [name, at], inverses, tex }
-let loading = null;
-export const personReady = (id) => !!kits[id];
-export function loadPeople() {
-  if (!loading) loading = Promise.all(Object.keys(FILES).map(loadKit)).catch(() => { setTimeout(() => { loading = null; }, 10000); });   // (no network: tried again a little later)
-  return loading;
+// Each comes in full and light (fewer triangles, for Smooth and Balanced),
+// on the same bones and with the same pictures.
+const kits = {};   // file -> { geo: { part: geometry }, bones: [name, at], inverses, tex }
+const loading = {}, pictures = {};
+const fileOf = (id, light) => id + (light ? '_light' : '');
+export const personReady = (id, light) => !!kits[fileOf(id, light)];
+export function loadPeople(light) {
+  const key = light ? 'light' : 'full';
+  if (!loading[key]) loading[key] = Promise.all(Object.keys(FILES).map((id) => loadKit(id, light))).catch(() => { setTimeout(() => { loading[key] = null; }, 10000); });   // (no network: tried again a little later)
+  return loading[key];
 }
 const FILES = { philosopher: { skin: 'philosopher-skin.jpg', hair: 'hair.png' }, octopus: { grain: 'octopus-grain.png' } };
+const picture = (k, f) => pictures[f] || (pictures[f] = new THREE.TextureLoader().loadAsync(DIR + f).then((t) => {
+  if (k !== 'grain') t.colorSpace = THREE.SRGBColorSpace;   // (a height, not a colour)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}).catch((e) => { pictures[f] = null; throw e; }));
 
-async function loadKit(id) {
-  if (kits[id]) return;
-  const tl = new THREE.TextureLoader(), names = Object.entries(FILES[id]);
-  const [gltf, ...tex] = await Promise.all([new GLTFLoader().loadAsync(`${DIR}${id}.glb`), ...names.map(([, f]) => tl.loadAsync(DIR + f))]);
-  const kit = { geo: {}, tex: {}, bones: null, inverses: null };
-  names.forEach(([k], i) => {
-    const t = tex[i];
-    if (k !== 'grain') t.colorSpace = THREE.SRGBColorSpace;   // (a height, not a colour)
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 4;
-    kit.tex[k] = t;
-  });
+async function loadKit(id, light) {
+  const names = Object.entries(FILES[id]);
+  const [gltf, ...tex] = await Promise.all([new GLTFLoader().loadAsync(`${DIR}${fileOf(id, light)}.glb`), ...names.map(([k, f]) => picture(k, f))]);
+  const kit = { geo: {}, tex: Object.fromEntries(names.map(([k], n) => [k, tex[n]])), bones: null, inverses: null };
   gltf.scene.traverse((o) => {
     if (!o.isSkinnedMesh) return;
     kit.geo[o.name] = o.geometry;
@@ -47,12 +49,12 @@ async function loadKit(id) {
     for (let i = 0; i < c.count; i++) for (let k = 0; k < 3; k++) out[i * 3 + k] = Math.round(c.getComponent(i, k) ** 2 * 65535);
     o.geometry.setAttribute('color', new THREE.BufferAttribute(out, 3, true));
   });
-  kits[id] = kit;
+  kits[fileOf(id, light)] = kit;
 }
 
 // The model's meshes on a skeleton of loose bones, each set every frame
-function assemble(id, root, mats) {
-  const kit = kits[id], bone = {}, at = {};
+function assemble(kit, root, mats) {
+  const bone = {}, at = {};
   const bones = kit.bones.map(([name, p]) => {
     const b = bone[name] = new THREE.Bone();
     b.position.copy(at[name] = p);
@@ -85,6 +87,34 @@ function frame(q, dir, front) {
 // how to get from a bone's frame as sculpted to its frame now
 const unframe = (dir, front) => frame(Q(), dir, front).invert();
 
+// ---------------- the racket ----------------
+// strings: a fine grid (kept in memory, so a phone that drops the picture gets it back)
+function stringsTex() {
+  const n = 64, d = new Uint8Array(n * n * 4), near = (v) => Math.abs(((v + 0.5 - 4) % 6 + 9) % 6 - 3);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) d.set([160, 255, 240, 140 * Math.min(1, Math.max(0, 1.25 - Math.min(near(x), near(y))))], (y * n + x) * 4);
+  const t = new THREE.DataTexture(d, n, n);
+  t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = true; t.needsUpdate = true;
+  return t;
+}
+function buildRacket(glow, light) {
+  const g = new THREE.Group(), c = new THREE.Color(glow);
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.017, 0.3, 8), litMat({ color: 0x15121c, roughness: 0.8 }, { light }));
+  handle.position.y = 0.09;
+  // the frame (throat and head) as one mesh
+  const bar = (s) => new THREE.CylinderGeometry(0.009, 0.011, 0.16, 6).rotateZ(s * 0.32).translate(s * -0.04, 0.3, 0);
+  const frame = new THREE.Mesh(mergeGeometries([bar(1), bar(-1), new THREE.TorusGeometry(0.135, 0.011, 6, 32).scale(0.95, 1.25, 1).translate(0, 0.53, 0)]),
+    litMat({ color: c.clone().multiplyScalar(0.7), emissive: c.clone().multiplyScalar(0.1), roughness: 0.28, metalness: 0.35 }, { light }));
+  handle.userData.casts = frame.userData.casts = true;   // (js/real3d.js LampShadows)
+  const strings = new THREE.Mesh(new THREE.CircleGeometry(0.13, 24), new THREE.MeshBasicMaterial({
+    map: stringsTex(), color: c, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, toneMapped: false,
+  }));
+  strings.scale.set(0.95, 1.25, 1);
+  strings.position.y = 0.53;
+  g.add(handle, frame, strings);
+  return g;
+}
+
 // ---------------- the Philosopher ----------------
 // where the racket's handle lies in his fists as sculpted: the way it points
 // and its middle, from the wrist (tools/players prints both)
@@ -93,17 +123,17 @@ const UARM = 0.3, FARM = 0.29;
 // the six bones of the skirt: whose leg pushes it, front or back
 const SKIRT = [['skFL', 1, 1], ['skFR', 0, 1], ['skSL', 1, 0], ['skSR', 0, 0], ['skBL', 1, -1], ['skBR', 0, -1]];
 
-function buildPhilosopher(colors) {
-  const root = new THREE.Group(), { tex } = kits.philosopher;
-  const { bone, at } = assemble('philosopher', root, {
-    skin: litMat({ map: tex.skin, vertexColors: true, roughness: 0.56 }),
-    cloth: litMat({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide }),
-    hair: litMat({ map: tex.hair, vertexColors: true, roughness: 0.45 }),
-    metal: litMat({ vertexColors: true, roughness: 0.3, metalness: 1 }),
+function buildPhilosopher(kit, colors, light) {
+  const root = new THREE.Group(), { tex } = kit;
+  const { bone, at } = assemble(kit, root, {
+    skin: litMat({ map: tex.skin, vertexColors: true, roughness: 0.56 }, { light }),
+    cloth: litMat({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide }, { light }),
+    hair: litMat({ map: tex.hair, vertexColors: true, roughness: 0.45 }, { light }),
+    metal: litMat({ vertexColors: true, roughness: 0.3, metalness: 1 }, { light }),
     glow: new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(1.5, 1.5, 1.5), toneMapped: false }),
     cast: new THREE.MeshBasicMaterial(),
   });
-  const racket = buildRacket(colors.glow, true);
+  const racket = buildRacket(colors.glow, light);
   root.add(racket);
   const rig = new PhilosopherRig(root, at.armAL.x, at.armAL.y - at.pelvis.y, at.armAL.z);
 
@@ -276,17 +306,17 @@ function lay(P, bones, rest, under, q) {
   }
 }
 
-function buildOctopus(colors) {
-  const root = new THREE.Group(), kit = kits.octopus;
+function buildOctopus(kit, colors, light) {
+  const root = new THREE.Group();
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
-  const { bone, at } = assemble('octopus', root, {
+  const { bone, at } = assemble(kit, root, {
     // (the file's shape is scaled to fit -1..1: its first bone knows by how much)
-    skin: litMat({ vertexColors: true, roughness: 0.27 }, colors.glow, 0.12, { map: kit.tex.grain, size: kit.inverses[0].elements[0] / 0.27, bump: 0.003 }),
-    glass: litMat({ vertexColors: true, color: 0x1c1828, roughness: 0.07, metalness: 0.75 }),
+    skin: litMat({ vertexColors: true, roughness: 0.27 }, { rim: colors.glow, rimK: 0.12, grain: { map: kit.tex.grain, size: kit.inverses[0].elements[0] / 0.27, bump: 0.003 }, light }),
+    glass: litMat({ vertexColors: true, color: 0x1c1828, roughness: 0.07, metalness: 0.75 }, { light }),
     glow,
     cast: new THREE.MeshBasicMaterial(),
   });
-  const racket = buildRacket(colors.glow, true);
+  const racket = buildRacket(colors.glow, light);
   root.add(racket);
   const eyes = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(colors.accent).multiplyScalar(2.2), toneMapped: false }), 2);
   eyes.frustumCulled = false;
@@ -369,6 +399,6 @@ function buildOctopus(colors) {
 const FREE_R = Array.from({ length: FREE }, (_, k) => 0.01 + 0.068 * (1 - k / (FREE - 1)) ** 0.95), now2 = V3();
 
 // one of the players as a sculpted model (once personReady): { root, id, update }
-export function buildPerson(id, colors) {
-  return id === 'octopus' ? buildOctopus(colors) : buildPhilosopher(colors);
+export function buildPerson(id, colors, light) {
+  return (id === 'octopus' ? buildOctopus : buildPhilosopher)(kits[fileOf(id, light)], colors, light);
 }

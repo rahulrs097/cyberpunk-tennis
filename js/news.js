@@ -8,8 +8,9 @@
       "v": "1.3.0",
       "date": "2026-12-23",
       "notes": [
-        "A Photorealistic choice under 3D models in Settings: lifelike players and parked cars, lit by the court's lamps.",
-        "A Shadows setting makes the lamps cast the 3D players' shadows."
+        "Lifelike players in the 3D courts, lit by the court's lamps.",
+        "New parked cars, from sports cars to pickups.",
+        "The lamps cast the 3D players' shadows. Settings has a switch for them."
       ]
     },
     {

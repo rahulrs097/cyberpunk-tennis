@@ -19,15 +19,25 @@ Image.fromarray(im).save(WORK + 'out/philosopher-skin.jpg', quality=88)
 MATS = dict(skin=('skin', 'leather', 'eye'), cloth=('cloth',), hair=('hair',), metal=('metal', 'metal2'), glow=('glow',))
 eye = J['head'] + [0, .04, .1]
 keep = lambda p: np.clip(1 - np.linalg.norm(p['v'] - eye, axis=1) / .16, 0, 1) if p['name'] == 'skin' else None
-t0 = time.time(); M = X.merge(parts, MATS, dict(skin=.26, chiton=.30, sash=.5), keep); print('merge', time.time() - t0)
-for m in M: m['uvq'] = m['name'] == 'skin'
-C = X.merge([p for p in parts if p['name'] in ('skin', 'chiton', 'sash', 'haircap', 'beardcap')], dict(cast=('skin', 'cloth', 'hair')), dict(skin=.06, chiton=.05, sash=.12, haircap=.4, beardcap=.3), None)[0]; X.ao(M); print('ao', time.time() - t0)
+t0 = time.time()
+# how much of each part is kept: in full, and the light one for the Smooth and Balanced graphics
+FULL = dict(skin=.26, chiton=.30, sash=.5)
+LIGHT = dict(skin=.052, chiton=.050, sash=.10, hem=.35, belt=.2, beltglow=.2, sasha=.2, sashb=.2, greave=.4, bracer=.3, laurel=.18, twig=.25, hair=.12, beard=.11, fringe=.18, haircap=.3, beardcap=.25, strap=.2, anklestrap=.2, eye1=.2, cybereye=.6, band=.2, bracerglow=.25)
+LIGHT.update({'eye-1': .2, 'greave.L': .4, 'greave.R': .4})
+SHADE = dict(skin=.06, chiton=.05, sash=.12, haircap=.4, beardcap=.3)
+def figure(ratio, shade):
+    M = X.merge(parts, MATS, ratio, keep)
+    for m in M: m['uvq'] = m['name'] == 'skin'
+    X.ao(M)
+    C = X.merge([p for p in parts if p['name'] in SHADE], dict(cast=('skin', 'cloth', 'hair')), {k: v * shade for k, v in SHADE.items()}, None)[0]
+    C['ao'] = np.ones(len(C['v'])); C['bare'] = True
+    return M + [C]
 bind = {}
 for n in N:
     s = n[-2:] if n[-2:] in ('.L', '.R') else ''; b = n[:len(n) - len(s)]
     bind[n] = {'pelvis': J['hips'], 'spine': J['spine'], 'chest': J['chest'], 'neck': J['neck'], 'head': J['head'], 'mane': J['head']}.get(b, None) if not s else {'armA': J['arm' + s], 'armB': J['arm' + s], 'foreA': J['elbow' + s], 'foreB': J['elbow' + s], 'hand': J['wrist' + s], 'thigh': J['hip' + s], 'shin': J['knee' + s], 'foot': J['ankle' + s]}.get(b) if not b.startswith('sk') else np.array([D['sk'][n][0], D['belt'] - .03, D['sk'][n][1]])
-C['ao'] = np.ones(len(C['v'])); C['bare'] = True
-X.glb(WORK + 'out/philosopher.glb', M + [C], N, bind)
+X.glb(WORK + 'out/philosopher.glb', figure(FULL, 1), N, bind)
+X.glb(WORK + 'out/philosopher_light.glb', figure(LIGHT, .35), N, bind); print('models', time.time() - t0)
 import phil_body as P
 v = P.build(); W = P.W; g = {}
 for s in ('.R', '.L'):

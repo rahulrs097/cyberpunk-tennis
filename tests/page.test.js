@@ -45,33 +45,30 @@ test('the privacy policy is linked from Settings and says what Google Play asks 
   assert.ok(!/[\w.+-]+@[\w-]+\.\w+/.test(html), 'no email address in the page itself');
 });
 
-test('every 3D models choice in Settings is one main.js knows, and Cyberpunk is the default', () => {
-  const picks = [...read('index.html').matchAll(/data-models="(\w+)" aria-pressed="(\w+)"/g)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(picks, [['real', 'false'], ['neon', 'true'], ['off', 'false']]);
-  const known = /const MODELS = \{([^}]+)\}/.exec(read('js/main.js'))[1];
-  for (const [p] of picks) assert.match(known, new RegExp(`\\b${p}: '`));
+test('3D players and Shadows are on unless switched off', () => {
+  const html = read('index.html'), js = read('js/main.js');
+  assert.match(html, /<button data-models aria-pressed="true">3D players</);
+  assert.match(html, /<button data-shadows aria-pressed="true">Shadows</);
+  assert.match(js, /models3d = localStorage\.getItem\('ct\.chars3d'\) !== '0';/);
+  assert.match(js, /shadowsOn = localStorage\.getItem\('ct\.shadows'\) !== '0';/);
+  for (const k of ['models', 'shadows']) assert.match(js, new RegExp(`querySelectorAll\\('\\[data-${k}\\]'\\)\\.forEach\\(\\(b\\) => b\\.addEventListener\\('click'`));
 });
 
-test('the Shadows toggle exists, and until touched is on with the Photorealistic players only', () => {
-  assert.match(read('index.html'), /<button data-shadows aria-pressed="false">Shadows</);
-  const js = read('js/main.js');
-  assert.match(js, /const shadowsOn = \(\) => \(shadows === null \? models3d === 'real' : shadows\);/);
-  assert.match(js, /querySelectorAll\('\[data-shadows\]'\)\.forEach\(\(b\) => b\.addEventListener\('click'/);
-});
-
-test('the Photorealistic models are there, and kept for offline once fetched', () => {
+test('the 3D players and cars are there, and kept for offline once fetched', () => {
   const js = read('js/people3d.js'), lazy = new RegExp(/const LAZY = \/(.+)\/;/.exec(read('sw.js'))[1]);
-  const files = [...js.matchAll(/'([\w-]+\.(?:jpg|png))'/g)].map((m) => m[1]).concat('philosopher.glb', 'octopus.glb');
-  assert.equal(files.length, 5);
+  const files = [...js.matchAll(/'([\w-]+\.(?:jpg|png))'/g)].map((m) => m[1]).concat(['philosopher', 'octopus'].flatMap((k) => [`${k}.glb`, `${k}_light.glb`]));
+  assert.equal(files.length, 7);
   for (const f of files) {
     const b = fs.readFileSync(path.join(root, 'models/players', f));
     assert.ok(b.length > 1000);
     if (/glb$/.test(f)) assert.equal(b.toString('latin1', 0, 4), 'glTF');
     assert.match(`/models/players/${f}`, lazy);
   }
-  for (const f of ['cars.glb', ...['sedan', 'hatch', 'suv'].flatMap((k) => [`${k}.jpg`, `${k}_mat.png`])]) {
+  const kinds = [.../const KINDS = \[([^\]]+)\]/.exec(read('js/cars3d.js'))[1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
+  assert.equal(kinds.length, 7);
+  for (const f of ['cars.glb', ...kinds.flatMap((k) => [`${k}.jpg`, `${k}_mat.png`, `${k}_small.jpg`, `${k}_mat_small.png`])]) {
     assert.ok(fs.statSync(path.join(root, 'models/cars', f)).size > 1000);
     assert.match(`/models/cars/${f}`, lazy);
   }
-  for (const f of ['people3d', 'rig3d', 'real3d', 'cars3d', 'chars3d', 'render3d']) assert.match(`/js/${f}.js`, lazy);
+  for (const f of ['people3d', 'rig3d', 'real3d', 'cars3d', 'render3d']) assert.match(`/js/${f}.js`, lazy);
 });

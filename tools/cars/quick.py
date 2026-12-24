@@ -1,4 +1,4 @@
-# a grey look at the bodies' shapes (python quick.py): soft light, from the side, the front corner and the rear corner
+# a grey look at the bodies' shapes (python quick.py out.png [sedan van ...]): soft light, from the side, the front corner and the rear corner
 import numpy as np, sys
 from PIL import Image
 from shape import CARS
@@ -16,6 +16,6 @@ def march(c, eye, at, W=620, H=330, fov=17):
     img[j] = np.clip(s, 0, 1)[:, None] * np.array([215, 220, 235]); return img.reshape(H, W, 3).astype('u1')
 if __name__ == '__main__':
     rows = []
-    for c in CARS:
+    for c in [c for c in CARS if c.name in sys.argv[2:] or len(sys.argv) < 3]:
         at = np.array([0, 0, .72]); rows.append(np.concatenate([march(c, np.array(e, float), at) for e in ((0, 17, 1.2), (12, 11, 3.2), (-12, 11, 3.2))], 1))
     Image.fromarray(np.concatenate(rows)).save(sys.argv[1])
