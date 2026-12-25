@@ -23,7 +23,7 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
-## 1.9.1 - 2026-12-25
+## 1.9.2 - 2026-12-25
 
 - Settings no longer scrolls sideways on narrow phones.
 - The update notice on the menu is one line, so the menu fits the screen.
