@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.9.4";
+  CT.VERSION = "1.9.5";
   CT.NEWS = [
+    {
+      "v": "1.9.5",
+      "date": "2026-12-25",
+      "notes": [
+        "3D players keep the racket in front of them: no more racket behind the back on serves, smashes or missed balls."
+      ]
+    },
     {
       "v": "1.9.4",
       "date": "2026-12-25",

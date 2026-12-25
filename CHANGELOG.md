@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.9.5 - 2026-12-25
+
+- 3D players keep the racket in front of them: no more racket behind the back on serves, smashes or missed balls.
+
 ## 1.9.4 - 2026-12-25
 
 - A serve swiped down now goes the way you swipe, like a smash, as a slice serve.
