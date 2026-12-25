@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.10.0 - 2026-12-25
+
+- Record a clip from the pause menu: it saves a video of the court with all the game's sound, which phone screen recorders miss.
+
 ## 1.9.5 - 2026-12-25
 
 - 3D players keep the racket in front of them: no more racket behind the back on serves, smashes or missed balls.

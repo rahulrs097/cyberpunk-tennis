@@ -407,7 +407,7 @@
   }
 
   // ---------------- sound ----------------
-  let audio = null, master = null, muted = false;
+  let audio = null, master = null, muted = false, mixOut = null;   // (mixOut: everything, just before the speaker)
   // the rain's own way out, around the limiter (see ensureAudio)
   let rainOut = null;
   try { muted = localStorage.getItem('ct.sfx') === '0'; } catch (e) { /* storage is optional */ }
@@ -443,7 +443,7 @@
     // pulled the rain down by up to 5 dB for a moment, so it sounded jerky
     // (Rahul). It meets the rest after the limiter, at the same level as
     // before, and a last catch only acts on a peak near clipping.
-    const out = audio.createDynamicsCompressor();
+    const out = mixOut = audio.createDynamicsCompressor();
     out.threshold.value = -1; out.knee.value = 0; out.ratio.value = 20;
     out.attack.value = 0.001; out.release.value = 0.1;
     out.connect(audio.destination);
@@ -753,7 +753,7 @@
   // (?rain=own or ?rain=mix picks one, to compare them on a phone)
   const rainPick = /[?&]rain=(own|mix)\b/.exec(location.search);
   const RAIN_OWN = rainPick ? rainPick[1] === 'own' : /Android/.test(navigator.userAgent) && /Firefox\//.test(navigator.userAgent);
-  let rainGain = null, rainAsked = false, rainEl = null, rainTo = 0, rainTick = 0;
+  let rainGain = null, rainAsked = false, rainEl = null, rainBuf = null, rainTo = 0, rainTick = 0;
   // seconds from..to of a recording as a WAV file, which an element loops
   // without the gap an mp3 has at its ends
   function wavOf(buf, from, to) {
@@ -780,8 +780,9 @@
     if (rainTick) return;
     rainTick = setInterval(() => {
       const v = rainEl.volume, next = v + (rainTo - v) * (1 - Math.exp(-0.05 / (rainTo > v ? 1.4 : 0.6)));
-      if (Math.abs(rainTo - next) > 0.004) { rainEl.volume = next; return; }
+      if (Math.abs(rainTo - next) > 0.004) { rainEl.volume = next; recRainLevel(); return; }
       rainEl.volume = rainTo;
+      recRainLevel();
       clearInterval(rainTick); rainTick = 0;
       if (!rainTo) rainEl.pause();
     }, 50);
@@ -805,6 +806,8 @@
           if (RAIN_OWN) {
             rainEl = new Audio(URL.createObjectURL(wavOf(buf, from, to)));
             rainEl.loop = true; rainEl.volume = 0;
+            rainBuf = buf;
+            recRain();
             updateRain();
             return;
           }
@@ -820,6 +823,114 @@
     }
     if (rainEl) fadeRain(on ? RAIN_VOL * rainOut.gain.value : 0);
     else if (rainGain) rainGain.gain.setTargetAtTime(on ? RAIN_VOL : 0, audio.currentTime, on ? 1.4 : 0.6);
+  }
+
+  // Record a clip (pause menu): the game films its own court and records its
+  // own sound, straight to a video file. A phone's screen recorder can't hear
+  // most of it: Chrome tells Android not to let other apps record its sound
+  // (so the installed app is silent), and Firefox plays Web Audio through
+  // Android's low-latency path, which the recorder (and the system
+  // equalizer, Mozilla bug 2087455) never sees, so only the rain's own
+  // <audio> got in (Rahul, Nothing Phone 4a). The scoreboard, buttons and
+  // messages are page elements, not the court, so they aren't in the clip;
+  // the billboard is.
+  const REC_TYPES = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  const recType = (() => {
+    try {
+      if (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) return '';
+      return REC_TYPES.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+    } catch (e) { return ''; }
+  })();
+  let rec = null;   // { mr, dest, tracks, rainSrc, rainGain, t0, shot }
+  // Firefox's rain plays from its own element, outside the mix: a copy of it
+  // goes to the clip only, at the element's level
+  function recRain() {
+    if (!rec || rec.rainSrc || !rainEl || !rainBuf) return;
+    const src = audio.createBufferSource(), g = audio.createGain();
+    src.buffer = rainBuf; src.loop = true;
+    src.loopStart = 0.05; src.loopEnd = Math.max(0.1, rainBuf.duration - 0.05);
+    src.connect(g).connect(rec.dest);
+    src.start(0, 0.05);
+    rec.rainSrc = src; rec.rainGain = g;
+    recRainLevel();
+  }
+  function recRainLevel() {
+    if (rec && rec.rainGain && rainEl) rec.rainGain.gain.value = rainEl.paused ? 0 : rainEl.volume;
+  }
+  function recClock() {
+    if (!rec) return;
+    const s = Math.floor(rec.shot / 1000), at = s >= 60 ? Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') : s + ' s';
+    $('recNote').textContent = 'Recording · ' + at;
+  }
+  function updateRecUi() {
+    $('recBtn').hidden = !recType;
+    $('recBtn').firstChild.textContent = rec ? 'Stop and save clip' : 'Record a clip';
+    if (rec) recClock();
+    else $('recNote').textContent = 'Films the court with all the game\u2019s sound';
+    $('recStop').hidden = !rec;
+    document.body.classList.toggle('recording', !!rec);
+  }
+  function startRec() {
+    ensureAudio();
+    if (!recType || rec || !audio || !mixOut) return false;
+    const dest = audio.createMediaStreamDestination();
+    mixOut.connect(dest);
+    const vid = $('court').captureStream(30);
+    const tracks = [...vid.getVideoTracks(), ...dest.stream.getAudioTracks()];
+    let mr;
+    try {
+      mr = new MediaRecorder(new MediaStream(tracks), { mimeType: recType, videoBitsPerSecond: 8e6, audioBitsPerSecond: 160e3 });
+    } catch (e) {
+      mixOut.disconnect(dest); tracks.forEach((t) => t.stop());
+      return false;
+    }
+    const chunks = [];
+    mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    const r = rec = { mr, dest, tracks, rainSrc: null, rainGain: null, t0: performance.now(), shot: 0 };
+    mr.onstop = () => {
+      try { mixOut.disconnect(r.dest); } catch (e) { /* already gone */ }
+      if (r.rainSrc) r.rainSrc.stop();
+      r.tracks.forEach((t) => t.stop());
+      if (chunks.length) saveClip(new Blob(chunks, { type: chunks[0].type || recType.split(';')[0] }));
+    };
+    mr.start(1000);
+    recRain();
+    updateRecUi();
+    return true;
+  }
+  function stopRec() {
+    if (!rec) return;
+    const r = rec;
+    rec = null;
+    try { r.mr.stop(); } catch (e) { /* already stopped */ }
+    updateRecUi();
+  }
+  // a paused game (or one the phone has put away) isn't filmed
+  function holdRec(hold) {
+    if (!rec) return;
+    try {
+      if (hold && rec.mr.state === 'recording') { rec.mr.pause(); rec.shot += performance.now() - rec.t0; }
+      else if (!hold && rec.mr.state === 'paused') { rec.mr.resume(); rec.t0 = performance.now(); }
+    } catch (e) { /* the clip carries on as it was */ }
+    recClock();
+  }
+  // to the share sheet where there is one (straight to Photos, YouTube or a
+  // chat), otherwise into Downloads
+  function saveClip(blob) {
+    const d = new Date(), two = (n) => String(n).padStart(2, '0');
+    const name = `cyberpunk-tennis-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.${/mp4/.test(blob.type) ? 'mp4' : 'webm'}`;
+    const download = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    };
+    let file = null;
+    try { file = new File([blob], name, { type: blob.type }); } catch (e) { /* old browser */ }
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file] }).catch((e) => { if (!e || e.name !== 'AbortError') download(); });
+    } else download();
+    if (game && $('menu').hidden) showMsg('Clip saved', '', 'good');
   }
 
   function playSample(t, buf, vol, rate, dest) {
@@ -1911,6 +2022,7 @@
   function showMenu(note) {
     // (only ever a line of text: a tap event handed in by mistake shows nothing)
     if (typeof note !== 'string') note = '';
+    stopRec();
     setDemo(false);
     $('menuNote').textContent = note;
     $('menuNote').hidden = !note;
@@ -2380,6 +2492,8 @@
       $('quitNote').textContent = tut ? '' : net ? 'This ends the match for both of you' : canSave ? 'This match is saved' : '';
     }
     $('pauseMenu').hidden = !v;
+    holdRec(v);
+    updateRecUi();
   }
 
   function setGfx(value) {
@@ -2761,6 +2875,14 @@
     setModels(models3d);
     document.querySelectorAll('[data-shadows]').forEach((b) => b.addEventListener('click', () => setShadows(!shadowsOn)));
     $('resume').addEventListener('click', () => setPaused(false));
+    // Record a clip starts filming as the game carries on; tapped again (or
+    // the red dot by the pause button), it stops and saves
+    $('recBtn').addEventListener('click', () => {
+      if (rec) { stopRec(); return; }
+      if (startRec()) setPaused(false);
+    });
+    $('recStop').addEventListener('click', stopRec);
+    updateRecUi();
     // Restart: the same players and level from 0–0. The match so far goes in
     // the history as retired, like one replaced from the menu, so it takes a
     // second tap.

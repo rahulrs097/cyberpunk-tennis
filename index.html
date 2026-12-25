@@ -149,6 +149,11 @@
   }
   /* the buttons stay in the corner when the scoreboard doesn't fill the row */
   #camBtn { margin-left: auto; }
+  /* recording a clip: a red dot by the pause button stops it */
+  #recStop[hidden] { display: none; }
+  #recStop { display: grid; place-items: center; }
+  #recStop i { width: 14px; height: 14px; border-radius: 50%; background: #ff3b4e; box-shadow: 0 0 8px #ff3b4e; animation: recBlink 1.2s steps(2, jump-none) infinite; }
+  @keyframes recBlink { 50% { opacity: 0.35; } }
 
   #msg {
     position: fixed; left: 16px; right: 16px; top: 38%;
@@ -605,6 +610,7 @@
   #end .vs-stats td { font-size: 14px; }
   /* the match is over: there's nothing to pause or film in first person */
   body.ended #camBtn, body.ended #pauseBtn { display: none !important; }
+  body.ended #recStop { margin-left: auto; }
   #end.lost .title b { color: var(--pink); text-shadow: 0 0 20px rgba(255,63,180,0.6); }
   #end.lost .end-score { color: var(--ink); }
 
@@ -641,6 +647,7 @@
   </div>
   <button class="hud-btn" id="camBtn" aria-label="Switch to first-person view" title="Camera (C)">1P</button>
   <button class="hud-btn" id="pauseBtn" aria-label="Pause">II</button>
+  <button class="hud-btn" id="recStop" aria-label="Stop recording and save the clip" title="Stop recording" hidden><i></i></button>
 </div>
 
 <div id="msg" hidden><div class="big"></div><div class="sub"></div></div>
@@ -796,7 +803,7 @@
 
       <div class="shead">About</div>
       <!-- the game's version: tools/bump.js changes it (tests/version.test.js checks it matches package.json) -->
-      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.9.5</span></small></span></button>
+      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.10.0</span></small></span></button>
       <a class="srow link" href="privacy.html"><span>Privacy policy</span></a>
     </div>
     <button class="btn primary" id="settingsClose">Done</button>
@@ -935,6 +942,7 @@
       <button class="btn primary" id="resume">Resume</button>
       <button class="btn" id="restart" hidden>Restart match<small id="restartNote">Start this match again from 0–0</small></button>
       <button class="btn" id="pickShot" hidden>Pick another shot</button>
+      <button class="btn" id="recBtn" hidden>Record a clip<small id="recNote">Films the court with all the game’s sound</small></button>
       <button class="btn" id="quit">Quit to menu<small id="quitNote">This match is saved</small></button>
     </div>
     </div>
