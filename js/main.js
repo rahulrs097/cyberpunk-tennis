@@ -835,13 +835,13 @@
   // messages are page elements, not the court, so they aren't in the clip;
   // the billboard is.
   const REC_TYPES = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
-  const recType = (() => {
-    try {
-      if (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) return '';
-      return REC_TYPES.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-    } catch (e) { return ''; }
-  })();
-  let rec = null;   // { mr, dest, tracks, rainSrc, rainGain }
+  const recOk = (t) => { try { return MediaRecorder.isTypeSupported(t); } catch (e) { return false; } };
+  const recCan = typeof MediaRecorder !== 'undefined' && !!HTMLCanvasElement.prototype.captureStream;
+  const REC_WEBM = recCan ? REC_TYPES.find((t) => /webm/.test(t) && recOk(t)) || '' : '';
+  let recType = !recCan ? '' : REC_TYPES.find(recOk) || '';
+  try { if (REC_WEBM && localStorage.getItem('ct.recwebm') === '1') recType = REC_WEBM; } catch (e) { /* storage is optional */ }
+  const REC_NO_PICTURE = 40e3;   // bytes a second: below it, an MP4 is sound alone
+  let rec = null;   // { mr, dest, tracks, rainSrc, rainGain, copy, cx, ran, from }
   // Firefox's rain plays from its own element, outside the mix: a copy of it
   // goes to the clip only, at the element's level
   function recRain() {
@@ -869,7 +869,19 @@
     if (!recType || rec || !audio || !mixOut) return false;
     const dest = audio.createMediaStreamDestination();
     mixOut.connect(dest);
-    const vid = $('court').captureStream(30);
+    // The court is filmed through a copy at a size phone video encoders
+    // take: both sides a multiple of 16, at most 1280 x 720. Filmed
+    // straight off the court (any size, often odd, like 618 x 1373), the
+    // installed app saved clips with sound and no picture (Rahul), and
+    // Chrome on Android is known to drop big canvases (crbug 897727).
+    const court = $('court'), cw = court.width, ch = court.height;
+    const fit = Math.min(1, 1280 / Math.max(cw, ch), 720 / Math.min(cw, ch));
+    const copy = document.createElement('canvas');
+    copy.width = Math.max(16, Math.round(cw * fit / 16) * 16);
+    copy.height = Math.max(16, Math.round(ch * fit / 16) * 16);
+    const cx = copy.getContext('2d');
+    cx.drawImage(court, 0, 0, copy.width, copy.height);
+    const vid = copy.captureStream(30);
     const tracks = [...vid.getVideoTracks(), ...dest.stream.getAudioTracks()];
     let mr;
     try {
@@ -880,17 +892,29 @@
     }
     const chunks = [];
     mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-    const r = rec = { mr, dest, tracks, rainSrc: null, rainGain: null };
+    const r = rec = { mr, dest, tracks, rainSrc: null, rainGain: null, copy, cx, ran: 0, from: performance.now() };
     mr.onstop = () => {
       try { mixOut.disconnect(r.dest); } catch (e) { /* already gone */ }
       if (r.rainSrc) r.rainSrc.stop();
       r.tracks.forEach((t) => t.stop());
-      if (chunks.length) saveClip(new Blob(chunks, { type: chunks[0].type || recType.split(';')[0] }));
+      if (!chunks.length) return;
+      const blob = new Blob(chunks, { type: chunks[0].type || recType.split(';')[0] });
+      // An MP4 the size of its sound alone (~20 KB a second; a picture adds
+      // far more) lost its picture in the phone's encoder: from then on
+      // clips are WebM, which Chrome encodes itself
+      const secs = (r.ran + (r.from ? performance.now() - r.from : 0)) / 1000;
+      const noPicture = /mp4/.test(recType) && secs > 3 && blob.size / secs < REC_NO_PICTURE;
+      if (noPicture && REC_WEBM) { try { localStorage.setItem('ct.recwebm', '1'); } catch (e) { /* storage is optional */ } recType = REC_WEBM; }
+      saveClip(blob, noPicture && REC_WEBM);
     };
     mr.start(1000);
     recRain();
     updateRecUi();
     return true;
+  }
+  // each frame drawn is copied to the clip
+  function recFrame() {
+    if (rec && rec.mr.state === 'recording') rec.cx.drawImage($('court'), 0, 0, rec.copy.width, rec.copy.height);
   }
   function stopRec() {
     if (!rec) return;
@@ -903,13 +927,13 @@
   function holdRec(hold) {
     if (!rec) return;
     try {
-      if (hold && rec.mr.state === 'recording') { rec.mr.pause(); }
-      else if (!hold && rec.mr.state === 'paused') { rec.mr.resume(); }
+      if (hold && rec.mr.state === 'recording') { rec.mr.pause(); rec.ran += performance.now() - rec.from; rec.from = 0; }
+      else if (!hold && rec.mr.state === 'paused') { rec.mr.resume(); rec.from = performance.now(); }
     } catch (e) { /* the clip carries on as it was */ }
   }
   // to the share sheet where there is one (straight to Photos, YouTube or a
   // chat), otherwise into Downloads
-  function saveClip(blob) {
+  function saveClip(blob, noPicture) {
     const d = new Date(), two = (n) => String(n).padStart(2, '0');
     const name = `cyberpunk-tennis-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.${/mp4/.test(blob.type) ? 'mp4' : 'webm'}`;
     const download = () => {
@@ -923,7 +947,7 @@
     if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
       navigator.share({ files: [file] }).catch((e) => { if (!e || e.name !== 'AbortError') download(); });
     } else download();
-    if (game && $('menu').hidden) showMsg('Clip saved', '', 'good');
+    if (game && $('menu').hidden) showMsg('Clip saved', noPicture ? 'This phone lost the picture: the next clip records as WebM' : '', noPicture ? 'warn' : 'good');
   }
 
   function playSample(t, buf, vol, rate, dest) {
@@ -2256,6 +2280,7 @@
       const land = paused || hidden('hints') ? null : CT.landingFor(game, me, info);
       game.ball = CT.viewBall(game);
       try { CT.renderGame(renderer, game, me, info, land); } finally { game.ball = ball; }
+      recFrame();
       placeListener();
     }
     requestAnimationFrame(frame);

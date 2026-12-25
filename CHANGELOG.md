@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.10.1 - 2026-12-25
+
+- Recorded clips from the installed app have their picture again, not just the sound.
+
 ## 1.10.0 - 2026-12-25
 
 - Record a clip with the red button by pause: it saves a video of the court with all the game's sound, which phone screen recorders miss.
