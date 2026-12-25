@@ -35,16 +35,30 @@ function beadPicture(hash) {
   return t;
 }
 
+// The light that gets to each part: little of it down between two cars parked
+// side by side (beside: is there one, on the side each way across the car),
+// and less of the night's own the nearer the ground
+const SHADE = `
+#define GAIN 1.5
+varying vec3 vAt, vAtN; varying vec2 vBeside;
+float carGap() {
+  float across = vAtN.z / (length(vAtN) + 1e-4);
+  return 1.0 - 0.75 * (across > 0.0 ? vBeside.y : vBeside.x) * abs(across) * (1.0 - smoothstep(0.5, 1.35, vAt.y));
+}
+#define OPEN(at, l) carGap()
+#define SKY(w) (carGap() * mix(0.5, 2.2, smoothstep(0.1, 1.1, w.y)))
+`;
+
 // The car's one material. map: everything but the paint; mat: red = the
 // paint (in the instance's colour), green = roughness, blue = a lamp.
 function carMat(map, mat, light) {
-  const m = litMat({ map, roughness: 1, metalness: 0 }, { round: 0.3, light });
+  const m = litMat({ map, roughness: 1, metalness: 0 }, { round: 0.3, light, shade: SHADE });
   const lit = m.onBeforeCompile;
   m.onBeforeCompile = (s) => {
     lit(s);
     Object.assign(s.uniforms, { carMat: { value: mat } }, U);
-    s.vertexShader = 'varying vec3 vAt, vAtN;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position; vAtN = normal;');
-    s.fragmentShader = `uniform sampler2D carMat, sky, beads; uniform float skyOn, wet; varying vec3 vAt, vAtN;
+    s.vertexShader = 'attribute vec2 beside;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position; vAtN = normal; vBeside = beside;');
+    s.fragmentShader = `uniform sampler2D carMat, sky, beads; uniform float skyOn, wet;
       vec4 cm; float paint;
       ` + s.fragmentShader
       .replace('#include <color_fragment>', `cm = texture2D(carMat, vMapUv);
@@ -65,12 +79,12 @@ function carMat(map, mat, light) {
       .replace('#include <opaque_fragment>', `{
         // the clear coat (and the glass): a sharp mirror over the paint. It
         // shows the lamp heads, the city round the roof and the dark ground
-        float gloss = max(paint, smoothstep(0.35, 0.05, cm.g));
+        float gloss = max(paint, 1.0 - smoothstep(0.05, 0.35, cm.g));
         vec3 v = normalize(vViewPosition), r = reflect(-v, normal);
         float f = 0.045 + 0.955 * pow(1.0 - rFacing(dry, vViewPosition), 5.0);
         float turn = 4.0 * rTurn(normal), k1 = 1.0 / (1.0 + 1400.0 * turn), k2 = 1.0 / (1.0 + 90.0 * turn);   // (highlights spread, and dimmed to match)
         vec3 rw = inverseTransformDirection(r, viewMatrix);
-        vec3 env = rNight(r, 0.02);
+        vec3 env = rNight(r, 0.02, 0.0, 1.4);
         if (skyOn > 0.5) {
           vec2 su = vec2(atan(rw.x, -rw.z) / 6.2831853 + 0.5, (degrees(asin(clamp(rw.y, -1.0, 1.0))) + 4.0) / 18.0);
           if (su.y > 0.0 && su.y < 1.0) { vec4 c = textureLod(sky, su, 2.5); env = mix(env, c.rgb * 2.4, c.a); }
@@ -137,21 +151,25 @@ function deal(cars, hash) {
 // cars: [{ x, y, face, k }] in game metres; V turns them into three's. The
 // nose points at the court, as the baked ones' did. Each body is two
 // instanced meshes, the full car and a lighter one; place() deals the cars
-// in view between them.
+// in view between them. lot: every parked car, the covered ones too.
 const NEAR = 15;   // closer than this (m) a car is the full one (never at Smooth and Balanced)
-export function buildRealCars(cars, V, hash, light) {
+export function buildRealCars(cars, lot, V, hash, light) {
   if (!U.beads.value) U.beads.value = beadPicture(hash);
   const grp = new THREE.Group(), o = new THREE.Object3D(), sets = {};
   const all = grp.userData.all = deal(cars, hash).map((q) => {
     o.position.copy(V(q.x, q.y, 0));
     o.rotation.set(0, (q.face > 0 ? Math.PI : 0) + (hash(q.k * 6.1) - 0.5) * 0.06, 0);
     o.updateMatrix();
-    return { kind: q.kind, at: new THREE.Sphere(V(q.x, q.y, 0.8), 2.7), m: o.matrix.clone(), c: new THREE.Color(q.paint), was: -1 };
+    // (is there a car close by on this side? the nose points along x)
+    const near = (s) => +lot.some((c) => Math.abs(c.x - q.x) < 2 && Math.abs((q.y - c.y) * s - 2.6) < 0.8);
+    const f = q.face > 0 ? -1 : 1;
+    return { beside: [near(-f), near(f)], kind: q.kind, at: new THREE.Sphere(V(q.x, q.y, 0.8), 2.7), m: o.matrix.clone(), c: new THREE.Color(q.paint), was: -1 };
   });
   for (const kind of KINDS) {
     const n = all.filter((q) => q.kind === kind).length;
     sets[kind] = ['', '_far'].map((s) => {
       const m = new THREE.InstancedMesh(geo[kind + s], mats[setOf(light)][kind], Math.max(n, 1));
+      m.geometry.setAttribute('beside', new THREE.InstancedBufferAttribute(new Float32Array(m.instanceMatrix.count * 2), 2));
       m.setColorAt(0, new THREE.Color());   // (so that it has room for colours from the start)
       m.frustumCulled = false;              // (place() has done it, car by car)
       m.count = 0;
@@ -175,9 +193,9 @@ export function buildRealCars(cars, V, hash, light) {
     if (!moved) return;
     for (const kind of KINDS) sets[kind].forEach((m, i) => {
       m.count = 0;
-      for (const q of all) if (q.kind === kind && q.was === i + 1) m.setMatrixAt(m.count, q.m), m.setColorAt(m.count++, q.c);
+      for (const q of all) if (q.kind === kind && q.was === i + 1) m.setMatrixAt(m.count, q.m), m.geometry.attributes.beside.setXY(m.count, ...q.beside), m.setColorAt(m.count++, q.c);
       m.visible = m.count > 0;
-      m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = true;
+      m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = m.geometry.attributes.beside.needsUpdate = true;
     });
   };
   return grp;

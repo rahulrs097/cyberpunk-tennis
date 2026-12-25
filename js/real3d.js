@@ -4,16 +4,22 @@
 //
 // The rooftop is baked and has no live lights, so adding three.js lights
 // (and shadow maps the whole court must read) would cost a phone dearly.
-// Instead: 1) litMat() adds the six lamps, the night sky and the city's
-// glow to their own material, nothing else in the scene pays for it;
+// Instead: 1) litMat() adds the six lamps, the floodlight over the court, the
+// night sky and the city's glow to their own material, nothing else in the
+// scene pays for it. They shine as they did on the baked ground
+// (tools/rooftop-bake/scene.py: narrow cones straight down, the pink and
+// cyan ones dimmer), so what stands in a dark bay is dark too;
 // 2) LampShadows draws each player's outline as the two strongest lamps throw
 // it on the ground into one small picture, laid on the court.
 // Nothing here feeds back into the game.
 import * as THREE from 'three';
 
 export const LAMP_H = 7.37;     // the lamp heads' height (m)
-const LAMP_I = 190;             // how bright a lamp is
+const LAMP_I = 190;             // how bright an amber lamp is
+const FLOOD = [1.2, 1.14, 1.06];   // the floodlight, from straight above
+export const CONE = [0.46, 0.89];  // a lamp's light: none this far off straight down (cosine), all of it from here in
 const AMBIENT = 1.15;           // what else lights the ground, against the lamps: no shadow is black
+const DRY_LAMPS = 0.2;          // how much of the lamps' light is taken off in the dry (Concrete 3D)
 const NL = 6;
 
 // one set for every lit material: the lamps where the camera sees them
@@ -21,40 +27,130 @@ const U = {
   rLamp: { value: Array.from({ length: NL }, () => new THREE.Vector3()) },
   rLampC: { value: Array.from({ length: NL }, () => new THREE.Color()) },
   rUp: { value: new THREE.Vector3(0, 1, 0) },
+  rCity: { value: new THREE.Vector3(0, 0, -1) },
   rFlash: { value: 0 },
+  rDry: { value: 0 },    // 1: the court is dry (Concrete 3D)
   rPx: { value: 600 },   // how many pixels a metre covers, a metre away
 };
-let lampsAt = [];
+let lampsAt = [], power = [];
+
+// the pink and cyan ones are dimmer than the amber
+export const lampPower = (c) => (/ffb04a/i.test(c) ? 1 : 0.4);
+const coneAt = (c) => { const t = Math.min(1, Math.max(0, (c - CONE[0]) / (CONE[1] - CONE[0]))); return t * t * (3 - 2 * t); };
 
 // lamps: render.js LAMPS, [x, y, colour]; V turns game metres into three's
 export function setLamps(lamps, V) {
   lampsAt = lamps.map(([x, y]) => V(x * 0.75, y, LAMP_H));
+  power = lamps.map(([, , c]) => LAMP_I * lampPower(c));
   lamps.forEach(([, , c], i) => {
     // (amber as baked; the pink and cyan paled, as their pools on the ground are)
     const k = new THREE.Color(c);
-    U.rLampC.value[i].copy(/ffb04a/i.test(c) ? k.lerp(new THREE.Color(1, 0.94, 0.85), 0.45) : k.lerp(new THREE.Color(1, 1, 1), 0.5)).multiplyScalar(LAMP_I);
+    U.rLampC.value[i].copy(/ffb04a/i.test(c) ? k.lerp(new THREE.Color(1, 0.94, 0.85), 0.45) : k.lerp(new THREE.Color(1, 1, 1), 0.5)).multiplyScalar(LAMP_I * lampPower(c));
   });
 }
+// The light on something small at `at` (the ball): from which way and how
+// much, into dir and col, the floodlight last. All of it together is the same
+// wherever it flies (above the lamps too), or it would be lost in the dark.
+export const NLIGHT = NL + 1;
+export function lightAt(at, dir, col) {
+  let sum = 0;
+  for (let i = 0; i < NLIGHT; i++) {
+    const d = dir[i], c = col[i];
+    if (i < NL) {
+      d.copy(lampsAt[i]).sub(at);
+      const d2 = d.lengthSq();
+      d.divideScalar(Math.sqrt(d2));
+      c.copy(U.rLampC.value[i]).multiplyScalar(coneAt(d.y) / (d2 + 4));
+    } else { d.set(0, 1, 0); c.setRGB(...FLOOD); }
+    sum += (c.r + c.g + c.b) / 3;
+  }
+  for (const c of col) c.multiplyScalar(BALL / sum);
+}
+const BALL = 0.94;
+
 // once a frame, before drawing; flash: how bright the lightning is (0..1)
-// height: the picture's, in pixels
-export function lightFrame(cam, flash, height) {
+// height: the picture's, in pixels; wet: is it the rain theme
+export function lightFrame(cam, flash, height, wet) {
+  U.rDry.value = wet ? 0 : 1;
   cam.updateMatrixWorld();
   U.rPx.value = cam.projectionMatrix.elements[5] * height / 2;
   lampsAt.forEach((p, i) => U.rLamp.value[i].copy(p).applyMatrix4(cam.matrixWorldInverse));
   U.rUp.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
   U.rFlash.value = flash;
+  U.rCity.value.set(0, 0, -1).transformDirection(cam.matrixWorldInverse);
+  for (const b of bodies) if (b.root.parent) b.frame(cam); else bodies.delete(b);   // (that model is gone)
 }
 
+// A player's own head and body stand in the way of the light: up to 3 balls,
+// [bone, x, y, z, radius], kept where he is each frame. What lies behind one,
+// seen from a lamp, gets little of that lamp.
+const NB = 3, bodies = new Set();
+export class Body {
+  constructor(root) {
+    this.root = root;
+    this.balls = [];
+    this.u = { rBody: { value: Array.from({ length: NB }, () => new THREE.Vector4(0, 0, 0, 0.01)) } };
+    bodies.add(this);
+  }
+  frame(cam) {
+    this.root.updateMatrixWorld();
+    this.balls.forEach(([bone, x, y, z, r], i) => {
+      ball.center.set(x, y, z).applyMatrix4(bone.matrixWorld).applyMatrix4(cam.matrixWorldInverse);
+      this.u.rBody.value[i].set(...ball.center.toArray(), r * this.root.scale.x);
+    });
+  }
+}
+// OPEN(at, l): how much of the light from direction l gets to here;
+// SKY(w): how much of the night's own light does; GAIN: what the lamps are
+// turned up by. Players stand out a little more than they would.
+const SHADE = {
+  player: `
+#define GAIN 1.9
+uniform vec4 rBody[${NB}];
+float rOpen(vec3 at, vec3 l) {
+  float o = 1.0;
+  for (int k = 0; k < ${NB}; k++) {
+    vec3 c = rBody[k].xyz - at;
+    float t = dot(c, l), R = rBody[k].w;
+    o *= 1.0 - 0.92 * (1.0 - smoothstep(0.55 * R, 1.2 * R, length(c - l * t))) * smoothstep(0.1 * R, 0.9 * R, t);
+  }
+  return o;
+}
+#define OPEN(at, l) rOpen(at, l)
+#define SKY(w) mix(0.8, 1.7, smoothstep(0.0, 1.3, w.y))
+`,
+  plain: `
+#define GAIN 1.0
+#define OPEN(at, l) 1.0
+#define SKY(w) 1.0
+`,
+};
+
+const LAMPS = `
+uniform vec3 rLamp[${NL}]; uniform vec3 rLampC[${NL}]; uniform vec3 rUp; uniform float rDry;
+// dry, the pale ground throws light back up (rNight), and the lamps are
+// turned down to match, so nothing is as dark or as bright
+#define LAMP_K (1.0 - ${DRY_LAMPS} * rDry)
+// where a point the camera sees is on the roof
+vec3 rWorld(vec3 at) { return at * mat3(viewMatrix) + cameraPosition; }
+// the lamps shine down in a cone, the floodlight only on the court (0..1)
+float rCone(vec3 l) { return smoothstep(${CONE[0]}, ${CONE[1]}, dot(l, rUp)); }
+float rCourt(vec3 w) { return (1.0 - smoothstep(5.6, 8.2, abs(w.x))) * (1.0 - smoothstep(11.9, 15.5, abs(w.z))); }
+const vec3 rFlood = vec3(${FLOOD.join(', ')});
+`;
 const HEAD = `
-uniform vec3 rLamp[${NL}]; uniform vec3 rLampC[${NL}]; uniform vec3 rUp; uniform float rFlash; uniform vec3 rRim;
+uniform vec3 rCity; uniform float rFlash; uniform vec3 rRim;
 // the night round the rooftop, blurred by r: dark sky, the city's glow
-// along the horizon, the wet lamp-lit ground below
-vec3 rNight(vec3 d, float r) {
+// along the horizon (most of it from where the city is), and the ground
+// below, dark but for the lit court (court: 0..1). k: how much of it all
+// gets here; lightning gets everywhere
+vec3 rNight(vec3 d, float r, float court, float k) {
   float y = dot(d, rUp);
-  vec3 c = mix(vec3(0.12, 0.085, 0.07), vec3(0.075, 0.07, 0.15), smoothstep(-0.25 - r, 0.25 + r, y));
+  vec3 deck = mix(vec3(0.02, 0.017, 0.016), vec3(0.07, 0.058, 0.055), rDry), lit = vec3(0.14, 0.145, 0.19) * (1.0 + 0.45 * rDry);
+  vec3 c = mix(mix(deck, lit, court), vec3(0.03, 0.032, 0.07) * (1.0 + 0.6 * rDry), smoothstep(-0.25 - r, 0.25 + r, y));
   float w = 0.09 + 0.5 * r;
-  c += vec3(0.42, 0.26, 0.5) * exp(-y * y / (w * w)) * (0.16 / w);
-  return c + rFlash * vec3(0.75, 0.8, 1.1) * smoothstep(-0.4, 1.0, y);
+  c += vec3(0.22, 0.15, 0.32) * exp(-y * y / (w * w)) * (0.16 / w) * (0.55 + 0.45 * dot(d, rCity));
+  return c * k + rFlash * vec3(0.75, 0.8, 1.1) * smoothstep(-0.4, 1.0, y);
 }
 `;
 // Against shimmer: what is brighter than its surroundings and smaller than a
@@ -78,19 +174,23 @@ vec3 rCap(vec3 c) {
 `;
 const LIGHT = `
 #include <lights_fragment_begin>
+vec3 w = rWorld(geometryPosition);
+float court = rCourt(w), night = SKY(w);
 for (int i = 0; i < ${NL}; i++) {
   vec3 l = rLamp[i] - geometryPosition;
   float d2 = dot(l, l);
   directLight.direction = l / sqrt(d2);
-  // (the heads shine down in a wide cone)
-  directLight.color = rLampC[i] / (d2 + 4.0) * smoothstep(0.1, 0.55, dot(directLight.direction, rUp));
+  directLight.color = rLampC[i] * (GAIN * LAMP_K) / (d2 + 4.0) * rCone(directLight.direction) * OPEN(geometryPosition, directLight.direction);
   directLight.visible = true;
   RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
 }
+directLight.direction = rUp;
+directLight.color = rFlood * (GAIN * LAMP_K) * court * OPEN(geometryPosition, rUp);
+RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
 {
-  reflectedLight.indirectDiffuse += rNight(geometryNormal, 0.9) * 1.1 * material.diffuseColor;
+  reflectedLight.indirectDiffuse += rNight(geometryNormal, 0.9, court, night) * 1.1 * material.diffuseColor;
   vec3 sp = EnvironmentBRDF(geometryNormal, geometryViewDir, material.specularColor, material.specularF90, material.roughness);
-  reflectedLight.indirectSpecular += rNight(reflect(-geometryViewDir, geometryNormal), material.roughness) * 1.9 * sp;
+  reflectedLight.indirectSpecular += rNight(reflect(-geometryViewDir, geometryNormal), material.roughness, court, night) * 1.9 * sp;
 }
 `;
 // The light models' cheaper way (Smooth and Balanced): the lamps are summed
@@ -105,21 +205,25 @@ const SOFT_V = `
     vec3 l = rLamp[i] - mvPosition.xyz;
     float d2 = dot(l, l);
     l /= sqrt(d2);
-    vec3 c = rLampC[i] / (d2 + 4.0) * smoothstep(0.1, 0.55, dot(l, rUp));
+    vec3 c = rLampC[i] * (GAIN * LAMP_K) / (d2 + 4.0) * rCone(l) * OPEN(mvPosition.xyz, l);
     vLit += c * max(dot(n, l), 0.0);
     vSum += c;
     vFrom += l * (c.r + c.g + c.b);
   }
+  vec3 f = rFlood * (GAIN * LAMP_K) * rCourt(rWorld(mvPosition.xyz)) * OPEN(mvPosition.xyz, rUp);
+  vLit += f * max(dot(n, rUp), 0.0);
+  vSum += f;
+  vFrom += rUp * (f.r + f.g + f.b);
 }`;
 const SOFT = `
 {
-  vec3 v = normalize(vViewPosition), l = normalize(vFrom + v * 1e-4), h = normalize(l + v);
+  vec3 w = rWorld(-vViewPosition), v = normalize(vViewPosition), l = normalize(vFrom + v * 1e-4), h = normalize(l + v);
   float r = max(surf.x, 0.06), a2 = min(r * r * r * r + 2.0 * rTurn(normal), 1.0), nh = max(dot(normal, h), 0.0), lh = max(dot(l, h), 0.1), d = nh * nh * (a2 - 1.0) + 1.0;
   vec3 dif = diffuseColor.rgb * (1.0 - surf.y), f0 = mix(vec3(0.04), diffuseColor.rgb, surf.y);
-  float nv = 1.0 - rFacing(normal, vViewPosition), nv2 = nv * nv;
-  reflectedLight.directDiffuse += dif * (vLit * RECIPROCAL_PI + rNight(normal, 0.9) * 1.1)
+  float nv = 1.0 - rFacing(normal, vViewPosition), nv2 = nv * nv, court = rCourt(w), night = SKY(w);
+  reflectedLight.directDiffuse += dif * (vLit * RECIPROCAL_PI + rNight(normal, 0.9, court, night) * 1.1)
     + f0 * vSum * max(dot(normal, l), 0.0) * a2 / (PI * d * d * 4.0 * lh * lh * (r + 0.5))
-    + (f0 + max(vec3(1.0 - r) - f0, 0.0) * nv2 * nv2 * nv) * rNight(reflect(-v, normal), r) * 1.9 * (1.0 - 0.45 * r);
+    + (f0 + max(vec3(1.0 - r) - f0, 0.0) * nv2 * nv2 * nv) * rNight(reflect(-v, normal), r, court, night) * 1.9 * (1.0 - 0.45 * r);
 }
 `;
 // Fine grain (warts, pores) tiled over a body from three sides, by where
@@ -152,20 +256,22 @@ const GRAIN_N = `
 // grain: { map, size (tiles across the resting shape), bump (m) }
 // round: how round its outline mostly is (m)
 // light: the cheaper lighting (SOFT)
-export function litMat(params, { rim = 0x000000, rimK = 0, grain = null, round = 0.1, light = false } = {}) {
+// body: the player it is part of (Body); shade: or how else light reaches it
+export function litMat(params, { rim = 0x000000, rimK = 0, grain = null, round = 0.1, light = false, body = null, shade = body ? SHADE.player : SHADE.plain } = {}) {
   const { roughness = 1, metalness = 0, ...rest } = params;
   const m = light ? new THREE.MeshLambertMaterial(rest) : new THREE.MeshStandardMaterial(params);
   const c = new THREE.Color(rim).multiplyScalar(rimK);
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, U, { rRim: { value: c } });
+    Object.assign(s.uniforms, U, { rRim: { value: c } }, body && body.u);
     if (light) {
       s.uniforms.rSurf = { value: new THREE.Vector2(roughness, metalness) };
-      s.vertexShader = `uniform vec3 rLamp[${NL}]; uniform vec3 rLampC[${NL}]; uniform vec3 rUp; varying vec3 vLit, vSum, vFrom;\n` + s.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>' + SOFT_V);
+      s.vertexShader = LAMPS + 'varying vec3 vLit, vSum, vFrom;\n' + shade + s.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>' + SOFT_V);
       s.fragmentShader = 'varying vec3 vLit, vSum, vFrom; uniform vec2 rSurf; vec2 surf;\n' + s.fragmentShader
         .replace('#include <color_fragment>', 'surf = rSurf;\n#include <color_fragment>')
         .replace('#include <lights_fragment_begin>', SOFT).replace('#include <lights_fragment_maps>', '').replace('#include <lights_fragment_end>', '');
     }
-    s.fragmentShader = HEAD + CALM(round) + s.fragmentShader
+    else s.vertexShader = shade + s.vertexShader;
+    s.fragmentShader = LAMPS + HEAD + shade + CALM(round) + s.fragmentShader
       .replace('#include <lights_fragment_begin>', LIGHT)
       .replace('#include <opaque_fragment>', 'float fr = 1.0 - rFacing(normal, vViewPosition);\noutgoingLight = rCap(outgoingLight + rRim * fr * fr * fr);\n#include <opaque_fragment>');
     if (!grain) return;
@@ -175,7 +281,7 @@ export function litMat(params, { rim = 0x000000, rimK = 0, grain = null, round =
       .replace('#include <color_fragment>', '#include <color_fragment>\nfloat gr = grainAt();\ndiffuseColor.rgb *= 0.72 + 0.5 * gr;')
       .replace('#include <normal_fragment_maps>', light ? '' : GRAIN_N);
   };
-  m.customProgramCacheKey = () => 'real3d' + (grain ? '-grain' : '') + (light ? '-light' : '');
+  m.customProgramCacheKey = () => 'real3d' + (grain ? '-grain' : '') + (light ? '-light' : '') + (body ? '-body' : '');
   return m;
 }
 
@@ -355,11 +461,12 @@ export class LampShadows {
   place(pi, pos) {
     // each lamp's light on the ground at the feet. A shadow fades out as the
     // third brightest lamp catches up, so it never jumps between lamps
-    const e = lampsAt.map((p) => {
+    const e = lampsAt.map((p, i) => {
       const d2 = (p.x - pos.x) ** 2 + (p.z - pos.z) ** 2 + p.y * p.y;
-      return { p, e: LAMP_I * (p.y / Math.sqrt(d2)) / (d2 + 4) };
+      const c = p.y / Math.sqrt(d2);
+      return { p, e: power[i] * c * coneAt(c) / (d2 + 4) };
     }).sort((a, b) => b.e - a.e);
-    const sum = e.reduce((a, b) => a + b.e, 0) + AMBIENT;
+    const sum = e.reduce((a, b) => a + b.e, 0) + AMBIENT * (1 + 0.5 * U.rDry.value);
     for (let j = 0; j < 2; j++) {
       const c = this.cells[pi * 2 + j], { p, e: el } = e[j];
       const fade = Math.min(1, Math.max(0, (el - e[2].e) / (0.25 * el)));

@@ -744,7 +744,48 @@
   // wet court is showing (Rahul: the silence felt wrong). Fetched the first
   // time it's needed; it fades in and out with the theme and the sound switch.
   const RAIN_URL = 'sound/rain-loop.mp3', RAIN_VOL = 0.38;   // (Rahul: a little under the hits)
-  let rainGain = null, rainAsked = false;
+  // Firefox on Android plays everything here through a buffer of a few
+  // milliseconds and ignores latencyHint (Mozilla bugs 2087144 and 2020377),
+  // so a busy moment like a bounce can leave a gap, and in steady rain a gap
+  // is heard. An <audio> element there has a deep buffer of its own, so the
+  // rain plays through one. Everywhere else it stays in the mix: an element
+  // would stop the music from the player's other apps.
+  // (?rain=own or ?rain=mix picks one, to compare them on a phone)
+  const rainPick = /[?&]rain=(own|mix)\b/.exec(location.search);
+  const RAIN_OWN = rainPick ? rainPick[1] === 'own' : /Android/.test(navigator.userAgent) && /Firefox\//.test(navigator.userAgent);
+  let rainGain = null, rainAsked = false, rainEl = null, rainTo = 0, rainTick = 0;
+  // seconds from..to of a recording as a WAV file, which an element loops
+  // without the gap an mp3 has at its ends
+  function wavOf(buf, from, to) {
+    const rate = buf.sampleRate, d = buf.getChannelData(0).subarray(Math.round(from * rate), Math.round(to * rate));
+    const v = new DataView(new ArrayBuffer(44 + d.length * 2));
+    const word = (at, s) => { for (let i = 0; i < 4; i++) v.setUint8(at + i, s.charCodeAt(i)); };
+    word(0, 'RIFF'); v.setUint32(4, 36 + d.length * 2, true); word(8, 'WAVE');
+    word(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    word(36, 'data'); v.setUint32(40, d.length * 2, true);
+    for (let i = 0; i < d.length; i++) v.setInt16(44 + i * 2, CT.clamp(d[i], -1, 1) * 32767, true);
+    return new Blob([v.buffer], { type: 'audio/wav' });
+  }
+  // plays it if it should be heard and isn't (the browser can refuse before
+  // the first tap, and a phone call stops it)
+  function wakeRain() {
+    if (!rainEl || !rainTo || !rainEl.paused || document.hidden) return;
+    const p = rainEl.play();
+    if (p) p.catch(() => { /* the next tap tries again */ });
+  }
+  function fadeRain(to) {
+    rainTo = to;
+    wakeRain();
+    if (rainTick) return;
+    rainTick = setInterval(() => {
+      const v = rainEl.volume, next = v + (rainTo - v) * (1 - Math.exp(-0.05 / (rainTo > v ? 1.4 : 0.6)));
+      if (Math.abs(rainTo - next) > 0.004) { rainEl.volume = next; return; }
+      rainEl.volume = rainTo;
+      clearInterval(rainTick); rainTick = 0;
+      if (!rainTo) rainEl.pause();
+    }, 50);
+  }
   function updateRain() {
     if (!audio) return;
     // (with the storm on, a match is dry until the first winner's lightning)
@@ -758,19 +799,27 @@
       fetch(RAIN_URL).then((r) => r.arrayBuffer())
         .then((ab) => new Promise((ok, no) => audio.decodeAudioData(ab, ok, no)))
         .then((buf) => {
-          const src = audio.createBufferSource();
           // (Freesound 238431 PhilllChabbb, CC0: 30 s cut to loop with a crossfade,
           // padded 50 ms each side so the loop never lands on the mp3's edges)
+          const from = 0.05, to = Math.max(0.1, buf.duration - 0.05);
+          if (RAIN_OWN) {
+            rainEl = new Audio(URL.createObjectURL(wavOf(buf, from, to)));
+            rainEl.loop = true; rainEl.volume = 0;
+            updateRain();
+            return;
+          }
+          const src = audio.createBufferSource();
           src.buffer = buf; src.loop = true;
-          src.loopStart = 0.05; src.loopEnd = Math.max(0.1, buf.duration - 0.05);
+          src.loopStart = from; src.loopEnd = to;
           src.connect(rainGain);
-          src.start(0, 0.05);
+          src.start(0, from);
           updateRain();
         })
         .catch(() => { /* the sound is optional */ });
       return;
     }
-    if (rainGain) rainGain.gain.setTargetAtTime(on ? RAIN_VOL : 0, audio.currentTime, on ? 1.4 : 0.6);
+    if (rainEl) fadeRain(on ? RAIN_VOL * rainOut.gain.value : 0);
+    else if (rainGain) rainGain.gain.setTargetAtTime(on ? RAIN_VOL : 0, audio.currentTime, on ? 1.4 : 0.6);
   }
 
   function playSample(t, buf, vol, rate, dest) {
@@ -1404,6 +1453,7 @@
   function onDown(e) {
     ensureAudio();
     if (audio && audio.state === 'suspended') audio.resume();
+    wakeRain();
     if (!game || paused || touch) return;
     // (nothing to aim at while the rooftop loads)
     if (CT.loading3d(renderer)) { e.preventDefault(); return; }
@@ -2572,9 +2622,10 @@
     window.addEventListener('resize', () => { if (game) layout(); });
     document.addEventListener('visibilitychange', () => {
       // (the CPU rally behind the menu isn't a match, so there's nothing to pause)
-      if (document.hidden) { if ($('menu').hidden && $('lobby').hidden) setPaused(true); if (audio) audio.suspend(); }
+      if (document.hidden) { if ($('menu').hidden && $('lobby').hidden) setPaused(true); if (audio) audio.suspend(); if (rainEl) rainEl.pause(); }
       else {
         if (audio) audio.resume();
+        wakeRain();
         // the phone may have wiped what was painted once and kept (the 3D
         // textures, the sky, the billboard, the menu portraits) while away
         CT.refreshRenderer(renderer); drawPortraits();

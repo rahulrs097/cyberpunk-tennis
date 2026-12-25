@@ -2,8 +2,18 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.8.2";
+  CT.VERSION = "1.9.0";
   CT.NEWS = [
+    {
+      "v": "1.9.0",
+      "date": "2026-12-25",
+      "notes": [
+        "Players, cars and the real ball are lit by the court's own lamps in the 3D themes, and Concrete 3D has a softer night.",
+        "Players are reflected in Rain 3D's puddles, at Balanced graphics and up.",
+        "The real ball is a more natural felt yellow in the 3D themes.",
+        "Rain 3D's rain sound is steadier in Firefox on Android."
+      ]
+    },
     {
       "v": "1.8.2",
       "date": "2026-12-25",
