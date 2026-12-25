@@ -23,9 +23,14 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
-## 1.9.1 - 2026-12-25
+## 1.9.3 - 2026-12-25
 
 - The ball gets smaller all the way to the far end in the chase view, instead of seeming to grow.
+
+## 1.9.2 - 2026-12-25
+
+- Settings no longer scrolls sideways on narrow phones.
+- The update notice on the menu is one line, so the menu fits the screen.
 
 ## 1.9.0 - 2026-12-25
 

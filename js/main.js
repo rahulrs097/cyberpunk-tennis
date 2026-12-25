@@ -151,7 +151,7 @@
     if (!fresh.length) return;
     const notes = fresh.flatMap((r) => r.notes);
     $('newsNoteV').textContent = fresh[0].v;
-    $('newsNoteText').textContent = notes[0] + (notes.length > 1 ? ` (and ${notes.length - 1} more)` : '');
+    $('newsNoteText').textContent = notes[0];
   }
   function showNews() {
     const fresh = new Set(freshNews().map((r) => r.v)), list = $('newsList');
