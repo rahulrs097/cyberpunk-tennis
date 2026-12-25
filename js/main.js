@@ -877,19 +877,24 @@
     // phone video encoders take (Chrome on Android drops big canvases,
     // crbug 897727), and each frame is handed over by hand (requestFrame),
     // as a canvas that's not on the page may never be filmed on its own.
+    // Firefox still filmed one frame a second from a copy off the page
+    // (Rahul), so it sits on the page, 2 px across, under the court.
     const court = $('court'), cw = court.width, ch = court.height;
     const fit = Math.min(1, 1280 / Math.max(cw, ch), 720 / Math.min(cw, ch));
     const copy = document.createElement('canvas');
     copy.width = Math.max(16, Math.round(cw * fit / 16) * 16);
     copy.height = Math.max(16, Math.round(ch * fit / 16) * 16);
     const cx = copy.getContext('2d', { alpha: false });
+    copy.setAttribute('aria-hidden', 'true');
+    copy.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;z-index:-1;pointer-events:none';
+    document.body.appendChild(copy);
     const vid = copy.captureStream(0), vtrack = vid.getVideoTracks()[0];
     const tracks = [...vid.getVideoTracks(), ...dest.stream.getAudioTracks()];
     let mr;
     try {
       mr = new MediaRecorder(new MediaStream(tracks), { mimeType: recType, videoBitsPerSecond: 8e6, audioBitsPerSecond: 160e3 });
     } catch (e) {
-      mixOut.disconnect(dest); tracks.forEach((t) => t.stop());
+      mixOut.disconnect(dest); tracks.forEach((t) => t.stop()); copy.remove();
       return false;
     }
     const chunks = [];
@@ -899,6 +904,7 @@
       try { mixOut.disconnect(r.dest); } catch (e) { /* already gone */ }
       if (r.rainSrc) r.rainSrc.stop();
       r.tracks.forEach((t) => t.stop());
+      r.copy.remove();
       if (!chunks.length) return;
       const blob = new Blob(chunks, { type: chunks[0].type || recType.split(';')[0] });
       // An MP4 the size of its sound alone (~20 KB a second; a picture adds
