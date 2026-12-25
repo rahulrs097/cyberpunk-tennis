@@ -23,6 +23,11 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.8.1 - 2026-12-24
+
+- Smoother storms in Rain 3D, above all at the first lightning strike.
+- The music and the 3D court take less work to play and draw.
+
 ## 1.8.0 - 2026-12-24
 
 - An announcer now calls out each achievement as it goes up on the billboard.

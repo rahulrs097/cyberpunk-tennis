@@ -61,6 +61,11 @@ const LOAD_WAIT = 12000;
 // the ground picture's extent in game metres (bake.py GX0.. GY1)
 const GROUND = { x0: -30, x1: 30, y0: -21.8, y1: 17.8 };
 
+// Every see-through material here that shows both sides has forceSinglePass:
+// three.js otherwise draws it twice, back then front, and works the material
+// out afresh each time, every frame. All of these are flat or only add light,
+// so the picture is the same.
+
 // HDR colour: above 1 it blooms
 const hdr = (hex, k) => new THREE.Color(hex).multiplyScalar(k);
 
@@ -235,6 +240,27 @@ export function create3d(r, R) {
   canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
   canvas.addEventListener('webglcontextrestored', refresh);
 
+  // The ball and its trail first show at the toss, and the storm at the first
+  // winner. Their shaders were built right then, which held up the game for a
+  // moment on a phone, just as the first thunder rolled (Rahul: "drops might be
+  // on thunder sounds"). So they are drawn once ahead of time, before a frame
+  // that then goes over them: on the loading screen, and again if a change of
+  // graphics level or theme needs other shaders.
+  let primed = '';
+  function prime(r) {
+    const k = [!!picture, !!r.wet, !!r.realBall].join();
+    if (!complete || PLAIN || primed === k) return;
+    primed = k;
+    const mine = new Set([...ball.parts, ...(r.wet ? storm.parts : [])]), was = [];
+    const set = (o, on) => { was.push([o, o.visible, o.frustumCulled]); o.visible = on; if (on) o.frustumCulled = false; };
+    for (const o of scene.children) if (!mine.has(o)) set(o, o === cam);
+    for (const o of mine) set(o, true);
+    if (picture) gl.setRenderTarget(picture.scene);
+    gl.render(scene, cam);
+    gl.setRenderTarget(null);
+    for (const [o, v, c] of was.reverse()) { o.visible = v; o.frustumCulled = c; }
+  }
+
   let level = null, levelKey = '';
   const key = (r) => `${r.quality}|${r.max}|${r.W}x${r.H}`;
   const self = {
@@ -277,6 +303,7 @@ export function create3d(r, R) {
       lightFrame(cam, storm.flash(), gl.domElement.height);
       parkCars(!!r.wet, isLight(r));
       if (r.chars3d && r.lampShadows) lampShadows.render(gl);
+      prime(r);
       if (picture) picture.render(scene, cam); else gl.render(scene, cam);
       if (complete) warm = true;
     },
@@ -467,6 +494,7 @@ function buildStorm(scene, cam, hash) {
         vec2 p = vDir.xz / (vDir.y + 0.12) * 0.22 + vec2(drift, drift * 0.35);
         float n = texture2D(map, p).r * 0.7 + texture2D(map, p * 2.7 + 0.3).r * 0.3;
         float a = smoothstep(1.0 - cover * 1.15, 1.15 - cover * 1.15, n) * smoothstep(0.02, 0.16, vDir.y);
+        if (a < 0.002) discard;   // (clear sky between them: nothing to lay over it)
         // dark, a little purple from the city below; lit from inside by a strike
         vec3 c = mix(vec3(0.075, 0.045, 0.1), vec3(0.03, 0.032, 0.05), smoothstep(0.08, 0.5, vDir.y)) * (0.35 + 1.3 * n * n);
         float near = pow(max(dot(vDir, flashDir), 0.0), 6.0);
@@ -480,7 +508,7 @@ function buildStorm(scene, cam, hash) {
   grp.add(clouds);
 
   // the bolt: a jagged ribbon from the cloud base to the city, rebuilt each strike
-  const boltMat = new THREE.MeshBasicMaterial({ color: hdr(0xdfe6ff, 5), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide });
+  const boltMat = new THREE.MeshBasicMaterial({ color: hdr(0xdfe6ff, 5), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide, forceSinglePass: true });
   const bolt = new THREE.Mesh(new THREE.BufferGeometry(), boltMat);
   bolt.frustumCulled = false;
   bolt.renderOrder = 2;
@@ -532,8 +560,10 @@ function buildStorm(scene, cam, hash) {
   cam.add(wash);
   scene.add(cam);
 
+  makeBolt(V(0, 1, 0), 400, 1);   // (a shape to draw ahead of time: see prime)
   let cur = null, lastT = 0;
   return {
+    parts: [grp, clouds, bolt, glow, wash],
     flash: () => (grp.visible ? u.flash.value : 0),
     update(r, now, f, stars, on) {
       const s = r.storm;
@@ -832,13 +862,13 @@ function loadSkyline(scene) {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: t, color: new THREE.Color(DIM, DIM, DIM), transparent: true, fog: false, depthWrite: false, side: THREE.DoubleSide }));
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: t, color: new THREE.Color(DIM, DIM, DIM), transparent: true, fog: false, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
     m.renderOrder = -1;
     scene.add(m);
     // the dark streets carry on below the strip, so from the higher chase camera
     // the city never floats on sky
     const skirt = new THREE.Mesh(new THREE.CylinderGeometry(R * Math.cos(LAT0 * Math.PI / 180), R * 0.1, R * 0.99, NU, 1, true),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(26 / 255 * DIM, 17 / 255 * DIM, 34 / 255 * DIM, THREE.SRGBColorSpace), transparent: true, fog: false, depthWrite: false, side: THREE.DoubleSide }));   // transparent: drawn after the sky, like the strip
+      new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(26 / 255 * DIM, 17 / 255 * DIM, 34 / 255 * DIM, THREE.SRGBColorSpace), transparent: true, fog: false, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));   // transparent: drawn after the sky, like the strip
     skirt.position.y = 5 + R * Math.sin(LAT0 * Math.PI / 180) - R * 0.495;
     skirt.renderOrder = -1;
     scene.add(skirt);
@@ -919,7 +949,7 @@ function buildNet(scene, C) {
   const grid = canvasTex(32, 32, (g) => { g.fillStyle = '#333'; g.fillRect(0, 0, 32, 32); g.strokeStyle = '#fff'; g.lineWidth = 4; g.strokeRect(0, 0, 32, 32); }, false);
   grid.wrapS = grid.wrapT = THREE.RepeatWrapping;
   grid.repeat.set(2 * X / 0.07, 1 / 0.07);
-  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.78, 0.82), alphaMap: grid, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.78, 0.82), alphaMap: grid, transparent: true, opacity: 0.45, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false }));
   scene.add(mesh);
   // the tape along the top and the posts
   const tapeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.82, 0.86, 0.9) });   // white, like the lines
@@ -1037,7 +1067,7 @@ function buildBoard(scene, R) {
   const grp = new THREE.Group();
   const tex = new THREE.CanvasTexture(document.createElement('canvas'));
   tex.colorSpace = THREE.SRGBColorSpace;
-  const mat = new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(BOARD_DIM, BOARD_DIM, BOARD_DIM), transparent: true, fog: false, side: THREE.DoubleSide });
+  const mat = new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(BOARD_DIM, BOARD_DIM, BOARD_DIM), transparent: true, fog: false, side: THREE.DoubleSide, forceSinglePass: true });
   // a real LED panel: a fine grid of diodes, a little less saturated, and a
   // faint sheen on its glass from the sky
   mat.onBeforeCompile = (sh) => {
@@ -1083,7 +1113,7 @@ function buildBoard(scene, R) {
     // past its edges, added behind it
     const glow = (w, h, y, z, frag) => {
       const q = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.ShaderMaterial({
-        uniforms: glowU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+        uniforms: glowU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true, fog: false,
         vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
         fragmentShader: `uniform sampler2D map; uniform float k; varying vec2 vUv; ${frag}`,
       }));
@@ -1164,7 +1194,7 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
   // (one from each of the two nearest lamps, as under real floodlights)
   const casts = [0, 1].map(() => {
     const pivot = new THREE.Object3D();
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: castTex, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide }));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: castTex, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
     m.rotation.x = -Math.PI / 2;
     pivot.add(m);
     scene.add(pivot);
@@ -1301,19 +1331,19 @@ function buildBall(scene) {
   const idx = [];
   for (let i = 0; i < TRAIL_MAX - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   tg.setIndex(idx);
-  const trail = new THREE.Mesh(tg, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  const trail = new THREE.Mesh(tg, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
   trail.frustumCulled = false;
   scene.add(ball, glow, shadow, trail);
   const cp = new THREE.Vector3(), a = new THREE.Vector3(), d = new THREE.Vector3(), side = new THREE.Vector3(), view = new THREE.Vector3();
   return {
-    mesh: ball,
+    mesh: ball, parts: [ball, glow, shadow, trail],
     update(r, g, cam) {
       const b = g.ball, on = !!b.active;
       const real = !!r.realBall;
       ball.visible = shadow.visible = trail.visible = on;
       glow.visible = on && !real;
-      if (!on) return;
       ball.material = real ? felt : neon;
+      if (!on) return;
       const f = r.cam.f;
       cp.copy(cam.position);
       const was = ball.position.clone();
@@ -1615,7 +1645,8 @@ function buildRain(scene) {
         p.y += top;
         vec4 mv = viewMatrix * vec4(p, 1.0);
         vA = (1.0 - smoothstep(6.0, ${(BOX / 2).toFixed(1)}, length(mv.xyz))) * smoothstep(0.6, 2.0, length(mv.xyz)) * (0.4 + top * 1.2);
-        gl_Position = projectionMatrix * mv;
+        // (half the box is too far off or too close to show: those aren't drawn)
+        gl_Position = vA > 0.002 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0);
       }`,
     fragmentShader: `uniform float bright; varying float vA; void main() { gl_FragColor = vec4(vec3(0.55, 0.62, 0.75) * vA * 0.32 * bright, 1.0); }`,
   });
@@ -1706,5 +1737,5 @@ function wireNetMaterial(C, wet) {
   tex.anisotropy = 4;
   tex.repeat.set((2 * C.POST_X) / (CELL * K), 1 / (CELL * K));
   // (the sheet's v runs 0..1 over its height, so one repeat a K-cell band)
-  return new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.25, 1.3, 1.4), transparent: true, side: THREE.DoubleSide, depthWrite: false });
+  return new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.25, 1.3, 1.4), transparent: true, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
 }
