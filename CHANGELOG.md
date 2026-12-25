@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.10.2 - 2026-12-25
+
+- Recorded clips are sharper: they keep the game's full picture size, up to 1080p.
+
 ## 1.10.1 - 2026-12-25
 
 - Recorded clips show the court in the 3D themes too, not just sound.
