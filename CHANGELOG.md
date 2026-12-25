@@ -25,10 +25,10 @@ makes a GitHub release from the same notes.
 
 ## 1.9.0 - 2026-12-25
 
-- Players, cars and the real ball are lit by the court's own lamps in the 3D themes.
-- Concrete 3D has a softer, darker night.
+- Players, cars and the real ball are lit by the court's own lamps in the 3D themes, and Concrete 3D has a softer night.
 - Players are reflected in Rain 3D's puddles, at Balanced graphics and up.
 - The real ball is brighter and easier to follow in the 3D themes.
+- Rain 3D's rain sound is steadier in Firefox on Android.
 
 ## 1.8.2 - 2026-12-25
 
