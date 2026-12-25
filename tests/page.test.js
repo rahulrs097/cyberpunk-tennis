@@ -86,8 +86,7 @@ test('a broken pixel never reaches the glow', () => {
 
 test('Record a clip films the court and the whole mix, and saves when the match is left', () => {
   const html = read('index.html'), js = read('js/main.js');
-  assert.match(html, /<button class="btn" id="recBtn" hidden>Record a clip/);
-  assert.match(html, /<button class="hud-btn" id="recStop"[^>]*hidden>/);
+  assert.match(html, /<button class="hud-btn" id="recStop" aria-label="Record a clip"[^>]*hidden>/);
   assert.match(js, /\$\('court'\)\.captureStream\(30\)/);
   assert.match(js, /mixOut\.connect\(dest\)/, 'everything heard, from just before the speaker');
   assert.match(js, /if \(typeof note !== 'string'\) note = '';\n    stopRec\(\);/, 'leaving for the menu saves the clip');

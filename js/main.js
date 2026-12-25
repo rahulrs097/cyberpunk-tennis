@@ -825,7 +825,7 @@
     else if (rainGain) rainGain.gain.setTargetAtTime(on ? RAIN_VOL : 0, audio.currentTime, on ? 1.4 : 0.6);
   }
 
-  // Record a clip (pause menu): the game films its own court and records its
+  // Record a clip (the red ring by the pause button): the game films its own court and records its
   // own sound, straight to a video file. A phone's screen recorder can't hear
   // most of it: Chrome tells Android not to let other apps record its sound
   // (so the installed app is silent), and Firefox plays Web Audio through
@@ -841,7 +841,7 @@
       return REC_TYPES.find((t) => MediaRecorder.isTypeSupported(t)) || '';
     } catch (e) { return ''; }
   })();
-  let rec = null;   // { mr, dest, tracks, rainSrc, rainGain, t0, shot }
+  let rec = null;   // { mr, dest, tracks, rainSrc, rainGain }
   // Firefox's rain plays from its own element, outside the mix: a copy of it
   // goes to the clip only, at the element's level
   function recRain() {
@@ -857,17 +857,11 @@
   function recRainLevel() {
     if (rec && rec.rainGain && rainEl) rec.rainGain.gain.value = rainEl.paused ? 0 : rainEl.volume;
   }
-  function recClock() {
-    if (!rec) return;
-    const s = Math.floor(rec.shot / 1000), at = s >= 60 ? Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') : s + ' s';
-    $('recNote').textContent = 'Recording · ' + at;
-  }
   function updateRecUi() {
-    $('recBtn').hidden = !recType;
-    $('recBtn').firstChild.textContent = rec ? 'Stop and save clip' : 'Record a clip';
-    if (rec) recClock();
-    else $('recNote').textContent = 'Films the court with all the game\u2019s sound';
-    $('recStop').hidden = !rec;
+    const b = $('recStop');
+    b.hidden = !recType;
+    b.setAttribute('aria-label', rec ? 'Stop recording and save the clip' : 'Record a clip');
+    b.title = rec ? 'Stop recording' : 'Record a clip';
     document.body.classList.toggle('recording', !!rec);
   }
   function startRec() {
@@ -886,7 +880,7 @@
     }
     const chunks = [];
     mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-    const r = rec = { mr, dest, tracks, rainSrc: null, rainGain: null, t0: performance.now(), shot: 0 };
+    const r = rec = { mr, dest, tracks, rainSrc: null, rainGain: null };
     mr.onstop = () => {
       try { mixOut.disconnect(r.dest); } catch (e) { /* already gone */ }
       if (r.rainSrc) r.rainSrc.stop();
@@ -909,10 +903,9 @@
   function holdRec(hold) {
     if (!rec) return;
     try {
-      if (hold && rec.mr.state === 'recording') { rec.mr.pause(); rec.shot += performance.now() - rec.t0; }
-      else if (!hold && rec.mr.state === 'paused') { rec.mr.resume(); rec.t0 = performance.now(); }
+      if (hold && rec.mr.state === 'recording') { rec.mr.pause(); }
+      else if (!hold && rec.mr.state === 'paused') { rec.mr.resume(); }
     } catch (e) { /* the clip carries on as it was */ }
-    recClock();
   }
   // to the share sheet where there is one (straight to Photos, YouTube or a
   // chat), otherwise into Downloads
@@ -2875,13 +2868,8 @@
     setModels(models3d);
     document.querySelectorAll('[data-shadows]').forEach((b) => b.addEventListener('click', () => setShadows(!shadowsOn)));
     $('resume').addEventListener('click', () => setPaused(false));
-    // Record a clip starts filming as the game carries on; tapped again (or
-    // the red dot by the pause button), it stops and saves
-    $('recBtn').addEventListener('click', () => {
-      if (rec) { stopRec(); return; }
-      if (startRec()) setPaused(false);
-    });
-    $('recStop').addEventListener('click', stopRec);
+    // the red ring by the pause button starts filming; tapped again, it stops and saves
+    $('recStop').addEventListener('click', () => { if (rec) stopRec(); else startRec(); });
     updateRecUi();
     // Restart: the same players and level from 0–0. The match so far goes in
     // the history as retired, like one replaced from the menu, so it takes a

@@ -149,10 +149,11 @@
   }
   /* the buttons stay in the corner when the scoreboard doesn't fill the row */
   #camBtn { margin-left: auto; }
-  /* recording a clip: a red dot by the pause button stops it */
+  /* record a clip: a red ring by the pause button, a blinking dot while recording */
   #recStop[hidden] { display: none; }
   #recStop { display: grid; place-items: center; }
-  #recStop i { width: 14px; height: 14px; border-radius: 50%; background: #ff3b4e; box-shadow: 0 0 8px #ff3b4e; animation: recBlink 1.2s steps(2, jump-none) infinite; }
+  #recStop i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #ff3b4e; box-sizing: border-box; }
+  body.recording #recStop i { background: #ff3b4e; box-shadow: 0 0 8px #ff3b4e; animation: recBlink 1.2s steps(2, jump-none) infinite; }
   @keyframes recBlink { 50% { opacity: 0.35; } }
 
   #msg {
@@ -647,7 +648,7 @@
   </div>
   <button class="hud-btn" id="camBtn" aria-label="Switch to first-person view" title="Camera (C)">1P</button>
   <button class="hud-btn" id="pauseBtn" aria-label="Pause">II</button>
-  <button class="hud-btn" id="recStop" aria-label="Stop recording and save the clip" title="Stop recording" hidden><i></i></button>
+  <button class="hud-btn" id="recStop" aria-label="Record a clip" title="Record a clip" hidden><i></i></button>
 </div>
 
 <div id="msg" hidden><div class="big"></div><div class="sub"></div></div>
@@ -942,7 +943,6 @@
       <button class="btn primary" id="resume">Resume</button>
       <button class="btn" id="restart" hidden>Restart match<small id="restartNote">Start this match again from 0–0</small></button>
       <button class="btn" id="pickShot" hidden>Pick another shot</button>
-      <button class="btn" id="recBtn" hidden>Record a clip<small id="recNote">Films the court with all the game’s sound</small></button>
       <button class="btn" id="quit">Quit to menu<small id="quitNote">This match is saved</small></button>
     </div>
     </div>
