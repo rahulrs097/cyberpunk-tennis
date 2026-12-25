@@ -1840,17 +1840,22 @@
   // The ball's on-screen radius and glow radius (CSS px) at dist metres
   // from the eye (render3d.js sizes its sphere and glow with this too).
   // A real ball is 6.7 cm across (0.0335 m radius).
-  // Chase view: twice life size, never under 2.8 px, so it reads from up
-  // high. First person: you stand on the court, so twice life size looked
-  // too big there (Rahul, 2026-12-14); it is 1.5x life size, floored at 2 px
-  // so the far ball still reads. Capped when it flies past your face.
+  // Chase view: twice life size, so it reads from up high. Below FAR_PX it
+  // shrinks at half the rate of the court round it, which keeps the far
+  // ball in sight. (It used to stop at 2.8 px, on a narrow phone from the near
+  // service line on, and a ball that stays the same while the court shrinks
+  // looks as if it grows: Rahul on a Realme X10.)
+  // First person: you stand on the court, so twice life size looked too big
+  // there (Rahul, 2026-12-14); it is 1.5x life size, floored at 2 px so the
+  // far ball still reads. Capped when it flies past your face.
   const BALL_R = 0.0335;
+  const FAR_PX = 3.4, FAR_RATE = 0.5;
   function ballSize(r, dist) {
     const f = r.cam.f, d = Math.max(0.05, dist);
     const t = (0.075 * f) / d;   // twice life size
     const rad = r.view === 'first'
       ? Math.min(r.H * 0.04, Math.max(2, (BALL_R * 1.5 * f) / d))
-      : Math.min(r.H * 0.04, Math.max(2.8, t));
+      : Math.min(r.H * 0.04, t > FAR_PX ? t : FAR_PX * Math.pow(t / FAR_PX, FAR_RATE));
     return { rad, glow: rad * 4 };
   }
 

@@ -126,3 +126,14 @@ test('a level picked by hand is left alone', () => {
   p.run(20);
   assert.equal(at(p), '2');
 });
+
+// (it used to stop shrinking part of the way down the court, and then looked as
+// if it grew as it flew away)
+test('in the chase view the ball keeps shrinking all the way to the far end', () => {
+  const { CT } = phone(ms({ '2s': 16 }));
+  for (const [name, H, f] of [['a narrow phone', 800, 469], ['a wide one', 915, 537], ['on its side', 360, 312]]) {
+    const size = (d) => CT.ballSize({ H, view: 'chase', cam: { f } }, d).rad;
+    for (let d = 5; d < 33; d++) assert.ok(size(d + 1) < size(d) * 0.99, `${name}: ${size(d)} px at ${d} m, ${size(d + 1)} px a metre on`);
+    assert.ok(size(30) > 1.5, `${name}: only ${size(30)} px at the far baseline`);
+  }
+});
