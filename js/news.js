@@ -2,8 +2,16 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.10.2";
+  CT.VERSION = "1.10.3";
   CT.NEWS = [
+    {
+      "v": "1.10.3",
+      "date": "2026-12-25",
+      "notes": [
+        "Recorded clips save as normal video files, so the gallery shows their length and YouTube takes them.",
+        "The end-of-match result and stats show in a recorded clip, and the record button can be stopped there."
+      ]
+    },
     {
       "v": "1.10.2",
       "date": "2026-12-25",

@@ -914,7 +914,7 @@
       const secs = (r.ran + (r.from ? performance.now() - r.from : 0)) / 1000;
       const noPicture = /mp4/.test(recType) && secs > 3 && blob.size / secs < REC_NO_PICTURE;
       if (noPicture && REC_WEBM) { try { localStorage.setItem('ct.recwebm', '1'); } catch (e) { /* storage is optional */ } recType = REC_WEBM; }
-      saveClip(blob, noPicture && REC_WEBM);
+      finishClip(blob).then((b) => saveClip(b, noPicture && REC_WEBM));
     };
     mr.start(1000);
     recFrame();
@@ -930,7 +930,41 @@
     const d3 = renderer.shown3d && renderer.three && renderer.three.canvas;
     cx.drawImage(d3 ? renderer.three.canvas : $('court'), 0, 0, w, h);
     if (d3 && renderer.ov) cx.drawImage(renderer.ov, 0, 0, w, h);
+    if (!$('end').hidden) drawEndCard(cx, w, h);
     if (rec.vtrack && rec.vtrack.requestFrame) rec.vtrack.requestFrame();
+  }
+  // The end screen is a page element, not the court, so the clip gets its
+  // own copy of it: the result, the score and the stats table (Rahul)
+  function drawEndCard(cx, w, h) {
+    const k = w / Math.max(1, innerWidth), wide = w > h;
+    const x0 = wide ? w * 0.55 : 0, cw = w - x0;
+    const g = wide ? cx.createLinearGradient(w * 0.45, 0, w * 0.62, 0) : cx.createLinearGradient(0, h * 0.3, 0, h * 0.55);
+    g.addColorStop(0, 'rgba(5,4,12,0)'); g.addColorStop(1, 'rgba(5,4,12,0.85)');
+    cx.fillStyle = g;
+    cx.fillRect(0, 0, w, h);
+    const rows = [...$('endStats').hidden ? [] : $('endStats').rows].map((r) => [...r.cells].map((c) => c.textContent));
+    const line = 22 * k, top = h - (16 + 50 + 44 + rows.length * 22 + 80) * k;
+    let y = Math.max(wide ? 16 * k : h * 0.5, top);
+    cx.textAlign = 'center'; cx.textBaseline = 'top';
+    cx.fillStyle = '#25d9ff'; cx.shadowColor = '#25d9ff'; cx.shadowBlur = 10 * k;
+    cx.font = `900 ${Math.round(32 * k)}px Tektur, sans-serif`;
+    cx.fillText($('endTitle').textContent.toUpperCase(), x0 + cw / 2, y, cw - 24 * k);
+    y += 46 * k;
+    cx.shadowBlur = 0; cx.fillStyle = '#ffc23d';
+    cx.font = `700 ${Math.round(32 * k)}px Tektur, sans-serif`;
+    cx.fillText($('endScore').textContent, x0 + cw / 2, y, cw - 24 * k);
+    y += 50 * k;
+    // the stats: name on the left, you and them on the right
+    const l = x0 + 24 * k, c1 = x0 + cw * 0.62, c2 = x0 + cw * 0.84;
+    cx.font = `500 ${Math.round(14 * k)}px "Chakra Petch", sans-serif`;
+    rows.forEach((r, i) => {
+      cx.fillStyle = i ? '#eae6ff' : 'rgba(234,230,255,0.6)';
+      cx.textAlign = 'left'; cx.fillText(r[0] || '', l, y, c1 - l - 40 * k);
+      cx.textAlign = 'center';
+      if (r.length === 2) cx.fillText(r[1], (c1 + c2) / 2, y);
+      else { cx.fillText(r[1] || '', c1, y); cx.fillText(r[2] || '', c2, y); }
+      y += line;
+    });
   }
   function stopRec() {
     if (!rec) return;
@@ -949,6 +983,26 @@
   }
   // to the share sheet where there is one (straight to Photos, YouTube or a
   // chat), otherwise into Downloads
+  // A recorder writes the clip as it goes, in pieces, so the file has no
+  // proper length or index: a phone's gallery showed 3 s with no picture
+  // and YouTube refused it (Rahul). Mediabunny (vendor/mediabunny, MPL-2.0,
+  // fetched only now, kept for offline after) copies it into a normal file
+  // with its index up front, without encoding it again. If that fails, the
+  // clip is saved as it came.
+  function finishClip(blob) {
+    return import('../vendor/mediabunny/mediabunny.min.mjs').then(async (mb) => {
+      const mp4 = /mp4/.test(blob.type);
+      const input = new mb.Input({ source: new mb.BlobSource(blob), formats: mb.ALL_FORMATS });
+      const output = new mb.Output({
+        format: mp4 ? new mb.Mp4OutputFormat({ fastStart: 'in-memory' }) : new mb.WebMOutputFormat(),
+        target: new mb.BufferTarget(),
+      });
+      const job = await mb.Conversion.init({ input, output });
+      if (!job.isValid) throw new Error('clip not convertible');
+      await job.execute();
+      return new Blob([output.target.buffer], { type: mp4 ? 'video/mp4' : 'video/webm' });
+    }).catch(() => blob);
+  }
   function saveClip(blob, noPicture) {
     const d = new Date(), two = (n) => String(n).padStart(2, '0');
     const name = `cyberpunk-tennis-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.${/mp4/.test(blob.type) ? 'mp4' : 'webm'}`;
