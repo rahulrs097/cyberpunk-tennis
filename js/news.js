@@ -10,7 +10,8 @@
       "notes": [
         "Players, cars and the real ball are lit by the court's own lamps in the 3D themes.",
         "Cars parked away from the lamps now sit in the dark.",
-        "Players' heads and bodies shade the rest of them."
+        "Players' heads and bodies shade the rest of them.",
+        "Concrete 3D is softer: a darker court, and lighter shadows on players and cars."
       ]
     },
     {

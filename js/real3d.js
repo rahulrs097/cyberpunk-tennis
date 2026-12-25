@@ -19,6 +19,7 @@ const LAMP_I = 190;             // how bright an amber lamp is
 const FLOOD = [1.2, 1.14, 1.06];   // the floodlight, from straight above
 export const CONE = [0.46, 0.89];  // a lamp's light: none this far off straight down (cosine), all of it from here in
 const AMBIENT = 1.15;           // what else lights the ground, against the lamps: no shadow is black
+const DRY_LAMPS = 0.2;          // how much of the lamps' light is taken off in the dry (Concrete 3D)
 const NL = 6;
 
 // one set for every lit material: the lamps where the camera sees them
@@ -28,6 +29,7 @@ const U = {
   rUp: { value: new THREE.Vector3(0, 1, 0) },
   rCity: { value: new THREE.Vector3(0, 0, -1) },
   rFlash: { value: 0 },
+  rDry: { value: 0 },    // 1: the court is dry (Concrete 3D)
   rPx: { value: 600 },   // how many pixels a metre covers, a metre away
 };
 let lampsAt = [], power = [];
@@ -67,8 +69,9 @@ export function lightAt(at, dir, col) {
 const BALL = 1.25;
 
 // once a frame, before drawing; flash: how bright the lightning is (0..1)
-// height: the picture's, in pixels
-export function lightFrame(cam, flash, height) {
+// height: the picture's, in pixels; wet: is it the rain theme
+export function lightFrame(cam, flash, height, wet) {
+  U.rDry.value = wet ? 0 : 1;
   cam.updateMatrixWorld();
   U.rPx.value = cam.projectionMatrix.elements[5] * height / 2;
   lampsAt.forEach((p, i) => U.rLamp.value[i].copy(p).applyMatrix4(cam.matrixWorldInverse));
@@ -124,7 +127,10 @@ float rOpen(vec3 at, vec3 l) {
 };
 
 const LAMPS = `
-uniform vec3 rLamp[${NL}]; uniform vec3 rLampC[${NL}]; uniform vec3 rUp;
+uniform vec3 rLamp[${NL}]; uniform vec3 rLampC[${NL}]; uniform vec3 rUp; uniform float rDry;
+// dry, the pale ground throws light back up (rNight), and the lamps are
+// turned down to match, so nothing is as dark or as bright
+#define LAMP_K (1.0 - ${DRY_LAMPS} * rDry)
 // where a point the camera sees is on the roof
 vec3 rWorld(vec3 at) { return at * mat3(viewMatrix) + cameraPosition; }
 // the lamps shine down in a cone, the floodlight only on the court (0..1)
@@ -140,7 +146,8 @@ uniform vec3 rCity; uniform float rFlash; uniform vec3 rRim;
 // gets here; lightning gets everywhere
 vec3 rNight(vec3 d, float r, float court, float k) {
   float y = dot(d, rUp);
-  vec3 c = mix(mix(vec3(0.02, 0.017, 0.016), vec3(0.14, 0.145, 0.19), court), vec3(0.03, 0.032, 0.07), smoothstep(-0.25 - r, 0.25 + r, y));
+  vec3 deck = mix(vec3(0.02, 0.017, 0.016), vec3(0.07, 0.058, 0.055), rDry), lit = vec3(0.14, 0.145, 0.19) * (1.0 + 0.45 * rDry);
+  vec3 c = mix(mix(deck, lit, court), vec3(0.03, 0.032, 0.07) * (1.0 + 0.6 * rDry), smoothstep(-0.25 - r, 0.25 + r, y));
   float w = 0.09 + 0.5 * r;
   c += vec3(0.22, 0.15, 0.32) * exp(-y * y / (w * w)) * (0.16 / w) * (0.55 + 0.45 * dot(d, rCity));
   return c * k + rFlash * vec3(0.75, 0.8, 1.1) * smoothstep(-0.4, 1.0, y);
@@ -173,12 +180,12 @@ for (int i = 0; i < ${NL}; i++) {
   vec3 l = rLamp[i] - geometryPosition;
   float d2 = dot(l, l);
   directLight.direction = l / sqrt(d2);
-  directLight.color = rLampC[i] * GAIN / (d2 + 4.0) * rCone(directLight.direction) * OPEN(geometryPosition, directLight.direction);
+  directLight.color = rLampC[i] * (GAIN * LAMP_K) / (d2 + 4.0) * rCone(directLight.direction) * OPEN(geometryPosition, directLight.direction);
   directLight.visible = true;
   RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
 }
 directLight.direction = rUp;
-directLight.color = rFlood * GAIN * court * OPEN(geometryPosition, rUp);
+directLight.color = rFlood * (GAIN * LAMP_K) * court * OPEN(geometryPosition, rUp);
 RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
 {
   reflectedLight.indirectDiffuse += rNight(geometryNormal, 0.9, court, night) * 1.1 * material.diffuseColor;
@@ -198,12 +205,12 @@ const SOFT_V = `
     vec3 l = rLamp[i] - mvPosition.xyz;
     float d2 = dot(l, l);
     l /= sqrt(d2);
-    vec3 c = rLampC[i] * GAIN / (d2 + 4.0) * rCone(l) * OPEN(mvPosition.xyz, l);
+    vec3 c = rLampC[i] * (GAIN * LAMP_K) / (d2 + 4.0) * rCone(l) * OPEN(mvPosition.xyz, l);
     vLit += c * max(dot(n, l), 0.0);
     vSum += c;
     vFrom += l * (c.r + c.g + c.b);
   }
-  vec3 f = rFlood * GAIN * rCourt(rWorld(mvPosition.xyz)) * OPEN(mvPosition.xyz, rUp);
+  vec3 f = rFlood * (GAIN * LAMP_K) * rCourt(rWorld(mvPosition.xyz)) * OPEN(mvPosition.xyz, rUp);
   vLit += f * max(dot(n, rUp), 0.0);
   vSum += f;
   vFrom += rUp * (f.r + f.g + f.b);
@@ -459,7 +466,7 @@ export class LampShadows {
       const c = p.y / Math.sqrt(d2);
       return { p, e: power[i] * c * coneAt(c) / (d2 + 4) };
     }).sort((a, b) => b.e - a.e);
-    const sum = e.reduce((a, b) => a + b.e, 0) + AMBIENT;
+    const sum = e.reduce((a, b) => a + b.e, 0) + AMBIENT * (1 + 0.5 * U.rDry.value);
     for (let j = 0; j < 2; j++) {
       const c = this.cells[pi * 2 + j], { p, e: el } = e[j];
       const fade = Math.min(1, Math.max(0, (el - e[2].e) / (0.25 * el)));

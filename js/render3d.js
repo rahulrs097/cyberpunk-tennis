@@ -300,7 +300,7 @@ export function create3d(r, R) {
       ball.update(r, g, cam);
       makeWet(!!r.wet, now, r);
       storm.update(r, now, f, sky.stars, !!r.wet);
-      lightFrame(cam, storm.flash(), gl.domElement.height);
+      lightFrame(cam, storm.flash(), gl.domElement.height, !!r.wet);
       parkCars(!!r.wet, isLight(r));
       if (r.chars3d && r.lampShadows) lampShadows.render(gl);
       prime(r);
@@ -777,11 +777,12 @@ async function loadCars(scene, R, small) {
       vec3 v = normalize(camPos2 - vWP);
       vec3 alb = diffuseColor.rgb * mix(1.0, 0.6, wet);
       // night sky and the glow of the city from above, the dark deck from below
-      vec3 lit = mix(vec3(0.03, 0.025, 0.04), vec3(0.3, 0.29, 0.42), n.y * 0.5 + 0.5);
+      // (dry, the pale deck throws the lamps' light back up)
+      vec3 lit = mix(mix(vec3(0.17, 0.14, 0.135), vec3(0.03, 0.025, 0.04), wet), vec3(0.3, 0.29, 0.42) * mix(1.5, 1.0, wet), n.y * 0.5 + 0.5);
       vec3 spec = vec3(0.0);
       for (int i = 0; i < ${lamps.length}; i++) {
         vec3 L = lampPos[i] - vWP; float d2 = dot(L, L); L *= inversesqrt(d2);
-        vec3 c = lampCol[i] * (60.0 / (d2 + 6.0)) * smoothstep(${CONE[0]}, ${CONE[1]}, L.y);
+        vec3 c = lampCol[i] * (mix(48.0, 60.0, wet) / (d2 + 6.0)) * smoothstep(${CONE[0]}, ${CONE[1]}, L.y);
         lit += c * max(dot(n, L), 0.0);
         // a wet tarp catches the lamps
         spec += c * pow(max(dot(n, normalize(L + v)), 0.0), mix(12.0, 60.0, wet)) * mix(0.04, 0.5, wet);
@@ -1313,18 +1314,20 @@ function buildBall(scene) {
   const felt = new THREE.MeshBasicMaterial({ map: feltTex() }), lit = { dir: { value: Array.from({ length: NLIGHT }, () => new THREE.Vector3(0, 1, 0)) }, col: { value: Array.from({ length: NLIGHT }, () => new THREE.Color(0)) } };
   felt.onBeforeCompile = (sh) => {
     sh.uniforms.lightDir = lit.dir; sh.uniforms.lightCol = lit.col;
-    sh.vertexShader = 'varying vec3 vWN, vWP;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vWN = normalize(mat3(modelMatrix) * normal); vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = `uniform vec3 lightDir[${NLIGHT}], lightCol[${NLIGHT}]; varying vec3 vWN, vWP;\n` + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+    // (worked out at the ball's corners: it is small and round, so the pixels
+    // between them need no lamps of their own)
+    sh.vertexShader = `uniform vec3 lightDir[${NLIGHT}], lightCol[${NLIGHT}]; varying vec3 vLit;\n` + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
       {
-        vec3 n = normalize(vWN);
+        vec3 n = normalize(mat3(modelMatrix) * normal);
         // the night from above, the lit court's blue from below
-        vec3 l = mix(vec3(0.17, 0.18, 0.22), vec3(0.08, 0.08, 0.13), n.y * 0.5 + 0.5);
+        vLit = mix(vec3(0.17, 0.18, 0.22), vec3(0.08, 0.08, 0.13), n.y * 0.5 + 0.5);
         // (felt: the light creeps a little way round into the dark side, and
         // its fuzz catches some at the edge)
-        for (int i = 0; i < ${NLIGHT}; i++) l += lightCol[i] * max(dot(n, lightDir[i]) + 0.2, 0.0) / 1.2;
-        float e = 1.0 - max(dot(n, normalize(cameraPosition - vWP)), 0.0);
-        diffuseColor.rgb *= l * (1.0 + 0.35 * e * e * e);
+        for (int i = 0; i < ${NLIGHT}; i++) vLit += lightCol[i] * max(dot(n, lightDir[i]) + 0.2, 0.0) / 1.2;
+        float e = 1.0 - max(dot(n, normalize(cameraPosition - (modelMatrix * vec4(transformed, 1.0)).xyz)), 0.0);
+        vLit *= 1.0 + 0.35 * e * e * e;
       }`);
+    sh.fragmentShader = 'varying vec3 vLit;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb *= vLit;');
   };
   const neon = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.95, 1.15, 0.3) });
   const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), neon);
@@ -1475,7 +1478,7 @@ function groundMaterial(ground, grain, LAMPS, wet) {
   const m = new THREE.ShaderMaterial({
     uniforms: u, fog: true,
     defines: { WET: wet ? 1 : 0, DW: C.DW.toFixed(3), SW: C.SW.toFixed(3), HL: C.HL.toFixed(3), SL: C.SL.toFixed(3), NL: lamps.length, GX0: G.x0.toFixed(2), GW: (G.x1 - G.x0).toFixed(2), GY0: G.y0.toFixed(2), GH: (G.y1 - G.y0).toFixed(2),
-      CW: CARD_W.toFixed(2), CUP: CARD_UP.toFixed(2), CDN: CARD_DOWN.toFixed(2), SKY_DIM: '0.55', BOARD_K: BOARD_DIM.toFixed(2) },
+      CW: CARD_W.toFixed(2), CUP: CARD_UP.toFixed(2), CDN: CARD_DOWN.toFixed(2), SKY_DIM: '0.55', DRY_K: '0.68', BOARD_K: BOARD_DIM.toFixed(2) },
     vertexShader: `
       varying vec2 vUv; varying vec3 vW;
       #include <fog_pars_vertex>
@@ -1585,6 +1588,9 @@ function groundMaterial(ground, grain, LAMPS, wet) {
           // (the grit pushed harder than wet: dry, nothing glints to show it)
           float shade = 0.55 + 0.6 * dot(n, normalize(vec3(0.25, 1.0, 0.35)));
           col = base * (1.0 + (as.r / 0.51 - 1.0) * 1.2) * shade + spec * 0.12;
+          // a night exposure: the lit ground no brighter than it reads in the
+          // rain theme by much, and its dark corners lifted a little
+          col *= DRY_K * pow(max(dot(col, vec3(0.3, 0.59, 0.11)), 0.004) / 0.14, -0.22);
         }
         // the glowing court lines: a cyan halo on the wet ground round each
         // line, and a longer smear of it where the water mirrors it
@@ -1611,6 +1617,7 @@ function groundMaterial(ground, grain, LAMPS, wet) {
 function wornLines(mat, grain, asphalt, wet) {
   const m = mat.clone();
   if (wet) m.color = new THREE.Color(0.95, 1.35, 1.5);   // pale cyan, a little above white so the glow pass just catches it
+  else m.color.multiplyScalar(0.84);   // (down with the ground)
   m.onBeforeCompile = (sh) => {
     sh.uniforms.grain = { value: grain };
     sh.uniforms.asphalt = { value: asphalt };
