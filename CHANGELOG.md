@@ -26,6 +26,7 @@ makes a GitHub release from the same notes.
 ## 1.8.2 - 2026-12-25
 
 - Switching off the timing circle also hides the rings under the players.
+- The announcer talks in Zen too: only its own switch turns it off.
 
 ## 1.8.1 - 2026-12-24
 
