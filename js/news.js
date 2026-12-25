@@ -8,7 +8,7 @@
       "v": "1.10.1",
       "date": "2026-12-25",
       "notes": [
-        "Recorded clips from the installed app have their picture again, not just the sound."
+        "Recorded clips show the court in the 3D themes too, not just sound."
       ]
     },
     {

@@ -841,7 +841,7 @@
   let recType = !recCan ? '' : REC_TYPES.find(recOk) || '';
   try { if (REC_WEBM && localStorage.getItem('ct.recwebm') === '1') recType = REC_WEBM; } catch (e) { /* storage is optional */ }
   const REC_NO_PICTURE = 40e3;   // bytes a second: below it, an MP4 is sound alone
-  let rec = null;   // { mr, dest, tracks, rainSrc, rainGain, copy, cx, ran, from }
+  let rec = null;   // { mr, dest, tracks, rainSrc, rainGain, copy, cx, vtrack, ran, from }
   // Firefox's rain plays from its own element, outside the mix: a copy of it
   // goes to the clip only, at the element's level
   function recRain() {
@@ -869,19 +869,21 @@
     if (!recType || rec || !audio || !mixOut) return false;
     const dest = audio.createMediaStreamDestination();
     mixOut.connect(dest);
-    // The court is filmed through a copy at a size phone video encoders
-    // take: both sides a multiple of 16, at most 1280 x 720. Filmed
-    // straight off the court (any size, often odd, like 618 x 1373), the
-    // installed app saved clips with sound and no picture (Rahul), and
-    // Chrome on Android is known to drop big canvases (crbug 897727).
+    // The court is filmed through a copy, redrawn each frame from what's on
+    // screen: the flat court, or in the 3D themes the 3D view and the guides
+    // over it (there the flat court underneath stays still, so a clip of it
+    // had no frames at all: sound only, in Chrome and Firefox alike). The
+    // copy is at most 1280 x 720 with both sides a multiple of 16, a size
+    // phone video encoders take (Chrome on Android drops big canvases,
+    // crbug 897727), and each frame is handed over by hand (requestFrame),
+    // as a canvas that's not on the page may never be filmed on its own.
     const court = $('court'), cw = court.width, ch = court.height;
     const fit = Math.min(1, 1280 / Math.max(cw, ch), 720 / Math.min(cw, ch));
     const copy = document.createElement('canvas');
     copy.width = Math.max(16, Math.round(cw * fit / 16) * 16);
     copy.height = Math.max(16, Math.round(ch * fit / 16) * 16);
-    const cx = copy.getContext('2d');
-    cx.drawImage(court, 0, 0, copy.width, copy.height);
-    const vid = copy.captureStream(30);
+    const cx = copy.getContext('2d', { alpha: false });
+    const vid = copy.captureStream(0), vtrack = vid.getVideoTracks()[0];
     const tracks = [...vid.getVideoTracks(), ...dest.stream.getAudioTracks()];
     let mr;
     try {
@@ -892,7 +894,7 @@
     }
     const chunks = [];
     mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-    const r = rec = { mr, dest, tracks, rainSrc: null, rainGain: null, copy, cx, ran: 0, from: performance.now() };
+    const r = rec = { mr, dest, tracks, rainSrc: null, rainGain: null, copy, cx, vtrack, ran: 0, from: performance.now() };
     mr.onstop = () => {
       try { mixOut.disconnect(r.dest); } catch (e) { /* already gone */ }
       if (r.rainSrc) r.rainSrc.stop();
@@ -908,13 +910,20 @@
       saveClip(blob, noPicture && REC_WEBM);
     };
     mr.start(1000);
+    recFrame();
     recRain();
     updateRecUi();
     return true;
   }
   // each frame drawn is copied to the clip
+  // (called straight after the frame is drawn, while the 3D view's picture is still there)
   function recFrame() {
-    if (rec && rec.mr.state === 'recording') rec.cx.drawImage($('court'), 0, 0, rec.copy.width, rec.copy.height);
+    if (!rec || rec.mr.state !== 'recording') return;
+    const { cx, copy } = rec, w = copy.width, h = copy.height;
+    const d3 = renderer.shown3d && renderer.three && renderer.three.canvas;
+    cx.drawImage(d3 ? renderer.three.canvas : $('court'), 0, 0, w, h);
+    if (d3 && renderer.ov) cx.drawImage(renderer.ov, 0, 0, w, h);
+    if (rec.vtrack && rec.vtrack.requestFrame) rec.vtrack.requestFrame();
   }
   function stopRec() {
     if (!rec) return;

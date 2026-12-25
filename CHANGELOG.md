@@ -25,7 +25,7 @@ makes a GitHub release from the same notes.
 
 ## 1.10.1 - 2026-12-25
 
-- Recorded clips from the installed app have their picture again, not just the sound.
+- Recorded clips show the court in the 3D themes too, not just sound.
 
 ## 1.10.0 - 2026-12-25
 
