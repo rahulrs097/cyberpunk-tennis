@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.9.1 - 2026-12-25
+
+- The ball gets smaller all the way to the far end in the chase view, instead of seeming to grow.
+
 ## 1.9.0 - 2026-12-25
 
 - Players, cars and the real ball are lit by the court's own lamps in the 3D themes, and Concrete 3D has a softer night.

@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.9.0";
+  CT.VERSION = "1.9.1";
   CT.NEWS = [
+    {
+      "v": "1.9.1",
+      "date": "2026-12-25",
+      "notes": [
+        "The ball gets smaller all the way to the far end in the chase view, instead of seeming to grow."
+      ]
+    },
     {
       "v": "1.9.0",
       "date": "2026-12-25",
