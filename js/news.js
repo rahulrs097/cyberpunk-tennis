@@ -14,6 +14,14 @@
       ]
     },
     {
+      "v": "1.8.2",
+      "date": "2026-12-25",
+      "notes": [
+        "Switching off the timing circle also hides the rings under the players.",
+        "The announcer talks in Zen too: only its own switch turns it off."
+      ]
+    },
+    {
       "v": "1.8.1",
       "date": "2026-12-24",
       "notes": [

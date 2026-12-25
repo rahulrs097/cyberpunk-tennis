@@ -638,7 +638,7 @@
   // out, fault, then the score after each point (Rahul: "should also say umpire
   // things"). Clips in sound/voice/ (achievement names) and sound/voice/umpire/
   // (Kokoro TTS, Apache-2.0, voice af_bella pitched down, no reverb). One
-  // switch in Settings; quiet in Zen, with Sound off and in the tutorial.
+  // switch in Settings; quiet with Sound off and in the tutorial.
   let announcer = true;
   try { announcer = localStorage.getItem('ct.announcer') !== '0'; } catch (e) { /* storage is optional */ }
   const VOICE_VOL = 0.15;
@@ -672,7 +672,8 @@
     const names = new Set(CT.ACHIEVEMENTS.map((a) => a.name));
     setTimeout(() => names.forEach((n) => fetch(voiceUrl(n)).catch(() => { /* offline: later */ })), 4000);
   }
-  const voiceOn = () => audio && !muted && announcer && styleNow() !== 'zen' && !tut && !demo;
+  // (Rahul, 2026-12-25: the Announcer switch decides, so it talks in Zen too)
+  const voiceOn = () => audio && !muted && announcer && !tut && !demo;
   // One voice: lines are queued on the audio clock so the umpire and the
   // achievements never talk over each other. A line that would start more
   // than `late` s from now is dropped (a stale score is worse than none).
