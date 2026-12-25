@@ -22,7 +22,8 @@
   // aim, speed = pace vs spin, up = topspin, down = slice, a bowed path =
   // sidespin. On a ball above the player's overheadZ either way is a smash,
   // so swiping down like a real overhead works too, and aims the way it's
-  // swiped.
+  // swiped. A serve swiped down aims the way it's swiped as well (the
+  // engine takes `smash.aim` for it), and is a slice serve.
   // pts: [{ x, y, t (ms) }]; `dim` is the screen's short side in the same
   // units. `at(aim)` gives the spot on the far court a swipe at that angle
   // points to (or undefined to leave it to the plain angle); `smashAt(aim)`

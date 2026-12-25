@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.9.4 - 2026-12-25
+
+- A serve swiped down now goes the way you swipe, like a smash, as a slice serve.
+
 ## 1.9.2 - 2026-12-25
 
 - Settings no longer scrolls sideways on narrow phones.

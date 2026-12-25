@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.9.2";
+  CT.VERSION = "1.9.4";
   CT.NEWS = [
+    {
+      "v": "1.9.4",
+      "date": "2026-12-25",
+      "notes": [
+        "A serve swiped down now goes the way you swipe, like a smash, as a slice serve."
+      ]
+    },
     {
       "v": "1.9.2",
       "date": "2026-12-25",
