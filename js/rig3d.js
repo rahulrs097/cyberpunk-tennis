@@ -24,22 +24,22 @@ function cubicPt(out, a, b, c, d, t) {
 // way the strings face (n), at progress e (0..1) of a stroke, in the model's
 // local frame before the shoulders turn. s = 1 for the right side.
 const K_SERVE = [
-  // e, hand (rx, up, fw), shaft
-  [0.0, [0.30, 1.20, -0.08], [0.25, -0.6, -0.8]],
-  [0.3, [0.26, 1.95, -0.20], [0.1, -1.0, -0.35]],    // trophy: racket hanging down the back
-  [0.5, [0.20, 2.45, 0.22], [0.0, 1.0, 0.3]],        // contact, high up
-  [0.75, [0.0, 1.55, 0.62], [-0.3, -0.35, 1.0]],
-  [1.0, [-0.38, 0.98, 0.28], [-0.6, -0.8, 0.15]],
+  // e, hand (rx, up, fw), shaft, the way the strings face
+  [0.0, [0.25, 1.10, 0.25], [0.15, 0.3, 1.0], [-1, 0, 0.15]],      // set: racket out in front
+  [0.3, [0.36, 1.70, -0.10], [0.3, 0.85, -0.45], [-1, 0, 0]],     // trophy: racket head up behind his head
+  [0.5, [0.20, 2.45, 0.22], [0.0, 1.0, 0.3], [0, 0.15, 1]],       // contact, high up
+  [0.75, [0.0, 1.55, 0.62], [-0.3, -0.35, 1.0], [0, 0.15, 1]],
+  [1.0, [-0.38, 0.98, 0.28], [-0.6, -0.8, 0.15], [0, 0.15, 1]],
 ];
 const tv = new THREE.Vector3(), tw = new THREE.Vector3();
 function serveAt(e, out) {
   let i = 0;
   while (i < K_SERVE.length - 2 && e > K_SERVE[i + 1][0]) i++;
-  const [e0, h0, d0] = K_SERVE[i], [e1, h1, d1] = K_SERVE[i + 1];
+  const [e0, h0, d0, n0] = K_SERVE[i], [e1, h1, d1, n1] = K_SERVE[i + 1];
   const u = smooth(clamp01((e - e0) / (e1 - e0)));
   set(out.h, lerp(h0[0], h1[0], u), lerp(h0[1], h1[1], u), lerp(h0[2], h1[2], u));
   set(out.d, lerp(d0[0], d1[0], u), lerp(d0[1], d1[1], u), lerp(d0[2], d1[2], u)).normalize();
-  set(out.n, 0, 0.15, 1);
+  set(out.n, lerp(n0[0], n1[0], u), lerp(n0[1], n1[1], u), lerp(n0[2], n1[2], u));
   return out;
 }
 function groundAt(s, e, out) {
@@ -101,11 +101,11 @@ class Motion {
     this.feet = [0, 1].map(() => ({ w: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), air: false, t: 0, dur: 0.2, h: 0.08 }));
     this.ready = false;
     this.lastHitter = null; this.split = 0;
-    this.wing = null; this.over = false; this.locked = false;
+    this.wing = null; this.over = false; this.locked = false; this.wingW = 1;
     this.wasSwing = false;
     this.contact = mkPose(); this.back = mkPose(); this.finish = mkPose(); this.cur = mkPose(); this.tmpP = mkPose(); this.rdy = mkPose();
     this.lastT = null;
-    this.pc = new THREE.Vector3();
+    this.pc = new THREE.Vector3(); this.pcF = new THREE.Vector3();
     this.hipYaw = 0; this.torsoYaw = 0; this.headYaw = 0; this.runTurn = 0;
     this.out = {
       feet: [{ x: 0, z: 0, lift: 0, yaw: 0 }, { x: 0, z: 0, lift: 0, yaw: 0 }],
@@ -129,6 +129,8 @@ class Motion {
   // the racket held so its head meets point pc (a ground stroke, or overhead)
   contactAt(P, pc, over, s) {
     const d = this.tw, n = this.tw2;
+    // (met beside him at the latest, never behind his back)
+    if (!over) pc = this.pcF.set(pc.x, pc.y, Math.max(pc.z, 0.12 * Math.abs(pc.x)));
     if (over) d.set(0, 1, 0.3);
     else {
       d.set(pc.x, 0, pc.z);
@@ -175,9 +177,14 @@ class Motion {
     const swinging = pose.swing >= 0;
     const e = swinging ? easeOut(Math.min(1, pose.swing)) : 0;
     let tta = Infinity;
-    const incoming = haveBall && g.phase === 'rally' && b.inFlight && b.lastHitter !== p.side && bv.z < -1;
+    let incoming = haveBall && g.phase === 'rally' && b.inFlight && b.lastHitter !== p.side && bv.z < -1;
     if (incoming) {
       tta = (bl.z - CONTACT_Z) / -bv.z;
+      // a ball that has gone past him (a winner, a miss) isn't chased round
+      // behind his back: the racket comes back to the ready position
+      if (tta < -0.05) { incoming = false; tta = Infinity; }
+    }
+    if (incoming) {
       if (tta < 1.2) {
         this.predict(this.pc, bl, bv, Math.max(0, tta), gl);
         // (relative to where his run is taking him)
@@ -195,7 +202,15 @@ class Motion {
     let s = this.wing != null ? this.wing : pose.prepWing === 'bh' ? -1 : 1;
     if (swinging && pose.wing) s = pose.wing === 'bh' ? -1 : 1;
     const serve = swinging ? pose.wing === 'serve' : !!pose.toss;
-    const over = swinging ? (pose.wing === 'oh' || pose.wing === 'serve') : this.over && this.wing != null;
+    // (the toss goes back to the trophy, not to a ground stroke's backswing
+    // with the racket down behind his hips)
+    const over = swinging ? (pose.wing === 'oh' || pose.wing === 'serve') : serve || (this.over && this.wing != null);
+    // (an overhead is hit on his racket side whichever side the ball is: he
+    // turns side-on as for a serve, never the other way with the racket behind him)
+    if (over) s = 1;
+    // (eased from one side to the other, so a change of wing in the backswing
+    // brings the racket round in front of him, never across behind his back)
+    this.wingW += (s - this.wingW) * (dt <= 0 ? 1 : 1 - Math.exp(-dt * 12));
     let coil = 0, crouch = 0, offOnRacket = false, grip = 0;
     const bhGround = s < 0 && !over && !serve;
     const cur = this.cur;
@@ -210,7 +225,15 @@ class Motion {
         if (haveBall && Math.hypot(bl.x, bl.z) < 1.8) this.contactAt(this.contact, bl, over, s);
         else if (this.wing == null) { (over ? serveAt(0.5, A1) : groundAt(s, 0.35, A1)); poseFrom(this.contact, A1); }
       }
-      blendPose(cur, this.contact, this.finish, e);
+      if (over) blendPose(cur, this.contact, this.finish, e);
+      else {
+        // (through the ball out in front of him on the way to the finish: one
+        // turn from the contact straight to the finish is near a half turn,
+        // and could go the other way round, the racket swinging behind him)
+        groundAt(s, 0.55, A1); poseFrom(this.tmpP, A1);
+        if (e < 0.4) blendPose(cur, this.contact, this.tmpP, e / 0.4);
+        else blendPose(cur, this.tmpP, this.finish, (e - 0.4) / 0.6);
+      }
       if (bhGround && this.twoHanded) grip = 1;
       coil = over ? 0.6 * (1 - e) - 0.3 * e : -0.7 * e;
       crouch = over ? 0.04 * Math.sin(e * Math.PI) : 0.07 * Math.sin(e * Math.PI) + 0.05 * (1 - e);
@@ -232,10 +255,17 @@ class Motion {
     } else if (incoming && tta < 0.8) {
       this.contactAt(this.contact, this.pc, over, s);
       if (tta > 0.24) {
-        const q = smooth(clamp01((0.8 - tta) / 0.42));
+        let q = smooth(clamp01((0.8 - tta) / 0.42));
+        if (!over && this.wingW * s < 0.999) {
+          // changing wing: back towards the ready position, then out the other side
+          const ws = this.wingW;
+          groundAt(ws < 0 ? -1 : 1, 0, A1); poseFrom(this.back, A1);
+          if (ws * s < 0) s = -s;
+          q *= smooth(Math.abs(ws));
+        }
         blendPose(cur, this.rdy, this.back, q);
         cur.h.y += 0.15 * Math.sin(q * Math.PI);   // the loop of the backswing
-        if (bhGround) grip = 1;   // the free hand takes the racket back by its throat
+        if (s < 0 && !over && !serve) grip = 1;   // the free hand takes the racket back by its throat
         coil = q; crouch = 0.08 * q;
       } else {
         const u = smooth(clamp01(1 - Math.max(0, tta) / 0.24));
@@ -494,7 +524,7 @@ export class OctopusRig {
     const R = A0;
     if (swinging && over) serveAt(pose.wing === 'oh' ? 0.15 + 0.85 * e : e, R);
     else if (swinging) groundAt(s, e, R);
-    else if (pose.toss) { set(R.h, 0.32, 1.22 + Math.sin(t * 5) * 0.015, -0.06); set(R.d, 0.25, -0.6, -0.8).normalize(); set(R.n, 0, 0.15, 1); }
+    else if (pose.toss) { serveAt(0, R); R.h.y += Math.sin(t * 5) * 0.015; }
     else {
       readyAt(spd, t, st, R);
       if (prep > 0) {
