@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.8.1";
+  CT.VERSION = "1.8.2";
   CT.NEWS = [
+    {
+      "v": "1.8.2",
+      "date": "2026-12-25",
+      "notes": [
+        "Switching off the timing circle also hides the rings under the players."
+      ]
+    },
     {
       "v": "1.8.1",
       "date": "2026-12-24",
