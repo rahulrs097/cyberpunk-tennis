@@ -873,17 +873,18 @@
     // screen: the flat court, or in the 3D themes the 3D view and the guides
     // over it (there the flat court underneath stays still, so a clip of it
     // had no frames at all: sound only, in Chrome and Firefox alike). The
-    // copy is at most 1280 x 720 with both sides a multiple of 16, a size
-    // phone video encoders take (Chrome on Android drops big canvases,
+    // copy is the game's own drawing size (Graphics sets it), up to
+    // 1920 x 1080, with both sides a multiple of 16, a size phone video
+    // encoders take (Chrome on Android drops canvases bigger than that,
     // crbug 897727), and each frame is handed over by hand (requestFrame),
     // as a canvas that's not on the page may never be filmed on its own.
     // Firefox still filmed one frame a second from a copy off the page
     // (Rahul), so it sits on the page, 2 px across, under the court.
     const court = $('court'), cw = court.width, ch = court.height;
-    const fit = Math.min(1, 1280 / Math.max(cw, ch), 720 / Math.min(cw, ch));
+    const fit = Math.min(1, 1920 / Math.max(cw, ch), 1080 / Math.min(cw, ch));
     const copy = document.createElement('canvas');
-    copy.width = Math.max(16, Math.round(cw * fit / 16) * 16);
-    copy.height = Math.max(16, Math.round(ch * fit / 16) * 16);
+    copy.width = Math.max(16, Math.floor(cw * fit / 16) * 16);
+    copy.height = Math.max(16, Math.floor(ch * fit / 16) * 16);
     const cx = copy.getContext('2d', { alpha: false });
     copy.setAttribute('aria-hidden', 'true');
     copy.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;z-index:-1;pointer-events:none';
@@ -892,7 +893,7 @@
     const tracks = [...vid.getVideoTracks(), ...dest.stream.getAudioTracks()];
     let mr;
     try {
-      mr = new MediaRecorder(new MediaStream(tracks), { mimeType: recType, videoBitsPerSecond: 8e6, audioBitsPerSecond: 160e3 });
+      mr = new MediaRecorder(new MediaStream(tracks), { mimeType: recType, videoBitsPerSecond: 12e6, audioBitsPerSecond: 160e3 });
     } catch (e) {
       mixOut.disconnect(dest); tracks.forEach((t) => t.stop()); copy.remove();
       return false;
