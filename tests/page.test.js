@@ -93,4 +93,7 @@ test('Record a clip films the court and the whole mix, and saves when the match 
   assert.match(js, /mixOut\.connect\(dest\)/, 'everything heard, from just before the speaker');
   assert.match(js, /if \(typeof note !== 'string'\) note = '';\n    stopRec\(\);/, 'leaving for the menu saves the clip');
   assert.match(js, /holdRec\(v\);/, 'a paused game is not filmed');
+  // saved as a normal file with its length and index (YouTube refused the recorder's own)
+  assert.match(js, /import\('\.\.\/vendor\/mediabunny\/mediabunny\.min\.mjs'\)/);
+  assert.ok(fs.existsSync(path.join(root, 'vendor/mediabunny/mediabunny.min.mjs')));
 });

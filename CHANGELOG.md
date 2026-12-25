@@ -23,6 +23,11 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.10.3 - 2026-12-25
+
+- Recorded clips save as normal video files, so the gallery shows their length and YouTube takes them.
+- The end-of-match result and stats show in a recorded clip, and the record button can be stopped there.
+
 ## 1.10.2 - 2026-12-25
 
 - Recorded clips are sharper: they keep the game's full picture size, up to 1080p.
