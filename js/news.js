@@ -9,9 +9,9 @@
       "date": "2026-12-25",
       "notes": [
         "Players, cars and the real ball are lit by the court's own lamps in the 3D themes.",
-        "Cars parked away from the lamps now sit in the dark.",
-        "Players' heads and bodies shade the rest of them.",
-        "Concrete 3D is softer: a darker court, and lighter shadows on players and cars."
+        "Concrete 3D has a softer, darker night.",
+        "Players are reflected in Rain 3D's puddles, at Balanced graphics and up.",
+        "The real ball is brighter and easier to follow in the 3D themes."
       ]
     },
     {

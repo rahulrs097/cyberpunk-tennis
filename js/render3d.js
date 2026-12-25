@@ -17,6 +17,7 @@ import { buildPerson, loadPeople, personReady } from './people3d.js';
 import { buildRealCars, carFrame, carsReady, loadRealCars } from './cars3d.js';
 import { CONE, lampPower, LampShadows, lightAt, lightFrame, NLIGHT, setLamps } from './real3d.js';
 import { Picture } from './glow3d.js';
+import { MIRRORED, PuddleMirror } from './mirror3d.js';
 
 const CT = window.CT;
 const V = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
@@ -153,6 +154,7 @@ export function create3d(r, R) {
   const board = buildBoard(scene, R);
   setLamps(R.LAMPS, V);
   const lampShadows = new LampShadows(scene);   // (Settings > Shadows)
+  const mirror = new PuddleMirror(scene);       // the 3D players in Rain 3D's puddles
   const players = [0, 1].map((i) => buildPlayer(scene, R.LAMPS, lampShadows, i));
   const ball = buildBall(scene);
 
@@ -194,7 +196,7 @@ export function create3d(r, R) {
     }
     const k = on ? 'wet' : 'dry';
     if (!look[k]) {
-      const ground = groundMaterial(baked.ground, baked.grain, R.LAMPS, on);
+      const ground = groundMaterial(baked.ground, baked.grain, R.LAMPS, on, mirror.uniforms);
       look[k] = { ground, lines: wornLines(court.mat, baked.grain, ground.uniforms.asphalt.value, on), net: wireNetMaterial(C, on) };
     }
     if (!look.posts) {
@@ -300,6 +302,8 @@ export function create3d(r, R) {
       ball.update(r, g, cam);
       makeWet(!!r.wet, now, r);
       storm.update(r, now, f, sky.stars, !!r.wet);
+      if (r.wet && baked && r.quality > 0) mirror.render(gl, cam, players.map((p) => p.body), puddleAt, storm.flash());
+      else mirror.uniforms.mirrorOn.value = 0;
       lightFrame(cam, storm.flash(), gl.domElement.height, !!r.wet);
       parkCars(!!r.wet, isLight(r));
       if (r.chars3d && r.lampShadows) lampShadows.render(gl);
@@ -1211,6 +1215,7 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
   let model = null;   // the 3D model (Settings > 3D players, r.chars3d; js/people3d.js)
   return {
     card, tex,
+    get body() { return model && model.root.visible ? model.root : null; },
     refresh() { drawn = -1e9; },
     update(r, g, p, hidden, cam, across) {
       card.visible = shadow.visible = ring.visible = casts[0].pivot.visible = casts[1].pivot.visible = !hidden;
@@ -1226,6 +1231,7 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
         model = buildPerson(id, p.ch.colors, light);
         model.light = light;
         scene.add(model.root);
+        model.root.traverse((o) => o.layers.enable(MIRRORED));
         lampShadows.setModel(index, model);
       }
       if (thrown) casts[0].pivot.visible = casts[1].pivot.visible = false;
@@ -1311,12 +1317,12 @@ function feltTex() {
 }
 
 function buildBall(scene) {
-  const felt = new THREE.MeshBasicMaterial({ map: feltTex() }), lit = { dir: { value: Array.from({ length: NLIGHT }, () => new THREE.Vector3(0, 1, 0)) }, col: { value: Array.from({ length: NLIGHT }, () => new THREE.Color(0)) } };
+  const felt = new THREE.MeshBasicMaterial({ map: feltTex() }), lit = { dir: { value: Array.from({ length: NLIGHT }, () => new THREE.Vector3(0, 1, 0)) }, col: { value: Array.from({ length: NLIGHT }, () => new THREE.Color(0)) }, small: { value: 0 } };
   felt.onBeforeCompile = (sh) => {
-    sh.uniforms.lightDir = lit.dir; sh.uniforms.lightCol = lit.col;
+    sh.uniforms.lightDir = lit.dir; sh.uniforms.lightCol = lit.col; sh.uniforms.small = lit.small;
     // (worked out at the ball's corners: it is small and round, so the pixels
     // between them need no lamps of their own)
-    sh.vertexShader = `uniform vec3 lightDir[${NLIGHT}], lightCol[${NLIGHT}]; varying vec3 vLit;\n` + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+    sh.vertexShader = `uniform vec3 lightDir[${NLIGHT}], lightCol[${NLIGHT}]; uniform float small; varying vec3 vLit;\n` + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
       {
         vec3 n = normalize(mat3(modelMatrix) * normal);
         // the night from above, the lit court's blue from below
@@ -1326,6 +1332,9 @@ function buildBall(scene) {
         for (int i = 0; i < ${NLIGHT}; i++) vLit += lightCol[i] * max(dot(n, lightDir[i]) + 0.2, 0.0) / 1.2;
         float e = 1.0 - max(dot(n, normalize(cameraPosition - (modelMatrix * vec4(transformed, 1.0)).xyz)), 0.0);
         vLit *= 1.0 + 0.35 * e * e * e;
+        // (only a few pixels wide, a dark side just makes it half the size:
+        // far off it is bright all round, so it stays easy to follow)
+        vLit = mix(vLit, vec3(1.25), 0.8 * small);
       }`);
     sh.fragmentShader = 'varying vec3 vLit;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb *= vLit;');
   };
@@ -1371,7 +1380,10 @@ function buildBall(scene) {
       // sized on screen as in the flat view (render.js ballSize): nearly true
       // size in first person, twice life size in the chase view
       const sz = CT.ballSize(r, dist);
-      ball.scale.setScalar((sz.rad * dist) / f);
+      // (the real ball has no glow to find it by: a little bigger while small on screen)
+      const tiny = real ? 1 - THREE.MathUtils.smoothstep(sz.rad, 4, 12) : 0;
+      lit.small.value = tiny;
+      ball.scale.setScalar((sz.rad * dist) / f * (1 + 0.2 * tiny));
       glow.position.copy(ball.position);
       // the sprite is 1.5x as wide as the glow's radius (its texture fades early)
       glow.scale.setScalar(((sz.glow * dist) / f) * 1.5);
@@ -1398,7 +1410,7 @@ function buildBall(scene) {
         tpos[i * 6] = a.x + side.x * w; tpos[i * 6 + 1] = a.y + side.y * w; tpos[i * 6 + 2] = a.z + side.z * w;
         tpos[i * 6 + 3] = a.x - side.x * w; tpos[i * 6 + 4] = a.y - side.y * w; tpos[i * 6 + 5] = a.z - side.z * w;
         // (the real ball leaves a faint motion streak, the neon one a bright tail)
-        const c = (real ? fr * fr * (0.16 + 0.3 * heat) : fr * (0.45 + 0.4 * heat)) * (i < n ? 1 : 0);
+        const c = (real ? fr * fr * (0.26 + 0.3 * heat) : fr * (0.45 + 0.4 * heat)) * (i < n ? 1 : 0);
         // (hot: magenta-orange at the tail to the ball's yellow at its head)
         const tc = real ? [0.85, 0.9, 0.55] : heat > 0 ? [1, 0.35 + 0.65 * fr * fr, 0.55 * (1 - fr) + 0.29 * fr] : [0.89, 1.0, 0.29];
         for (const o of [0, 3]) { tcol[i * 6 + o] = tc[0] * c; tcol[i * 6 + o + 1] = tc[1] * c; tcol[i * 6 + o + 2] = tc[2] * c; }
@@ -1416,12 +1428,19 @@ function buildBall(scene) {
 // 3D) wet asphalt is darker and a little glossy,
 // and puddles are dark mirrors. What they mirror is traced in the shader,
 // not drawn twice: the baked city (by direction), the billboard and the
-// players (a ray to their flat cards), the ball (a ray to a sphere) and the
+// players (a ray to their flat cards; the 3D ones are drawn mirrored,
+// js/mirror3d.js), the ball (a ray to a sphere) and the
 // lamp lenses (a glossy highlight). Rain falls round the camera, and drops
 // ring the puddles.
 
 // where the puddles are: value noise over the baked ground, deep spots
 // above 0.5. Fewer and smaller on the court, so the ball stays easy to read.
+let deep = null;   // the same, kept to look up (puddleAt)
+// is there water at three.js's x, z (the shader's `pud`, but for the asphalt's own bumps)
+function puddleAt(x, z) {
+  const G = GROUND, i = Math.floor((x - G.x0) / (G.x1 - G.x0) * deep.W), j = Math.floor((G.y1 + z) / (G.y1 - G.y0) * deep.H);
+  return i >= 0 && j >= 0 && i < deep.W && j < deep.H && deep.v[j * deep.W + i] > 0.6;
+}
 function puddleTex(C) {
   const G = GROUND, W = 1024, H = Math.round(W * (G.y1 - G.y0) / (G.x1 - G.x0));
   let seed = 11;
@@ -1437,13 +1456,14 @@ function puddleTex(C) {
       v[y * W + x] += ((at(i, j) * (1 - tx) + at(i + 1, j) * tx) * (1 - ty) + (at(i, j + 1) * (1 - tx) + at(i + 1, j + 1) * tx) * ty - 0.5) * a;
     }
   }
+  deep = { W, H, v: new Float32Array(W * H) };
   const t = canvasTex(W, H, (g) => {
     const id = g.createImageData(W, H);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const gx = G.x0 + (x / W) * (G.x1 - G.x0), gy = G.y1 - (y / H) * (G.y1 - G.y0);
       // inside the court (and a little round it), shallower
       const cin = Math.max(0, 1 - Math.max(Math.abs(gx) - C.DW - 1, Math.abs(gy) - C.HL - 2, 0) / 2);
-      const d = v[y * W + x] * 1.6 + 0.5 - cin * 0.1;
+      const d = deep.v[y * W + x] = v[y * W + x] * 1.6 + 0.5 - cin * 0.1;
       const c = Math.max(0, Math.min(255, d * 255)), k = (y * W + x) * 4;
       id.data[k] = id.data[k + 1] = id.data[k + 2] = c; id.data[k + 3] = 255;
     }
@@ -1453,7 +1473,7 @@ function puddleTex(C) {
   return t;
 }
 
-function groundMaterial(ground, grain, LAMPS, wet) {
+function groundMaterial(ground, grain, LAMPS, wet, mirror) {
   const G = GROUND, C = CT.R2D.COURT;
   const lamps = LAMPS.map(([x, y]) => V(x * 0.75, y, 7.37));
   // the baked lamp colours: amber, and the pink and cyan paled half to white (scene.py)
@@ -1474,7 +1494,9 @@ function groundMaterial(ground, grain, LAMPS, wet) {
     const t = fileTex('models/rain/' + f).t;
     t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
     u[k] = { value: t };
-  } u.puddles = { value: puddleTex(CT.R2D.COURT) };
+  }
+  u.puddles = { value: puddleTex(CT.R2D.COURT) };
+  Object.assign(u, mirror);
   const m = new THREE.ShaderMaterial({
     uniforms: u, fog: true,
     defines: { WET: wet ? 1 : 0, DW: C.DW.toFixed(3), SW: C.SW.toFixed(3), HL: C.HL.toFixed(3), SL: C.SL.toFixed(3), NL: lamps.length, GX0: G.x0.toFixed(2), GW: (G.x1 - G.x0).toFixed(2), GY0: G.y0.toFixed(2), GH: (G.y1 - G.y0).toFixed(2),
@@ -1496,6 +1518,7 @@ function groundMaterial(ground, grain, LAMPS, wet) {
       uniform vec3 lampPos[NL]; uniform vec3 lampCol[NL];
       uniform float skyOn, boardOn; uniform mat4 boardInv; uniform vec2 boardSize;
       uniform mat4 cardInv[2]; uniform float cardOn[2];
+      uniform sampler2D mirror; uniform mat4 mirrorVP; uniform vec4 mirrorBox[2]; uniform vec2 mirrorFit[2]; uniform float mirrorOn;
       uniform vec4 ball; uniform float ballOn;
       varying vec2 vUv; varying vec3 vW;
       #include <fog_pars_fragment>
@@ -1561,6 +1584,19 @@ function groundMaterial(ground, grain, LAMPS, wet) {
         }
         if (WET > 0 && cardOn[0] > 0.5) { vec4 c = hitCard(cardInv[0], vW, rd, vec2(-CW * 0.5, -CDN), vec2(CW * 0.5, CUP), card0, lod * 0.5); env = mix(env, c.rgb, c.a); }
         if (WET > 0 && cardOn[1] > 0.5) { vec4 c = hitCard(cardInv[1], vW, rd, vec2(-CW * 0.5, -CDN), vec2(CW * 0.5, CUP), card1, lod * 0.5); env = mix(env, c.rgb, c.a); }
+        // the 3D players, drawn mirrored into a small picture (js/mirror3d.js);
+        // the drops' rings bend it
+        if (WET > 0 && mirrorOn > 0.5 && pud > 0.0) {
+          vec4 q = mirrorVP * vec4(vW + vec3(n.x, 0.0, n.z) * 1.5, 1.0);
+          for (int i = 0; i < 2; i++) {
+            vec2 c = (q.xy / q.w * 0.5 + 0.5 - mirrorBox[i].xy) / max(mirrorBox[i].zw, 1e-4);
+            if (min(c.x, c.y) > 0.01 && max(c.x, c.y) < 0.99) {
+              c *= mirrorFit[i];
+              vec4 p = textureLod(mirror, vec2((c.x + float(i)) * 0.5, c.y), 0.0);
+              env = env * (1.0 - min(p.a, 1.0)) + p.rgb;
+            }
+          }
+        }
         if (WET > 0 && ballOn > 0.5) {
           vec3 oc = vW - ball.xyz;
           float bb = dot(oc, rd), cc = dot(oc, oc) - ball.w * ball.w * mix(4.0, 1.0, pud);
