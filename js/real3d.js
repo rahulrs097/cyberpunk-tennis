@@ -43,7 +43,59 @@ export function lightFrame(cam, flash, height) {
   lampsAt.forEach((p, i) => U.rLamp.value[i].copy(p).applyMatrix4(cam.matrixWorldInverse));
   U.rUp.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
   U.rFlash.value = flash;
+  for (const n of nights) n.frame(cam);
 }
+
+// Night shade on a player: a dark side away from the nearest lamps, and his
+// own head and body in the way of their light.
+// - each lamp is weighed against the brightest one where he stands, so the
+//   far ones no longer fill in the side the near one leaves dark
+// - blocks: up to 3 balls, [bone, x, y, z, radius], that stand for his body;
+//   what lies behind one, seen from a lamp, gets little of that lamp
+// - the sky and the city light him less, least of all down by the ground
+const NB = 3, nights = new Set();
+const NIGHTS = [null, { gain: 1.18, weigh: 1.3, sky: 0.38, low: 0.3, dark: 0.92 }, { gain: 1.5, weigh: 2, sky: 0.24, low: 0.25, dark: 1 }];
+export class Night {
+  constructor(root) {
+    this.root = root;
+    this.blocks = [];
+    this.u = {
+      rLampC: { value: U.rLampC.value.map((c) => c.clone()) },
+      rBlock: { value: Array.from({ length: NB }, () => new THREE.Vector4(0, 0, 0, 0.01)) },
+      rNightK: { value: new THREE.Vector4(0, 1, 1, 0) },   // x: the eye's height
+    };
+    nights.add(this);
+  }
+  frame(cam) {
+    const p = this.root.position, NIGHT = NIGHTS[window.__night ?? 1], on = !!NIGHT;
+    const e = lampsAt.map((l) => 1 / ((l.x - p.x) ** 2 + (l.z - p.z) ** 2 + l.y * l.y + 4));
+    const lum = e.map((x, i) => x * (U.rLampC.value[i].r + U.rLampC.value[i].g + U.rLampC.value[i].b)), top = Math.max(...lum);
+    lum.forEach((x, i) => this.u.rLampC.value[i].copy(U.rLampC.value[i]).multiplyScalar(on ? NIGHT.gain * (x / top) ** NIGHT.weigh : 1));
+    this.u.rNightK.value.set(cam.position.y, on ? NIGHT.sky : 1, on ? NIGHT.low : 1, on ? NIGHT.dark : 0);
+    this.root.updateMatrixWorld();
+    const k = this.root.scale.x;
+    this.blocks.forEach(([bone, x, y, z, rad], i) => {
+      at3.set(x, y, z).applyMatrix4(bone.matrixWorld).applyMatrix4(cam.matrixWorldInverse);
+      this.u.rBlock.value[i].set(at3.x, at3.y, at3.z, rad * k);
+    });
+  }
+}
+const at3 = new THREE.Vector3();
+const NIGHT_F = `
+uniform vec4 rBlock[${NB}]; uniform vec4 rNightK;
+// how much of the light from direction l gets past his own body to here
+float rOpen(vec3 at, vec3 l) {
+  float o = 1.0;
+  for (int k = 0; k < ${NB}; k++) {
+    vec3 c = rBlock[k].xyz - at;
+    float t = dot(c, l), R = rBlock[k].w;
+    o *= 1.0 - rNightK.w * (1.0 - smoothstep(0.55 * R, 1.2 * R, length(c - l * t))) * smoothstep(0.1 * R, 0.9 * R, t);
+  }
+  return o;
+}
+// how much of the sky and city's light reaches this high above the ground
+vec3 rSky(vec3 at) { return mix(vec3(0.72, 0.88, 1.35), vec3(1.0), step(0.99, rNightK.y)) * rNightK.y * mix(rNightK.z, 1.0, smoothstep(0.0, 1.3, dot(at, rUp) + rNightK.x)); }
+`;
 
 const HEAD = `
 uniform vec3 rLamp[${NL}]; uniform vec3 rLampC[${NL}]; uniform vec3 rUp; uniform float rFlash; uniform vec3 rRim;
@@ -83,14 +135,14 @@ for (int i = 0; i < ${NL}; i++) {
   float d2 = dot(l, l);
   directLight.direction = l / sqrt(d2);
   // (the heads shine down in a wide cone)
-  directLight.color = rLampC[i] / (d2 + 4.0) * smoothstep(0.1, 0.55, dot(directLight.direction, rUp));
+  directLight.color = rLampC[i] / (d2 + 4.0) * smoothstep(0.1, 0.55, dot(directLight.direction, rUp)) * OPEN(geometryPosition, directLight.direction);
   directLight.visible = true;
   RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
 }
 {
-  reflectedLight.indirectDiffuse += rNight(geometryNormal, 0.9) * 1.1 * material.diffuseColor;
+  reflectedLight.indirectDiffuse += rNight(geometryNormal, 0.9) * 1.1 * SKY(geometryPosition) * material.diffuseColor;
   vec3 sp = EnvironmentBRDF(geometryNormal, geometryViewDir, material.specularColor, material.specularF90, material.roughness);
-  reflectedLight.indirectSpecular += rNight(reflect(-geometryViewDir, geometryNormal), material.roughness) * 1.9 * sp;
+  reflectedLight.indirectSpecular += rNight(reflect(-geometryViewDir, geometryNormal), material.roughness) * 1.9 * SKY(geometryPosition) * sp;
 }
 `;
 // The light models' cheaper way (Smooth and Balanced): the lamps are summed
@@ -105,7 +157,7 @@ const SOFT_V = `
     vec3 l = rLamp[i] - mvPosition.xyz;
     float d2 = dot(l, l);
     l /= sqrt(d2);
-    vec3 c = rLampC[i] / (d2 + 4.0) * smoothstep(0.1, 0.55, dot(l, rUp));
+    vec3 c = rLampC[i] / (d2 + 4.0) * smoothstep(0.1, 0.55, dot(l, rUp)) * OPEN(mvPosition.xyz, l);
     vLit += c * max(dot(n, l), 0.0);
     vSum += c;
     vFrom += l * (c.r + c.g + c.b);
@@ -117,9 +169,9 @@ const SOFT = `
   float r = max(surf.x, 0.06), a2 = min(r * r * r * r + 2.0 * rTurn(normal), 1.0), nh = max(dot(normal, h), 0.0), lh = max(dot(l, h), 0.1), d = nh * nh * (a2 - 1.0) + 1.0;
   vec3 dif = diffuseColor.rgb * (1.0 - surf.y), f0 = mix(vec3(0.04), diffuseColor.rgb, surf.y);
   float nv = 1.0 - rFacing(normal, vViewPosition), nv2 = nv * nv;
-  reflectedLight.directDiffuse += dif * (vLit * RECIPROCAL_PI + rNight(normal, 0.9) * 1.1)
+  reflectedLight.directDiffuse += dif * (vLit * RECIPROCAL_PI + rNight(normal, 0.9) * 1.1 * SKY(-vViewPosition))
     + f0 * vSum * max(dot(normal, l), 0.0) * a2 / (PI * d * d * 4.0 * lh * lh * (r + 0.5))
-    + (f0 + max(vec3(1.0 - r) - f0, 0.0) * nv2 * nv2 * nv) * rNight(reflect(-v, normal), r) * 1.9 * (1.0 - 0.45 * r);
+    + (f0 + max(vec3(1.0 - r) - f0, 0.0) * nv2 * nv2 * nv) * rNight(reflect(-v, normal), r) * 1.9 * SKY(-vViewPosition) * (1.0 - 0.45 * r);
 }
 `;
 // Fine grain (warts, pores) tiled over a body from three sides, by where
@@ -152,20 +204,21 @@ const GRAIN_N = `
 // grain: { map, size (tiles across the resting shape), bump (m) }
 // round: how round its outline mostly is (m)
 // light: the cheaper lighting (SOFT)
-export function litMat(params, { rim = 0x000000, rimK = 0, grain = null, round = 0.1, light = false } = {}) {
+export function litMat(params, { rim = 0x000000, rimK = 0, grain = null, round = 0.1, light = false, night = null } = {}) {
+  const shade = night ? NIGHT_F + '#define OPEN(p, l) rOpen(p, l)\n#define SKY(p) rSky(p)\n' : '#define OPEN(p, l) 1.0\n#define SKY(p) 1.0\n';
   const { roughness = 1, metalness = 0, ...rest } = params;
   const m = light ? new THREE.MeshLambertMaterial(rest) : new THREE.MeshStandardMaterial(params);
   const c = new THREE.Color(rim).multiplyScalar(rimK);
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, U, { rRim: { value: c } });
+    Object.assign(s.uniforms, U, { rRim: { value: c } }, night && night.u);
     if (light) {
       s.uniforms.rSurf = { value: new THREE.Vector2(roughness, metalness) };
-      s.vertexShader = `uniform vec3 rLamp[${NL}]; uniform vec3 rLampC[${NL}]; uniform vec3 rUp; varying vec3 vLit, vSum, vFrom;\n` + s.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>' + SOFT_V);
+      s.vertexShader = `uniform vec3 rLamp[${NL}]; uniform vec3 rLampC[${NL}]; uniform vec3 rUp; varying vec3 vLit, vSum, vFrom;\n` + shade + s.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>' + SOFT_V);
       s.fragmentShader = 'varying vec3 vLit, vSum, vFrom; uniform vec2 rSurf; vec2 surf;\n' + s.fragmentShader
         .replace('#include <color_fragment>', 'surf = rSurf;\n#include <color_fragment>')
         .replace('#include <lights_fragment_begin>', SOFT).replace('#include <lights_fragment_maps>', '').replace('#include <lights_fragment_end>', '');
     }
-    s.fragmentShader = HEAD + CALM(round) + s.fragmentShader
+    s.fragmentShader = HEAD + shade + CALM(round) + s.fragmentShader
       .replace('#include <lights_fragment_begin>', LIGHT)
       .replace('#include <opaque_fragment>', 'float fr = 1.0 - rFacing(normal, vViewPosition);\noutgoingLight = rCap(outgoingLight + rRim * fr * fr * fr);\n#include <opaque_fragment>');
     if (!grain) return;
@@ -175,7 +228,7 @@ export function litMat(params, { rim = 0x000000, rimK = 0, grain = null, round =
       .replace('#include <color_fragment>', '#include <color_fragment>\nfloat gr = grainAt();\ndiffuseColor.rgb *= 0.72 + 0.5 * gr;')
       .replace('#include <normal_fragment_maps>', light ? '' : GRAIN_N);
   };
-  m.customProgramCacheKey = () => 'real3d' + (grain ? '-grain' : '') + (light ? '-light' : '');
+  m.customProgramCacheKey = () => 'real3d' + (grain ? '-grain' : '') + (light ? '-light' : '') + (night ? '-night' : '');
   return m;
 }
 

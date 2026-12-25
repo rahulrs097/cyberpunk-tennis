@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { glowMat, litMat, thicken } from './real3d.js';
+import { glowMat, litMat, Night, thicken } from './real3d.js';
 import { OctopusRig, PhilosopherRig, clamp01, joint3, set } from './rig3d.js';
 
 const DIR = 'models/players/';
@@ -98,14 +98,14 @@ function stringsTex() {
   t.generateMipmaps = true; t.needsUpdate = true;
   return t;
 }
-function buildRacket(glow, light) {
+function buildRacket(glow, light, night) {
   const g = new THREE.Group(), c = new THREE.Color(glow);
-  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.017, 0.3, 8), litMat({ color: 0x15121c, roughness: 0.8 }, { light }));
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.017, 0.3, 8), litMat({ color: 0x15121c, roughness: 0.8 }, { light, night }));
   handle.position.y = 0.09;
   // the frame (throat and head) as one mesh
   const bar = (s) => new THREE.CylinderGeometry(0.009, 0.011, 0.16, 6).rotateZ(s * 0.32).translate(s * -0.04, 0.3, 0);
   const frame = new THREE.Mesh(mergeGeometries([bar(1), bar(-1), new THREE.TorusGeometry(0.135, 0.011, 6, 32).scale(0.95, 1.25, 1).translate(0, 0.53, 0)]),
-    litMat({ color: c.clone().multiplyScalar(0.7), emissive: c.clone().multiplyScalar(0.1), roughness: 0.28, metalness: 0.35 }, { light }));
+    litMat({ color: c.clone().multiplyScalar(0.7), emissive: c.clone().multiplyScalar(0.1), roughness: 0.28, metalness: 0.35 }, { light, night }));
   handle.userData.casts = frame.userData.casts = true;   // (js/real3d.js LampShadows)
   const strings = new THREE.Mesh(new THREE.CircleGeometry(0.13, 24), new THREE.MeshBasicMaterial({
     map: stringsTex(), color: c, transparent: true, opacity: 0.55, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, toneMapped: false,
@@ -125,17 +125,18 @@ const UARM = 0.3, FARM = 0.29;
 const SKIRT = [['skFL', 1, 1], ['skFR', 0, 1], ['skSL', 1, 0], ['skSR', 0, 0], ['skBL', 1, -1], ['skBR', 0, -1]];
 
 function buildPhilosopher(kit, colors, light) {
-  const root = new THREE.Group(), { tex } = kit;
+  const root = new THREE.Group(), night = new Night(root), { tex } = kit;
   const { bone, at } = assemble(kit, root, {
-    skin: litMat({ map: tex.skin, vertexColors: true, roughness: 0.56 }, { light }),
-    cloth: litMat({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide }, { light }),
-    hair: litMat({ map: tex.hair, vertexColors: true, roughness: 0.45 }, { light }),
-    metal: litMat({ vertexColors: true, roughness: 0.3, metalness: 1 }, { light }),
+    skin: litMat({ map: tex.skin, vertexColors: true, roughness: 0.56 }, { light, night }),
+    cloth: litMat({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide }, { light, night }),
+    hair: litMat({ map: tex.hair, vertexColors: true, roughness: 0.45 }, { light, night }),
+    metal: litMat({ vertexColors: true, roughness: 0.3, metalness: 1 }, { light, night }),
     glow: glowMat(kit.inverses[0].elements[0], { color: new THREE.Color(1.5, 1.5, 1.5) }),
     cast: new THREE.MeshBasicMaterial(),
   });
-  const racket = buildRacket(colors.glow, light);
+  const racket = buildRacket(colors.glow, light, night);
   root.add(racket);
+  night.blocks = [[bone.head, 0, 0.07, 0, 0.14], [bone.chest, 0, 0.17, 0.02, 0.2], [bone.pelvis, 0, 0, 0, 0.19]];
   const rig = new PhilosopherRig(root, at.armAL.x, at.armAL.y - at.pelvis.y, at.armAL.z);
 
   const from = (a, b) => V3().subVectors(at[b], at[a]);
@@ -308,21 +309,22 @@ function lay(P, bones, rest, under, q) {
 }
 
 function buildOctopus(kit, colors, light) {
-  const root = new THREE.Group();
+  const root = new THREE.Group(), night = new Night(root);
   const glow = glowMat(kit.inverses[0].elements[0]);
   const { bone, at } = assemble(kit, root, {
     // (the file's shape is scaled to fit -1..1: its first bone knows by how much)
-    skin: litMat({ vertexColors: true, roughness: 0.27 }, { rim: colors.glow, rimK: 0.12, grain: { map: kit.tex.grain, size: kit.inverses[0].elements[0] / 0.27, bump: 0.003 }, light }),
-    glass: litMat({ vertexColors: true, color: 0x1c1828, roughness: 0.07, metalness: 0.75 }, { light }),
+    skin: litMat({ vertexColors: true, roughness: 0.27 }, { rim: colors.glow, rimK: 0.12, grain: { map: kit.tex.grain, size: kit.inverses[0].elements[0] / 0.27, bump: 0.003 }, light, night }),
+    glass: litMat({ vertexColors: true, color: 0x1c1828, roughness: 0.07, metalness: 0.75 }, { light, night }),
     glow,
     cast: new THREE.MeshBasicMaterial(),
   });
-  const racket = buildRacket(colors.glow, light);
+  const racket = buildRacket(colors.glow, light, night);
   root.add(racket);
   const eyes = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(colors.accent).multiplyScalar(2.2), toneMapped: false }), 2);
   eyes.frustumCulled = false;
   bone.head.add(eyes);
 
+  night.blocks = [[bone.bag, 0, 0, 0, 0.29], [bone.head, 0, 0.12, 0, 0.21]];
   const rig = new OctopusRig(root), under = V3(), q = Q(), v = V3(), w = V3(), m4 = new THREE.Matrix4();
   const limb = (c, n, src, R) => {
     const l = { src, R, bones: [], P: [], rest: [] };
