@@ -1380,10 +1380,10 @@ function buildBall(scene) {
       // sized on screen as in the flat view (render.js ballSize): nearly true
       // size in first person, twice life size in the chase view
       const sz = CT.ballSize(r, dist);
-      // (the real ball has no glow to find it by: a little bigger while small on screen)
-      const tiny = real ? 1 - THREE.MathUtils.smoothstep(sz.rad, 4, 12) : 0;
-      lit.small.value = tiny;
-      ball.scale.setScalar((sz.rad * dist) / f * (1 + 0.2 * tiny));
+      // (the real ball has no glow to find it by, so it is brighter while small on
+      // screen; not bigger: Rahul found that too big)
+      lit.small.value = 1 - THREE.MathUtils.smoothstep(sz.rad, 4, 12);
+      ball.scale.setScalar((sz.rad * dist) / f);
       glow.position.copy(ball.position);
       // the sprite is 1.5x as wide as the glow's radius (its texture fades early)
       glow.scale.setScalar(((sz.glow * dist) / f) * 1.5);
