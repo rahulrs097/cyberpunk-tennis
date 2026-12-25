@@ -230,7 +230,7 @@
   body.noboard .board, body.noboard #camBtn { display: none !important; }
   body.noboard #pauseBtn { margin-left: auto; }
   /* while the 3D rooftop loads the match waits, so no "Tap to toss" yet */
-  body.loading3d #foot, body.loading3d #ghost, body.loading3d #msg { display: none !important; }
+  body.loading3d #foot, body.loading3d #ghost, body.loading3d #msg, body.loading3d .hud-btn { display: none !important; }
   /* the first visit's one point: no scoreboard */
   body.demo #hud .board, body.demo #hud .board * { visibility: hidden !important; }
   .opts-sub { display: contents; }
@@ -373,7 +373,7 @@
   #pauseNote { order: 3; }
   #pauseMenu .pbox { order: 4; }
   #pauseMenu .btns { order: 6; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  #pauseMenu .btns .primary { grid-column: 1 / -1; }
+  #pauseMenu .btns .primary, #pauseMenu .btns .wide { grid-column: 1 / -1; }
   #pauseMenu .btns .btn { min-height: 46px; padding-top: 6px; padding-bottom: 6px; }
   /* the tabs: the open one has no bottom edge, so it runs into its page;
      the other sits behind, dimmer, on the page's top line */

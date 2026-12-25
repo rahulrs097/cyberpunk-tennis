@@ -2524,6 +2524,9 @@
       $('quit').firstChild.textContent = tut && tut.practice ? 'Quit practice' : tut ? 'Quit tutorial' : net ? 'Leave match' : 'Quit to menu';
       $('quitNote').textContent = tut ? '' : net ? 'This ends the match for both of you' : canSave ? 'This match is saved' : '';
     }
+    // two buttons share a row: one left on its own takes the whole row
+    const pair = [...document.querySelectorAll('#pauseMenu .btns .btn:not(.primary)')].filter((b) => !b.hidden);
+    pair.forEach((b, i) => b.classList.toggle('wide', i === pair.length - 1 && pair.length % 2 === 1));
     $('pauseMenu').hidden = !v;
     holdRec(v);
     updateRecUi();
