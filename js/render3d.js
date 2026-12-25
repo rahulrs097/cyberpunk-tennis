@@ -15,7 +15,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { buildPerson, loadPeople, personReady } from './people3d.js';
 import { buildRealCars, carFrame, carsReady, loadRealCars } from './cars3d.js';
-import { LampShadows, lightFrame, setLamps } from './real3d.js';
+import { CONE, lampPower, LampShadows, lightAt, lightFrame, NLIGHT, setLamps } from './real3d.js';
 import { Picture } from './glow3d.js';
 
 const CT = window.CT;
@@ -166,7 +166,7 @@ export function create3d(r, R) {
   function parkCars(wet, light) {   // (after lightFrame: it needs the camera's matrices)
     if (!baked) return;
     if (!carsReady(light)) loadRealCars(light);
-    if (!realCars && carsReady(light)) scene.add(realCars = buildRealCars(openCars(R), V, hash, light));
+    if (!realCars && carsReady(light)) scene.add(realCars = buildRealCars(openCars(R), parkedCars(R), V, hash, light));
     if (!realCars) return;
     carFrame(skyTex, wet ? 1 : 0);
     realCars.userData.place(cam, light);
@@ -750,7 +750,7 @@ async function loadCars(scene, R, small) {
   const m = new THREE.MeshBasicMaterial({ map });
   m.userData.wet = wet;
   const lamps = R.LAMPS.map(([x, y]) => V(x * 0.75, y, 7.37));
-  const cols = R.LAMPS.map(([, , c]) => new THREE.Color(c));
+  const cols = R.LAMPS.map(([, , c]) => new THREE.Color(c).multiplyScalar(lampPower(c)));
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { norMap: { value: nor }, lampPos: { value: lamps }, lampCol: { value: cols }, wet, camPos2: { value: new THREE.Vector3() } });
     m.userData.cam = sh.uniforms.camPos2;
@@ -777,11 +777,11 @@ async function loadCars(scene, R, small) {
       vec3 v = normalize(camPos2 - vWP);
       vec3 alb = diffuseColor.rgb * mix(1.0, 0.6, wet);
       // night sky and the glow of the city from above, the dark deck from below
-      vec3 lit = mix(vec3(0.03, 0.025, 0.05), vec3(0.10, 0.09, 0.16), n.y * 0.5 + 0.5);
+      vec3 lit = mix(vec3(0.03, 0.025, 0.04), vec3(0.3, 0.29, 0.42), n.y * 0.5 + 0.5);
       vec3 spec = vec3(0.0);
       for (int i = 0; i < ${lamps.length}; i++) {
         vec3 L = lampPos[i] - vWP; float d2 = dot(L, L); L *= inversesqrt(d2);
-        vec3 c = lampCol[i] * (60.0 / (d2 + 6.0));
+        vec3 c = lampCol[i] * (60.0 / (d2 + 6.0)) * smoothstep(${CONE[0]}, ${CONE[1]}, L.y);
         lit += c * max(dot(n, L), 0.0);
         // a wet tarp catches the lamps
         spec += c * pow(max(dot(n, normalize(L + v)), 0.0), mix(12.0, 60.0, wet)) * mix(0.04, 0.5, wet);
@@ -1281,9 +1281,9 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
 const TRAIL_MAX = 40;
 const UP3 = new THREE.Vector3(0, 1, 0);
 // Settings' Ball: Neon (glowing, with a bright tail) or Real (r.realBall):
-// optic-yellow felt with its white seam, lit from the lamps above (dark
-// underneath), turning with its spin, no glow, only a faint motion streak
-// so it still reads at pace (the flat view's is render.js drawRealBall).
+// optic-yellow felt with its white seam, lit from where the lamps are as it
+// flies under them, turning with its spin, no glow, only a faint motion
+// streak so it still reads at pace (the flat view's is render.js drawRealBall).
 function feltTex() {
   const W = 256, H = 128;
   let seed = 11;
@@ -1309,14 +1309,21 @@ function feltTex() {
 }
 
 function buildBall(scene) {
-  const felt = new THREE.MeshBasicMaterial({ map: feltTex() });
+  const felt = new THREE.MeshBasicMaterial({ map: feltTex() }), lit = { dir: { value: Array.from({ length: NLIGHT }, () => new THREE.Vector3(0, 1, 0)) }, col: { value: Array.from({ length: NLIGHT }, () => new THREE.Color(0)) } };
   felt.onBeforeCompile = (sh) => {
-    sh.vertexShader = 'varying vec3 vWN;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vWN = normalize(mat3(modelMatrix) * normal);');
-    sh.fragmentShader = 'varying vec3 vWN;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-      // lit from the lamps overhead, a little from the city behind; dark underneath
-      vec3 n = normalize(vWN);
-      float lit = 0.22 + 0.95 * max(dot(n, normalize(vec3(0.25, 1.0, 0.35))), 0.0) + 0.15 * max(-n.z, 0.0);
-      diffuseColor.rgb *= lit;`);
+    sh.uniforms.lightDir = lit.dir; sh.uniforms.lightCol = lit.col;
+    sh.vertexShader = 'varying vec3 vWN, vWP;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vWN = normalize(mat3(modelMatrix) * normal); vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = `uniform vec3 lightDir[${NLIGHT}], lightCol[${NLIGHT}]; varying vec3 vWN, vWP;\n` + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      {
+        vec3 n = normalize(vWN);
+        // the night from above, the lit court's blue from below
+        vec3 l = mix(vec3(0.17, 0.18, 0.22), vec3(0.08, 0.08, 0.13), n.y * 0.5 + 0.5);
+        // (felt: the light creeps a little way round into the dark side, and
+        // its fuzz catches some at the edge)
+        for (int i = 0; i < ${NLIGHT}; i++) l += lightCol[i] * max(dot(n, lightDir[i]) + 0.2, 0.0) / 1.2;
+        float e = 1.0 - max(dot(n, normalize(cameraPosition - vWP)), 0.0);
+        diffuseColor.rgb *= l * (1.0 + 0.35 * e * e * e);
+      }`);
   };
   const neon = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.95, 1.15, 0.3) });
   const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), neon);
@@ -1348,6 +1355,7 @@ function buildBall(scene) {
       cp.copy(cam.position);
       const was = ball.position.clone();
       ball.position.copy(V(b.pos.x, b.pos.y, b.pos.z));
+      if (real) lightAt(ball.position, lit.dir.value, lit.col.value);
       // turn with its travel, as if rolling forward (topspin), so the seam moves
       d.copy(ball.position).sub(was);
       const moved = d.length();

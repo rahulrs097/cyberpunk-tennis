@@ -23,6 +23,12 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.9.0 - 2026-12-25
+
+- Players, cars and the real ball are lit by the court's own lamps in the 3D themes.
+- Cars parked away from the lamps now sit in the dark.
+- Players' heads and bodies shade the rest of them.
+
 ## 1.8.1 - 2026-12-24
 
 - Smoother storms in Rain 3D, above all at the first lightning strike.
