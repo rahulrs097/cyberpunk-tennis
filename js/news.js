@@ -10,7 +10,7 @@
       "notes": [
         "Players, cars and the real ball are lit by the court's own lamps in the 3D themes, and Concrete 3D has a softer night.",
         "Players are reflected in Rain 3D's puddles, at Balanced graphics and up.",
-        "The real ball is brighter and easier to follow in the 3D themes.",
+        "The real ball is a more natural felt yellow in the 3D themes.",
         "Rain 3D's rain sound is steadier in Firefox on Android."
       ]
     },

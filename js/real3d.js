@@ -66,7 +66,7 @@ export function lightAt(at, dir, col) {
   }
   for (const c of col) c.multiplyScalar(BALL / sum);
 }
-const BALL = 1.25;
+const BALL = 0.94;
 
 // once a frame, before drawing; flash: how bright the lightning is (0..1)
 // height: the picture's, in pixels; wet: is it the rain theme

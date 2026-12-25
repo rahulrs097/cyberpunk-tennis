@@ -1297,7 +1297,7 @@ function feltTex() {
   let seed = 11;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   return canvasTex(W, H, (g) => {
-    g.fillStyle = '#c8dc32'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#cfd534'; g.fillRect(0, 0, W, H);
     // fuzz: little light and dark flecks
     for (let i = 0; i < 2600; i++) {
       const l = rnd();
@@ -1326,15 +1326,16 @@ function buildBall(scene) {
       {
         vec3 n = normalize(mat3(modelMatrix) * normal);
         // the night from above, the lit court's blue from below
-        vLit = mix(vec3(0.17, 0.18, 0.22), vec3(0.08, 0.08, 0.13), n.y * 0.5 + 0.5);
+        vLit = mix(vec3(0.13, 0.135, 0.165), vec3(0.06, 0.06, 0.1), n.y * 0.5 + 0.5);
         // (felt: the light creeps a little way round into the dark side, and
         // its fuzz catches some at the edge)
         for (int i = 0; i < ${NLIGHT}; i++) vLit += lightCol[i] * max(dot(n, lightDir[i]) + 0.2, 0.0) / 1.2;
         float e = 1.0 - max(dot(n, normalize(cameraPosition - (modelMatrix * vec4(transformed, 1.0)).xyz)), 0.0);
         vLit *= 1.0 + 0.35 * e * e * e;
         // (only a few pixels wide, a dark side just makes it half the size:
-        // far off it is bright all round, so it stays easy to follow)
-        vLit = mix(vLit, vec3(1.25), 0.8 * small);
+        // far off its shading is softer, so it stays easy to follow. Not
+        // brighter than this: Rahul found it the same as the neon ball)
+        vLit = mix(vLit, vec3(0.7), 0.55 * small);
       }`);
     sh.fragmentShader = 'varying vec3 vLit;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb *= vLit;');
   };
@@ -1380,8 +1381,8 @@ function buildBall(scene) {
       // sized on screen as in the flat view (render.js ballSize): nearly true
       // size in first person, twice life size in the chase view
       const sz = CT.ballSize(r, dist);
-      // (the real ball has no glow to find it by, so it is brighter while small on
-      // screen; not bigger: Rahul found that too big)
+      // (the real ball has no glow to find it by, so its dark side is lighter while
+      // it is small on screen; not bigger: Rahul found that too big)
       lit.small.value = 1 - THREE.MathUtils.smoothstep(sz.rad, 4, 12);
       ball.scale.setScalar((sz.rad * dist) / f);
       glow.position.copy(ball.position);
@@ -1410,9 +1411,9 @@ function buildBall(scene) {
         tpos[i * 6] = a.x + side.x * w; tpos[i * 6 + 1] = a.y + side.y * w; tpos[i * 6 + 2] = a.z + side.z * w;
         tpos[i * 6 + 3] = a.x - side.x * w; tpos[i * 6 + 4] = a.y - side.y * w; tpos[i * 6 + 5] = a.z - side.z * w;
         // (the real ball leaves a faint motion streak, the neon one a bright tail)
-        const c = (real ? fr * fr * (0.26 + 0.3 * heat) : fr * (0.45 + 0.4 * heat)) * (i < n ? 1 : 0);
+        const c = (real ? fr * fr * (0.2 + 0.3 * heat) : fr * (0.45 + 0.4 * heat)) * (i < n ? 1 : 0);
         // (hot: magenta-orange at the tail to the ball's yellow at its head)
-        const tc = real ? [0.85, 0.9, 0.55] : heat > 0 ? [1, 0.35 + 0.65 * fr * fr, 0.55 * (1 - fr) + 0.29 * fr] : [0.89, 1.0, 0.29];
+        const tc = real ? [0.88, 0.88, 0.5] : heat > 0 ? [1, 0.35 + 0.65 * fr * fr, 0.55 * (1 - fr) + 0.29 * fr] : [0.89, 1.0, 0.29];
         for (const o of [0, 3]) { tcol[i * 6 + o] = tc[0] * c; tcol[i * 6 + o + 1] = tc[1] * c; tcol[i * 6 + o + 2] = tc[2] * c; }
       }
       tg.attributes.position.needsUpdate = true;
