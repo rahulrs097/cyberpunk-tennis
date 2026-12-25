@@ -2,8 +2,16 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.9.0";
+  CT.VERSION = "1.9.2";
   CT.NEWS = [
+    {
+      "v": "1.9.2",
+      "date": "2026-12-25",
+      "notes": [
+        "Settings no longer scrolls sideways on narrow phones.",
+        "The update notice on the menu is one line, so the menu fits the screen."
+      ]
+    },
     {
       "v": "1.9.0",
       "date": "2026-12-25",

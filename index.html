@@ -258,6 +258,9 @@
   /* centred with auto margins, not align-items: a sheet taller than the
      screen then starts at the top and scrolls, instead of losing its top */
   .sheet { width: 100%; max-width: 440px; display: grid; gap: 16px; margin: auto; }
+  /* (a row may squeeze rather than push the screen wider than the phone:
+     on some phones Settings scrolled sideways) */
+  .sheet > * { min-width: 0; }
   /* screens opened over the menu hide it, so its buttons don't show through */
   #help, #trophies, #settings, #practice { background: rgba(5, 4, 12, 0.94); }
   /* the end screen sits low and clear of the sky, so the billboard (and the
@@ -490,8 +493,8 @@
   .srow.choice .seg { display: none; }
   .srow.choice.na { opacity: 0.45; cursor: default; }
   .pickval { display: flex; align-items: center; }
-  .pickval b { min-width: 104px; text-align: center; color: var(--gold); font-weight: 600; letter-spacing: 0.06em; }
-  .pickval button { width: 40px; height: 40px; border: 0; background: transparent; color: var(--cyan); font: 600 24px var(--ui); line-height: 1; padding: 0; }
+  .pickval b { min-width: 96px; text-align: center; color: var(--gold); font-weight: 600; letter-spacing: 0.06em; }
+  .pickval button { width: 36px; height: 40px; border: 0; background: transparent; color: var(--cyan); font: 600 24px var(--ui); line-height: 1; padding: 0; }
   .acts { display: flex; gap: 6px; }
   .acts button { min-height: 38px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: 600 12px var(--ui); letter-spacing: 0.04em; text-transform: uppercase; }
   .srow.profile-row { border-bottom-width: 0; }
@@ -506,10 +509,12 @@
   .news h3 { margin: 0 0 6px; display: flex; justify-content: space-between; gap: 8px; font: 700 14px var(--display); letter-spacing: 0.05em; color: var(--cyan); }
   .news h3 small { font: 400 12px var(--ui); letter-spacing: 0.02em; color: var(--muted); }
   .news ul { margin: 0; padding-left: 18px; display: grid; gap: 5px; font-size: 13px; line-height: 1.4; }
-  .news-note { display: grid; gap: 2px; text-align: left; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--ball);
+  /* one line, so it doesn't push the menu past the screen: the version,
+     the first change cut short, and the link */
+  .news-note { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; column-gap: 10px; text-align: left; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--ball);
     background: rgba(228, 255, 74, 0.07); color: var(--ink); font-family: var(--ui); }
   .news-note b { font: 700 12px var(--ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ball); }
-  .news-note span { font-size: 13px; line-height: 1.35; }
+  .news-note > span { font-size: 13px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .news-note em { font-style: normal; font: 600 11px var(--ui); letter-spacing: 0.12em; text-transform: uppercase; color: var(--cyan); }
   .news-note[hidden] { display: none; }
   .srow.link { text-decoration: none; padding-right: 20px; }
@@ -538,6 +543,14 @@
   .seg.toggles.list button.by-auto:disabled { opacity: 0.75; }
   .seg.toggles.list button.by-auto[aria-pressed="true"]::after { content: 'Auto: on'; }
   .seg.toggles.list button.by-auto[aria-pressed="false"]::after { content: 'Auto: off'; }
+  /* a narrow screen (or big system text): smaller type, so the label and
+     the value both fit on the line */
+  @media (max-width: 400px) {
+    .srow, .seg.toggles.list button { font-size: 13px; letter-spacing: 0.03em; }
+    .srow small, .seg.toggles.list button small { font-size: 11px; }
+    .pickval b { min-width: 84px; font-size: 13px; letter-spacing: 0.03em; }
+    .pickval button { width: 32px; }
+  }
   .seg.tabs button { min-height: 44px; font-size: 12px; letter-spacing: 0.02em; padding: 0 2px; min-width: 0; }
   /* five graphics levels: each button only as wide as its word */
   .seg.tabs.gfx { gap: 5px; }
@@ -595,7 +608,13 @@
   #end.lost .title b { color: var(--pink); text-shadow: 0 0 20px rgba(255,63,180,0.6); }
   #end.lost .end-score { color: var(--ink); }
 
+  /* shorter screens (and the notice after an update) take the portraits down first */
+  @media (max-height: 780px) {
+    .pick .portrait { height: 100px; }
+    #menu:has(#newsNote:not([hidden])) .pick .portrait { height: 76px; }
+  }
   @media (max-height: 700px) {
+    #menu:has(#newsNote:not([hidden])) .pick .portrait { height: 64px; }
     #menu .sheet { gap: 9px; }
     .panel { padding: 9px; gap: 8px; }
     .tile { min-height: 60px; }
@@ -636,7 +655,7 @@
     <div class="title"><span>Cyberpunk</span> <b>Tennis</b></div>
     <p class="note" id="menuNote" role="alert" hidden></p>
     <!-- after an update, until it's opened or a match is played -->
-    <button class="news-note" id="newsNote" hidden><b>New in <span id="newsNoteV"></span></b><span id="newsNoteText"></span><em>See what's new</em></button>
+    <button class="news-note" id="newsNote" hidden><b>New in <span id="newsNoteV"></span></b><span id="newsNoteText"></span><em>What's new ›</em></button>
     <!-- until the tutorial is done or a match has been played -->
     <button class="start" id="tutBtn" hidden><i class="ico" aria-hidden="true">↑</i><div><b>Learn the swipe</b><span>11 short drills, a few minutes</span></div><em>Start here</em></button>
     <!-- you, and the court: small, a tap to switch -->
@@ -777,7 +796,7 @@
 
       <div class="shead">About</div>
       <!-- the game's version: tools/bump.js changes it (tests/version.test.js checks it matches package.json) -->
-      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.9.0</span></small></span></button>
+      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.9.2</span></small></span></button>
       <a class="srow link" href="privacy.html"><span>Privacy policy</span></a>
     </div>
     <button class="btn primary" id="settingsClose">Done</button>
