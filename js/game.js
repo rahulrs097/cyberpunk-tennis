@@ -544,8 +544,12 @@
     else if (pos.z >= POWER_Z && !input.roll) kind = 'power';
     else kind = 'ground';
 
-    // a smash swiped down aims the way it was swiped, not mirrored like a slice
+    // a smash swiped down aims the way it was swiped, not mirrored like a
+    // slice. So does a serve: it's an overhead swing too, so a serve swiped
+    // down-right goes right (still as a slice serve). Only its aim: a serve
+    // aims at the box, not at a spot on the court.
     if (kind === 'overhead' && input.smash) input = { ...input, ...input.smash };
+    if (kind === 'serve' && input.smash && Number.isFinite(input.smash.aim)) input = { ...input, aim: input.smash.aim };
     const isLob = !!input.lob && kind !== 'serve' && kind !== 'overhead';
     // (the lob's extra forgiveness is for lobbing over someone at the net,
     // and for learning it in the tutorial, not for looping every ball high

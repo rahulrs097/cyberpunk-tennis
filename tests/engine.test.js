@@ -1883,3 +1883,23 @@ test('a dead ball stops bouncing and rolls (no endless bounce sounds)', () => {
   assert.equal(b.pos.z, CT.PHYS.R);
   assert.equal(b.vel.z, 0);
 });
+
+test('a serve swiped down goes the way it was swiped, as a slice serve', () => {
+  const CT = loadEngine(5);
+  // the same diagonal swiped up-right and down-right (screen y grows down)
+  const path = (dy) => [0, 1, 2, 3, 4].map((i) => ({ x: i * 40, y: i * dy, t: i * 30 }));
+  const serve = (dy) => {
+    const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', control: ['human', 'cpu'], firstServer: 0, ...levelOpts(CT, 'club') });
+    while (g.phase !== 'preServe') CT.updateGame(g, 1 / 60);
+    CT.requestToss(g, 0);
+    while (g.ball.vel.z > 0) CT.updateGame(g, 1 / 240);
+    const input = CT.Input.swipeToInput(path(dy), 400);
+    return { shot: CT._computeShot(g, g.players[0], input, 0), input };
+  };
+  const up = serve(-60), down = serve(60);
+  assert.ok(down.input.aim < 0, 'a down-right swipe is still mirrored for a slice');
+  const sideways = (s) => s.vel.x * Math.sign(s.vel.y);  // + = towards the server's right
+  assert.ok(Math.abs(sideways(down.shot) - sideways(up.shot)) < 0.5,
+    `down-right ${sideways(down.shot).toFixed(2)} vs up-right ${sideways(up.shot).toFixed(2)}`);
+  assert.ok(down.shot.spin < 0 && up.shot.spin > 0, 'down is a slice serve, up has topspin');
+});
