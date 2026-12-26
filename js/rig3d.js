@@ -93,6 +93,8 @@ const JUMP_LOAD = 0.13;     // how far the legs bend for it
 const JUMP_DRIVE = 0.08;    // and how long they take to straighten
 const JUMP_STEP = 1.28;     // when the back foot is down too, on the leap's clock
 const JUMP_IN = 0.2;        // how far into the court it carries him
+const JUMP_HIPS = 0.4, JUMP_CHEST = 0.15;   // how much further his hips and shoulders turn through (radians);
+const JUMP_CROSS = 0.17, JUMP_AIM = 0.65;   // up to this share more for a shot this far crosscourt (radians), and less for one hit inside-out
 const leapY = (u, h) => (u > 0 && u < 1 ? 4 * h * u * (1 - u) : 0);
 const JUMP_PRE = leapY(JUMP_LEAD / JUMP_T, JUMP_H);   // how high up he meets the ball
 // up from 0 at a to 1 at b, back to 0 from c to d
@@ -175,8 +177,9 @@ class Motion {
     // the leap: load (0..1, the legs bending for it), v (its clock: 0 off the
     // ground, 1 down, JUMP_STEP both feet down; -1 none), y (height), s (the
     // side it's hit on: 1 his right), down (seconds since landing), in (how
-    // far forward it has carried him), turn (the hips' extra turn)
-    this.leap = this.out.leap = { load: 0, v: -1, h: JUMP_H, y: 0, s: 1, down: 9, in: 0, turn: 0, hit: -1 };
+    // far forward it has carried him), turn (the hips' extra turn), aim (1: hit well
+    // crosscourt, -1: well inside-out)
+    this.leap = this.out.leap = { load: 0, v: -1, h: JUMP_H, y: 0, s: 1, down: 9, in: 0, turn: 0, aim: 0, hit: -1 };
     this.jp = { x: 0, y: 0, z: 0 };
   }
   // The leap's clock and height this frame. jt: seconds since a jumping
@@ -185,9 +188,11 @@ class Motion {
   leapStep(dt, jt, may, will, lt, s) {
     const J = this.leap, hit = jt >= 0 && !(J.hit >= 0 && jt >= J.hit);
     J.hit = jt;
+    if (hit) J.aim = Math.max(-1, Math.min(1, s * Math.atan2(this.bv.x, Math.max(1, this.bv.z)) / JUMP_CROSS));
     if (J.v < 0 || J.v >= 1) {
       if (hit || (will && lt <= JUMP_LEAD && lt > -0.05)) {
         J.v = 0; J.s = s; J.down = 9;
+        if (!hit) J.aim = 0;
         J.h = hit ? JUMP_LATE : JUMP_H;
       }
     }
@@ -207,7 +212,7 @@ class Motion {
     J.y = leapY(J.v, J.h);
     const flying = J.v >= 0 && J.v < 1;
     J.in = flying ? JUMP_IN * smooth(clamp01((J.v - 0.05) / 0.95)) : J.in * Math.exp(-dt * (J.down > 0.12 ? 7 : 0));
-    const turn = flying ? smooth(clamp01((J.v - 0.32) / 0.45)) : 0;
+    const turn = flying ? smooth(clamp01((J.v - 0.32) / 0.45)) * (1 + JUMP_AIM * J.aim) : 0;
     J.turn = flying ? Math.max(J.turn, turn) : J.turn * Math.exp(-dt * 9);
     return J;
   }
@@ -318,29 +323,34 @@ class Motion {
   }
 
   // One foot in a leap, from where it left the court (of, planted there; f its
-  // place in the world). The front leg's knee drives up as he goes, then
-  // reaches down to land; the back leg pushes off last, trails, kicks up
-  // behind him as the hips turn through, and swings down for the next step.
+  // place in the world). The front leg's knee drives up as he goes and the
+  // back leg pushes off last; then, as his hips turn, the legs split wide,
+  // the front one out ahead and the back one trailing out behind the turn,
+  // and he lands on that wide base, front foot first.
   leapFoot(of, f, i, root, yaw) {
     const J = this.leap, v = J.v, sh = this.out.shift, back = (J.s > 0) === (i === 0), sd = i ? 1 : -1;
     const y = J.y;
     if (!back && v >= 1) return;   // (down, and planted)
+    // (side: out from the middle, fw: ahead, up: off the court with him)
+    const wide = smooth(clamp01((v - 0.12) / 0.45));
     let fw, side, up, k;
     if (back) {
       k = smooth(clamp01((v - 0.03) / 0.3));
-      fw = -0.12 - 0.3 * swell(v, 0.1, 0.62, 0.75, JUMP_STEP);
-      side = 0.12 + 0.06 * swell(v, 0.9, JUMP_STEP, 2, 3);
-      up = 0.34 * swell(v, 0.12, 0.68, 0.72, JUMP_STEP);
+      side = 0.15 + 0.31 * wide - 0.1 * smooth(clamp01((v - 0.8) / (JUMP_STEP - 0.8)));
+      fw = -0.1 - 0.16 * swell(v, 0.1, 0.55, 0.75, JUMP_STEP);
+      up = 0.2 * swell(v, 0.14, 0.62, 0.72, JUMP_STEP);
     } else {
       k = smooth(clamp01(v / 0.24));
-      fw = 0.06 + 0.2 * swell(v, 0, 0.3, 0.35, 0.8);
-      side = 0.13;
-      up = 0.26 * swell(v, 0, 0.26, 0.34, 0.92);
+      side = 0.14 + 0.3 * wide - 0.08 * smooth(clamp01((v - 0.7) / 0.3));
+      fw = 0.08 + 0.14 * swell(v, 0, 0.3, 0.4, 0.95);
+      up = 0.22 * swell(v, 0, 0.26, 0.36, 0.92);
     }
-    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    // (the legs come round after the hips)
+    const turn = yaw * 0.6, cy = Math.cos(turn), sy = Math.sin(turn);
     // (sideways: +x is his left)
     const x = sh.x + sd * side * cy + fw * sy, z = sh.z - sd * side * sy + fw * cy;
     of.x = lerp(of.x, x, k); of.z = lerp(of.z, z, k);
+    of.yaw += sd * 0.3 * wide * (1 - smooth(clamp01((v - 0.9) / 0.35)));
     // (the back foot's toes stay down until that leg is straight)
     of.lift = up + (back ? Math.max(0, y - 0.07 * (1 - smooth(clamp01(v / 0.4)))) : y);
     if (back && v < 0.12) of.lift += 0.03;
@@ -605,7 +615,7 @@ class Motion {
     this.xf = Math.max(0, this.xf - dt / (this.xt || XF));
     const xu = this.xf > 0 ? smooth(this.xf) : 0;
     // (in a leap the shoulders turn through a little more, the hips a lot)
-    const ty = lerp(cur.ty, this.from.ty, xu) + leap.s * 0.12 * leap.turn;
+    const ty = lerp(cur.ty, this.from.ty, xu) + leap.s * JUMP_CHEST * leap.turn;
 
     // ---- the lunge: a ball beyond reach pulls the body (and that foot) towards it ----
     out.shift.set(0, 0, 0);
@@ -666,7 +676,7 @@ class Motion {
     o.ok = true;
     this.koSide = kind === 'serve' || kind === 'oh' || letGo ? 0 : kind ? s : this.wing || 1;
     if (this.koSide) this.keepOut(o.h, o.q, o.ty, this.out.shift.x, this.out.shift.z, this.koSide);
-    o.ty = ty - leap.s * 0.12 * leap.turn; o.crouch = sunk; o.air = air - leap.y; o.lean = lean; o.bend = bend;
+    o.ty = ty - leap.s * JUMP_CHEST * leap.turn; o.crouch = sunk; o.air = air - leap.y; o.lean = lean; o.bend = bend;
     out.hand.copy(o.h);
     out.q.copy(o.q);
     out.shaft.set(0, 1, 0).applyQuaternion(o.q);
@@ -678,7 +688,7 @@ class Motion {
 
     // ---- the turn ----
     this.torsoYaw = ty;
-    this.hipYaw = o.hy + leap.s * 0.4 * leap.turn;
+    this.hipYaw = o.hy + leap.s * JUMP_HIPS * leap.turn;
     // the feet turn less than the hips (an open stance), the knees between
     const stanceK = stk ? lerp(1, K.stance, wS) : 1;
     const stanceYaw = this.hipYaw * stanceK, footYaw = this.hipYaw * lerp(1, 0.6, stk ? wS : 0);
