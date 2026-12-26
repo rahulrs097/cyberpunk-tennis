@@ -23,6 +23,11 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.12.1 - 2026-12-26
+
+- The 3D net has a folded white tape and a centre strap.
+- The 3D billboard stands on braced steel with a catwalk.
+
 ## 1.12.0 - 2026-12-26
 
 - Philosopher can jump into his forehand and Octopus into his backhand: swipe hard at a high, slow ball when you're set.

@@ -15,7 +15,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { buildPerson, loadPeople, personReady } from './people3d.js';
 import { buildRealCars, carFrame, carsReady, loadRealCars } from './cars3d.js';
-import { CONE, lampPower, LampShadows, lightAt, lightFrame, NLIGHT, setLamps } from './real3d.js';
+import { CONE, lampPower, LampShadows, lightAt, lightFrame, litMat, NLIGHT, setLamps } from './real3d.js';
 import { Picture } from './glow3d.js';
 import { MIRRORED, PuddleMirror } from './mirror3d.js';
 
@@ -946,21 +946,36 @@ function buildNet(scene, C) {
   // the mesh: a grid texture on a sheet whose top follows the sag
   const geo = new THREE.PlaneGeometry(2 * X, 1, N, 1);
   const pos = geo.attributes.position;
+  // (under the floodlight the cords near the tape catch the most light, and
+  // those down by the court the least)
+  const shade = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), up = pos.getY(i) > 0;
-    pos.setY(i, up ? top(x) : 0);
+    pos.setY(i, up ? top(x) - TAPE_H : 0);
+    shade.fill(up ? 1 : 0.55, i * 3, i * 3 + 3);
   }
+  geo.setAttribute('color', new THREE.BufferAttribute(shade, 3));
   // a faint fill under the cords, so from afar the net reads as a band, as a real one does
   const grid = canvasTex(32, 32, (g) => { g.fillStyle = '#333'; g.fillRect(0, 0, 32, 32); g.strokeStyle = '#fff'; g.lineWidth = 4; g.strokeRect(0, 0, 32, 32); }, false);
   grid.wrapS = grid.wrapT = THREE.RepeatWrapping;
   grid.repeat.set(2 * X / 0.07, 1 / 0.07);
-  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.78, 0.82), alphaMap: grid, transparent: true, opacity: 0.45, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false }));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.78, 0.82), vertexColors: true, alphaMap: grid, transparent: true, opacity: 0.45, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false }));
   scene.add(mesh);
-  // the tape along the top and the posts
-  const tapeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.82, 0.86, 0.9) });   // white, like the lines
-  const pts = [];
-  for (let i = 0; i <= N; i++) { const x = -X + (2 * X * i) / N; pts.push(new THREE.Vector3(x, top(x), 0)); }
-  scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 64, 0.03, 6), tapeMat));
+  // The tape along the top: a flat band of white canvas folded over the
+  // cable, and the centre strap holding the middle down, both lit by the
+  // lamps and the floodlight as the players are (js/real3d.js), so the
+  // tape's top is bright and its face a little shaded. (Never darker than
+  // the old plain white by much: it is what shows where the net is.)
+  const canvas = litMat({ color: 0xdfe4ea, emissive: 0x9ea3aa, roughness: 0.85 }, { round: 0.02 });
+  scene.add(new THREE.Mesh(tapeGeometry(X, top, N * 2), canvas));
+  const strap = new THREE.Mesh(new THREE.BoxGeometry(0.05, C.NET_C - TAPE_H + 0.005, 0.014), canvas);
+  strap.position.set(0, (C.NET_C - TAPE_H) / 2, 0);
+  // its anchor in the court
+  const anchor = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.02, 0.07), litMat({ color: 0x3a3d44, roughness: 0.5, metalness: 0.6 }, { round: 0.02 }));
+  anchor.position.set(0, 0.01, 0);
+  scene.add(strap, anchor);
+  // the plain posts, until the steel ones (buildMetalPosts) come with the bake
+  const tapeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.82, 0.86, 0.9) });
   const posts = [];
   for (const x of [-X, X]) {
     const p = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, top(x) + 0.05, 10), tapeMat);
@@ -969,6 +984,31 @@ function buildNet(scene, C) {
     posts.push(p);
   }
   return { posts, mesh, dry: mesh.material };
+}
+
+// The net's tape: 6.35 cm of canvas folded over the cable, its top at the
+// net's height. A flat face each side and a rounded fold over the top, so
+// the light picks out the fold. n: segments along it.
+const TAPE_H = 0.0635, TAPE_T = 0.009;
+function tapeGeometry(X, top, n) {
+  // the cross-section (y down from the top, z out, normal), front to back over the fold
+  const R = TAPE_T, sec = [[TAPE_H, R, 0, 1], [R, R, 0, 1]];
+  for (let k = 1; k < 4; k++) { const a = (k / 4) * Math.PI; sec.push([R - R * Math.sin(a), R * Math.cos(a), Math.sin(a), Math.cos(a)]); }
+  sec.push([R, -R, 0, -1], [TAPE_H, -R, 0, -1]);
+  const P = [], Nm = [], I = [], m = sec.length;
+  for (let i = 0; i <= n; i++) {
+    const x = -X + (2 * X * i) / n, t = top(x);
+    for (const [dy, z, ny, nz] of sec) { P.push(x, t - dy, z); Nm.push(0, ny, nz); }
+  }
+  for (let i = 0; i < n; i++) for (let k = 0; k < m - 1; k++) {
+    const a = i * m + k, b = a + m;
+    I.push(a, b, a + 1, b, b + 1, a + 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(Nm, 3));
+  geo.setIndex(I);
+  return geo;
 }
 
 function buildLamps(scene, LAMPS, lite) {
@@ -1066,6 +1106,39 @@ function buildNextDoor(w, d, drop) {
   return g;
 }
 
+// the billboard cabinet's steel: dark grey panels with seams and a few
+// streaks of grime, lit a little by the city (like metalMat, a matcap)
+function cabinetMat(w, h, d) {
+  const cap = canvasTex(64, 64, (g) => {
+    const b = g.createRadialGradient(28, 22, 0, 32, 32, 32);
+    b.addColorStop(0, '#5a5f6a'); b.addColorStop(0.7, '#2a2d34'); b.addColorStop(1, '#101216');
+    g.fillStyle = '#08090b'; g.fillRect(0, 0, 64, 64); g.fillStyle = b; g.beginPath(); g.arc(32, 32, 31, 0, Math.PI * 2); g.fill();
+  });
+  const panels = canvasTex(256, 256, (g) => {
+    g.fillStyle = '#9a9ca2'; g.fillRect(0, 0, 256, 256);
+    let seed = 11;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let k = 0; k < 40; k++) { g.fillStyle = `rgba(40,36,30,${0.05 + rnd() * 0.12})`; g.fillRect(rnd() * 256, rnd() * 128, 2 + rnd() * 6, 40 + rnd() * 120); }
+    g.fillStyle = '#4a4c52';
+    for (let i = 0; i <= 4; i++) { g.fillRect(i * 64 - 1, 0, 3, 256); g.fillRect(0, i * 64 - 1, 256, 3); }
+  });
+  panels.wrapS = panels.wrapT = THREE.RepeatWrapping;
+  panels.repeat.set(Math.max(w, d) / 4, h / 4);
+  return new THREE.MeshMatcapMaterial({ matcap: cap, map: panels, color: new THREE.Color(1.3, 1.3, 1.35) });
+}
+// the catwalk's steel grating
+function gratingMat(w, d) {
+  const t = canvasTex(64, 64, (g) => {
+    g.fillStyle = '#16171b'; g.fillRect(0, 0, 64, 64);
+    g.fillStyle = '#6a6e76';
+    for (let i = 0; i < 64; i += 8) g.fillRect(i, 0, 3, 64);
+    g.fillRect(0, 0, 64, 3); g.fillRect(0, 32, 64, 3);
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(w / 0.4, d / 0.4);
+  return new THREE.MeshBasicMaterial({ map: t, color: new THREE.Color(0.75, 0.75, 0.8) });
+}
+
 const BOARD_DIM = 0.6;   // the one neon accent left, kept soft against the concrete
 function buildBoard(scene, R) {
   const B = R.BOARD;
@@ -1082,7 +1155,12 @@ function buildBoard(scene, R) {
       float fade = 1.0 - smoothstep(0.25, 0.5, max(fwidth(g).x, fwidth(g).y));
       float diode = 1.0 - smoothstep(0.25, 0.5, length(fract(g) - 0.5)) * 0.45 * fade;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), 0.2) * diode;
-      diffuseColor.rgb += vec3(0.02, 0.025, 0.035) * smoothstep(0.4, 1.0, vMapUv.y);`);
+      diffuseColor.rgb += vec3(0.02, 0.025, 0.035) * smoothstep(0.4, 1.0, vMapUv.y);
+      // the seams between its LED modules (about a metre square), faint, gone once thinner than a pixel
+      vec2 mg = vMapUv * vec2(${Math.round(B.w)}.0, ${Math.round(B.h)}.0), mw = fwidth(mg);
+      vec2 sm = 1.0 - smoothstep(vec2(0.0), mw * 1.5, min(fract(mg), 1.0 - fract(mg)));
+      // (only where the screen is dark: a lit diode outshines the seam)
+      diffuseColor.rgb *= 1.0 - 0.3 * max(sm.x, sm.y) * (1.0 - smoothstep(0.03, 0.2, dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)))) * (1.0 - smoothstep(0.08, 0.2, max(mw.x, mw.y)));`);
   };
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(B.w, B.h), mat);
   sign.position.y = B.z + B.h / 2;
@@ -1102,13 +1180,35 @@ function buildBoard(scene, R) {
     // The sign stands past our roof's edge, so its legs go down to the roof
     // of the building next door (NEXT m lower), which carries it
     const NEXT = 2.2, LEG = B.z + NEXT;
-    for (const [w, h, x, y] of [[B.w + 2 * T, T, 0, B.z + B.h + T / 2], [B.w + 2 * T, T, 0, B.z - T / 2], [T, B.h, -(B.w + T) / 2, cy], [T, B.h, (B.w + T) / 2, cy],
-      [0.28, LEG, -B.w * 0.3, B.z - LEG / 2], [0.28, LEG, B.w * 0.3, B.z - LEG / 2],
-      [B.w * 0.6, 0.16, 0, B.z * 0.45], [0.8, 0.08, -B.w * 0.3, -NEXT + 0.04], [0.8, 0.08, B.w * 0.3, -NEXT + 0.04]]) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(w, h, D * (h < 0.1 ? 2.5 : 1)), m);
-      bar.position.set(x, y, -0.06);
-      grp.add(bar);
+    const box = (w, h, d, x, y, z, mat = m) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); o.position.set(x, y, z); grp.add(o); return o; };
+    // the frame round the screen, standing a little proud of it
+    for (const [w, h, x, y] of [[B.w + 2 * T, T, 0, B.z + B.h + T / 2], [B.w + 2 * T, T, 0, B.z - T / 2], [T, B.h, -(B.w + T) / 2, cy], [T, B.h, (B.w + T) / 2, cy]]) box(w, h, D, x, y, 0.02);
+    // The cabinet behind the screen: a real LED sign is a deep steel box
+    // (its power and cooling), which shows down the side as the sign turns away
+    const CAB = 0.7;
+    box(B.w + 2 * T, B.h + 2 * T, CAB, 0, cy, -0.13 - CAB / 2, cabinetMat(B.w + 2 * T, B.h + 2 * T, CAB));
+    // two I-beam columns down to the next roof, braced in an X, with foot plates
+    for (const sx of [-1, 1]) {
+      const x = sx * B.w * 0.3, y = B.z - LEG / 2, z = -0.13 - CAB / 2;
+      box(0.34, LEG, 0.05, x, y, z + 0.16);   // the flanges
+      box(0.34, LEG, 0.05, x, y, z - 0.16);
+      box(0.05, LEG, 0.3, x, y, z);           // the web
+      box(0.8, 0.08, 0.8, x, -NEXT + 0.04, z);
     }
+    {
+      const z = -0.13 - CAB / 2, x0 = B.w * 0.3, y0 = -NEXT + 1.2, y1 = B.z - 0.4;
+      const len = Math.hypot(2 * x0, y1 - y0), a = Math.atan2(y1 - y0, 2 * x0);
+      for (const sa of [-1, 1]) box(len, 0.14, 0.1, 0, (y0 + y1) / 2, z, m).rotation.z = sa * a;
+      box(2 * x0, 0.18, 0.18, 0, y1, z);
+    }
+    // the service catwalk along the bottom of the screen, with its rail
+    const WALK = 0.9, wy = B.z - T - 0.05;
+    box(B.w + 2 * T, 0.06, WALK, 0, wy, WALK / 2 - 0.1, gratingMat(B.w + 2 * T, WALK));
+    for (let i = 0; i <= 8; i++) box(0.05, 1.0, 0.05, -(B.w + 2 * T) / 2 + 0.03 + (i * (B.w + 2 * T - 0.06)) / 8, wy + 0.5, WALK - 0.13);
+    box(B.w + 2 * T, 0.06, 0.06, 0, wy + 1.0, WALK - 0.13);
+    box(B.w + 2 * T, 0.04, 0.04, 0, wy + 0.5, WALK - 0.13);
+    // its brackets back to the cabinet
+    for (let i = 0; i < 5; i++) box(0.08, 0.3, WALK + 0.3, -B.w * 0.4 + (i * B.w * 0.8) / 4, wy - 0.18, WALK / 2 - 0.25);
     post.visible = false;   // (the legs hold it now)
     grp.add(buildNextDoor(B.w + 8, 14, NEXT));
   }
@@ -1811,5 +1911,5 @@ function wireNetMaterial(C, wet) {
   tex.anisotropy = 4;
   tex.repeat.set((2 * C.POST_X) / (CELL * K), 1 / (CELL * K));
   // (the sheet's v runs 0..1 over its height, so one repeat a K-cell band)
-  return new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.25, 1.3, 1.4), transparent: true, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
+  return new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.25, 1.3, 1.4), vertexColors: true, transparent: true, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
 }
