@@ -1799,6 +1799,7 @@
     return a;
   }
 
+  const JUMP_HOP = 0.4;   // how high (m) a jumping shot leaves the ground
   function drawPlayer(ctx, r, g, p) {
     const pos = proj(r, p.x, p.y, 0);
     if (pos.behind) return;
@@ -1814,7 +1815,10 @@
     }
     const pose = playerPose(r, g, p, pos);
     ctx.save();
-    ctx.translate(pos.x, pos.y);
+    // a jumping shot: met near the top of the jump, then dropping back down
+    // (the shadow stays on the ground)
+    const air = CT.JUMP ? CT.JUMP.air : 0.3, hop = pose.jump >= 0 && pose.jump < air ? JUMP_HOP * (1 - (pose.jump / air) ** 2) : 0;
+    ctx.translate(pos.x, pos.y - hop * pos.s);
     ctx.scale(pos.s * SPRITE_SCALE, pos.s * SPRITE_SCALE);
     CT.drawCharacter(ctx, p.ch.id, pose, r.quality === 2 ? Math.max(0.3, pos.s / 45) : 0);
     ctx.restore();
@@ -1833,6 +1837,8 @@
       toss: g.phase === 'toss' && g.server === p.side && p.swing < 0,
       speed: a.spd, lean: a.lean, stride: a.stride,
       prep: a.prep, prepWing: a.prepWing,
+      // seconds since a jumping shot's contact (CT.JUMP: air, then landing), or -1
+      jump: CT.jumpPhase ? CT.jumpPhase(g, p) : -1,
       lod: r.quality,
     };
   }

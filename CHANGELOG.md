@@ -23,6 +23,12 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.12.0 - 2026-12-26
+
+- Philosopher can jump into his forehand and Octopus into his backhand: swipe hard at a high, slow ball when you're set.
+- A jumping shot is faster but harder to time, and you can't move until you've landed.
+- The CPU jumps on high, slow balls into the open court, so soft rallies end sooner.
+
 ## 1.11.0 - 2026-12-26
 
 - 3D players swing like real pros, built from motion capture, each with their own style.

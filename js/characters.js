@@ -15,6 +15,7 @@
       react: 0,            // added to the level's reaction time (s) when auto-moving
       overheadZ: 2.45,     // balls above this are smashed
       maxZ: 3.25,          // highest ball he can touch
+      jump: 'bh',          // the wing he jumps into a high ball on (game.js JUMP_Z): early and flat
       pace: { fh: 34, bh: 35 },      // speed caps, m/s
       paceMin: 24,                   // slowest rally ball: Octopus keeps it low and flat
       missTilt: 0.75,      // share of a mistimed swing's height error: he hits flat, so less of it goes up or down
@@ -40,7 +41,7 @@
         pace: [0.6, 0.8], safe: 0.75, slice: 0.08, weakWing: 0.35, openCourt: 0.4,
         approach: 0, sneak: 0, serveVolley: 0, lob: 0.04, fhPref: -0.05, late: 0.05,
         drop: 0.03, dropFrom: 11.5, angle: 0.08, pass: 1, feet: 0.6, read: 0.8, early: 0, serveWide: 0.25, cross: 0.85,
-        patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, err: 1.26, wall: [1.52, 1.33], wallShort: [0.3, 0.1], finish: 1,
+        patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, jumpGo: 0.85, err: 1.26, wall: [1.52, 1.33], wallShort: [0.3, 0.1], finish: 1,
       },
       colors: { main: '#8f5bff', glow: '#28f0d6', dark: '#2a1257', accent: '#ff3fa4' },
     },
@@ -55,6 +56,7 @@
       dropVolley: true,    // a short backspin volley dies just past the net
       overheadZ: 2.35,
       maxZ: 3.1,
+      jump: 'fh',          // he leaps into his forehand
       pace: { fh: 38, bh: 32 },
       paceMin: 19,
       missTilt: 1,         // all of it: he brushes up steeply for his topspin
@@ -80,7 +82,7 @@
         pace: [0.55, 0.9], safe: 0.85, slice: 0.12, weakWing: 0.3, openCourt: 0.6,
         approach: 0.25, sneak: 0.1, serveVolley: 0.3, lob: 0.15, fhPref: 0.08, late: 0,
         drop: 0.5, dropFrom: 13, angle: 0.45, pass: 0, feet: 0, read: 0, early: 0.3, serveWide: 0.5, cross: 0.75,
-        patterns: ['heavy', 'heavy', 'mix', 'behind'], attack: 1.4, err: 1.33, wall: null, finish: 0.85,
+        patterns: ['heavy', 'heavy', 'mix', 'behind'], attack: 1.4, jumpGo: 0.85, err: 1.33, wall: null, finish: 0.85,
       },
       colors: { main: '#ece6ff', glow: '#ffc23d', dark: '#3a2f63', accent: '#3fd2ff' },
     },

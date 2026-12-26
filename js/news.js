@@ -2,8 +2,17 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.11.0";
+  CT.VERSION = "1.12.0";
   CT.NEWS = [
+    {
+      "v": "1.12.0",
+      "date": "2026-12-26",
+      "notes": [
+        "Philosopher can jump into his forehand and Octopus into his backhand: swipe hard at a high, slow ball when you're set.",
+        "A jumping shot is faster but harder to time, and you can't move until you've landed.",
+        "The CPU jumps on high, slow balls into the open court, so soft rallies end sooner."
+      ]
+    },
     {
       "v": "1.11.0",
       "date": "2026-12-26",

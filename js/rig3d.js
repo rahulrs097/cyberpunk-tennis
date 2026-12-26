@@ -81,9 +81,24 @@ const RL = 0.57;            // hand to the racket's sweet spot
 const CATCH_UP = 0.08, CATCH_UP_SERVE = 0.05;   // an early or late swing catches up with its clock in this long
 const XF = 0.18;            // a change of stroke mid-way blends across in this long
 const HEAD_C = 0.5, KO_BACK = -0.12;   // the racket head's middle, along the shaft from the hand; behind the back: behind this
-const JUMP_H = 0.35;        // a jumping shot's leap (0.4 m)
-const JUMP_LEAD = 0.1;      // a planned one leaves the ground this long before contact,
-const JUMP_PRE = 0.26;      // and is this high up when it meets the ball
+// A jumping shot: the legs load, the back one drives him up and forward, the
+// front knee leads; he meets the ball near the top of the leap, his hips
+// turning through as the back leg kicks up behind him, and he comes down on
+// the front foot first. (a leap's own time runs from 0, off the ground, to 1, down)
+const JUMP_LEAD = 0.18;     // off the ground this long before contact,
+const JUMP_LAND = 0.38;     // and down this long after it
+const JUMP_T = JUMP_LEAD + JUMP_LAND, JUMP_H = 0.34;   // (0.4 m up, for as long as gravity takes)
+const JUMP_LATE = 0.24;     // a jump nobody saw coming, only from contact: lower
+const JUMP_LOAD = 0.13;     // how far the legs bend for it
+const JUMP_DRIVE = 0.08;    // and how long they take to straighten
+const JUMP_STEP = 1.28;     // when the back foot is down too, on the leap's clock
+const JUMP_IN = 0.2;        // how far into the court it carries him
+const JUMP_HIPS = 0.4, JUMP_CHEST = 0.15;   // how much further his hips and shoulders turn through (radians);
+const JUMP_CROSS = 0.17, JUMP_AIM = 0.65;   // up to this share more for a shot this far crosscourt (radians), and less for one hit inside-out
+const leapY = (u, h) => (u > 0 && u < 1 ? 4 * h * u * (1 - u) : 0);
+const JUMP_PRE = leapY(JUMP_LEAD / JUMP_T, JUMP_H);   // how high up he meets the ball
+// up from 0 at a to 1 at b, back to 0 from c to d
+const swell = (x, a, b, c, d) => smooth(clamp01((x - a) / (b - a))) * (1 - smooth(clamp01((x - c) / (d - c))));
 
 // ---------------- 3D-only movement ----------------
 // What the flat sprites can't do: feet that stay planted on the court and
@@ -159,6 +174,47 @@ class Motion {
     // (the feet's scratch, so a frame makes no garbage)
     this.want0 = [new THREE.Vector3(), new THREE.Vector3()]; this.land = [new THREE.Vector3(), new THREE.Vector3()];
     this.errs = [0, 0]; this.lungeTo = { x: 0, z: 0 }; this.lastRoot = null;
+    // the leap: load (0..1, the legs bending for it), v (its clock: 0 off the
+    // ground, 1 down, JUMP_STEP both feet down; -1 none), y (height), s (the
+    // side it's hit on: 1 his right), down (seconds since landing), in (how
+    // far forward it has carried him), turn (the hips' extra turn), aim (1: hit well
+    // crosscourt, -1: well inside-out)
+    this.leap = this.out.leap = { load: 0, v: -1, h: JUMP_H, y: 0, s: 1, down: 9, in: 0, turn: 0, aim: 0, hit: -1 };
+    this.jp = { x: 0, y: 0, z: 0 };
+  }
+  // The leap's clock and height this frame. jt: seconds since a jumping
+  // shot's contact (-1: none); may: this next ball could be jumped at; will:
+  // and he's going to; lt: seconds until he meets it
+  leapStep(dt, jt, may, will, lt, s) {
+    const J = this.leap, hit = jt >= 0 && !(J.hit >= 0 && jt >= J.hit);
+    J.hit = jt;
+    if (hit) J.aim = Math.max(-1, Math.min(1, s * Math.atan2(this.bv.x, Math.max(1, this.bv.z)) / JUMP_CROSS));
+    if (J.v < 0 || J.v >= 1) {
+      if (hit || (will && lt <= JUMP_LEAD && lt > -0.05)) {
+        J.v = 0; J.s = s; J.down = 9;
+        if (!hit) J.aim = 0;
+        J.h = hit ? JUMP_LATE : JUMP_H;
+      }
+    }
+    // the legs bend as the ball drops into range, and straighten to leave the ground
+    const bend = may && J.v < 0 && lt > JUMP_LEAD + JUMP_DRIVE ? smooth(clamp01(1 - (lt - JUMP_LEAD - JUMP_DRIVE) / 0.3)) * (will ? 1 : 0.7)
+      : may && !will && J.v < 0 ? 0.7 : 0;
+    const k = 1 - Math.exp(-dt * (bend < J.load ? (J.v >= 0 ? 15 : 28) : 14));
+    J.load += (bend - J.load) * k;
+    if (J.v >= 0) {
+      // (down JUMP_LAND after contact, whenever contact came)
+      const rate = J.v < 1 && jt >= 0 && jt < JUMP_LAND - 0.01 ? Math.min(3.2, Math.max(1.2, (1 - J.v) / (JUMP_LAND - jt))) : 1 / JUMP_T;
+      const was = J.v;
+      J.v += rate * dt;
+      if (was < 1 && J.v >= 1) { J.v = 1; J.down = 0; } else if (J.v >= 1) J.down += dt;
+      if (J.v >= JUMP_STEP) J.v = -1;
+    } else if (J.down < 9) J.down += dt;
+    J.y = leapY(J.v, J.h);
+    const flying = J.v >= 0 && J.v < 1;
+    J.in = flying ? JUMP_IN * smooth(clamp01((J.v - 0.05) / 0.95)) : J.in * Math.exp(-dt * (J.down > 0.12 ? 7 : 0));
+    const turn = flying ? smooth(clamp01((J.v - 0.32) / 0.45)) * (1 + JUMP_AIM * J.aim) : 0;
+    J.turn = flying ? Math.max(J.turn, turn) : J.turn * Math.exp(-dt * 9);
+    return J;
   }
   // where the ball will be after dt (local frame, local gravity), bouncing
   // once (this.bounced: it does on the way)
@@ -264,6 +320,42 @@ class Motion {
     if (p.pending && p.pending.input) return p.pending.input.spinDir < 0;
     if (g.control && g.control[p.side] !== 'cpu') return !!p.swipeDown;
     return !!plan && (plan.z < 0.42 || plan.slack < 0.05);   // (as cpuChooseShot, js/game.js)
+  }
+
+  // One foot in a leap, from where it left the court (of, planted there; f its
+  // place in the world). The front leg's knee drives up as he goes and the
+  // back leg pushes off last; then, as his hips turn, the legs split wide,
+  // the front one out ahead and the back one trailing out behind the turn,
+  // and he lands on that wide base, front foot first.
+  leapFoot(of, f, i, root, yaw) {
+    const J = this.leap, v = J.v, sh = this.out.shift, back = (J.s > 0) === (i === 0), sd = i ? 1 : -1;
+    const y = J.y;
+    if (!back && v >= 1) return;   // (down, and planted)
+    // (side: out from the middle, fw: ahead, up: off the court with him)
+    const wide = smooth(clamp01((v - 0.12) / 0.45));
+    let fw, side, up, k;
+    if (back) {
+      k = smooth(clamp01((v - 0.03) / 0.3));
+      side = 0.15 + 0.31 * wide - 0.1 * smooth(clamp01((v - 0.8) / (JUMP_STEP - 0.8)));
+      fw = -0.1 - 0.16 * swell(v, 0.1, 0.55, 0.75, JUMP_STEP);
+      up = 0.2 * swell(v, 0.14, 0.62, 0.72, JUMP_STEP);
+    } else {
+      k = smooth(clamp01(v / 0.24));
+      side = 0.14 + 0.3 * wide - 0.08 * smooth(clamp01((v - 0.7) / 0.3));
+      fw = 0.08 + 0.14 * swell(v, 0, 0.3, 0.4, 0.95);
+      up = 0.22 * swell(v, 0, 0.26, 0.36, 0.92);
+    }
+    // (the legs come round after the hips)
+    const turn = yaw * 0.6, cy = Math.cos(turn), sy = Math.sin(turn);
+    // (sideways: +x is his left)
+    const x = sh.x + sd * side * cy + fw * sy, z = sh.z - sd * side * sy + fw * cy;
+    of.x = lerp(of.x, x, k); of.z = lerp(of.z, z, k);
+    of.yaw += sd * 0.3 * wide * (1 - smooth(clamp01((v - 0.9) / 0.35)));
+    // (the back foot's toes stay down until that leg is straight)
+    of.lift = up + (back ? Math.max(0, y - 0.07 * (1 - smooth(clamp01(v / 0.4)))) : y);
+    if (back && v < 0.12) of.lift += 0.03;
+    // where it comes down is where it's planted
+    if (v > 0.9) { f.w.copy(root.localToWorld(this.tw2.set(of.x, 0, of.z))); f.air = false; }
   }
 
   // blend across from the pose now, over xt seconds (a stroke cut short, or changed)
@@ -461,15 +553,27 @@ class Motion {
     // the side the racket is on (for the lunge's foot)
     const s = kind ? (kind[0] === 'b' ? -1 : 1) : this.wing != null ? this.wing : 1;
 
-    // a CPU that means to jump at this ball (its plan) gets off the ground
-    // before contact and meets it in the air (one who swipes jumps as he hits)
-    const planJump = !!(stk && stk.phase === 'pre' && (kind === 'fh' || kind === 'bh' || kind === 'fhs' || kind === 'bhs') && p.plan && p.plan.jump &&
-      (!g.control || g.control[p.side] === 'cpu'));
+    // a ball he could jump at: he loads his legs for it; and one he's going
+    // to jump at (a CPU's plan; a swipe under way, or made already), he
+    // leaves the ground for before contact and meets in the air
+    let mayJump = false, planJump = false;
+    if (stk && stk.phase === 'pre' && incoming && (kind === 'fh' || kind === 'bh' || kind === 'fhs' || kind === 'bhs')) {
+      const can = globalThis.CT && globalThis.CT.mayJump, cpu = !g.control || g.control[p.side] === 'cpu', swipe = p.pending && p.pending.input;
+      if (cpu) mayJump = planJump = !!(p.plan && p.plan.jump);
+      else if (can && kind.length === 2) {
+        const at = root.localToWorld(this.tw.copy(this.pc)), jp = this.jp;
+        jp.x = at.x; jp.y = -at.z; jp.z = at.y;
+        mayJump = can(g, p, kind, jp, swipe);
+        planJump = mayJump && !!(swipe || p.swiping);
+      }
+    }
+    const leap = this.leapStep(dt, pose.jump != null && pose.jump >= 0 ? pose.jump : -1, mayJump, planJump, -tau, s);
+    const inLeap = leap.v >= 0, aloft = inLeap && leap.v < 1;
 
     // ---- the fit to the ball, before contact ----
     if (stk && stk.phase === 'pre' && kind !== 'serve' && !letGo && incoming && tta < 1.2) {
       strokeAt(stk.tab, 0, this.P0);
-      this.fitTo(this.pc, kind === 'oh', 0.83 - this.P0.drop + this.P0.air + (planJump ? JUMP_PRE : 0), this.shiftS);
+      this.fitTo(this.pc, kind === 'oh', 0.83 - this.P0.drop + this.P0.air + (planJump || aloft ? JUMP_PRE : 0), this.shiftS);
     } else if (stk && stk.phase === 'pre' && kind === 'serve' && pose.toss && haveBall) {
       // (the toss's top)
       strokeAt(stk.tab, 0, this.P0);
@@ -510,13 +614,14 @@ class Motion {
     // (blending across from a stroke cut short)
     this.xf = Math.max(0, this.xf - dt / (this.xt || XF));
     const xu = this.xf > 0 ? smooth(this.xf) : 0;
-    const ty = lerp(cur.ty, this.from.ty, xu);
+    // (in a leap the shoulders turn through a little more, the hips a lot)
+    const ty = lerp(cur.ty, this.from.ty, xu) + leap.s * JUMP_CHEST * leap.turn;
 
     // ---- the lunge: a ball beyond reach pulls the body (and that foot) towards it ----
     out.shift.set(0, 0, 0);
     const sunk = lerp(cur.crouch, this.from.crouch, xu);   // (the stroke's own crouch)
     let lungeTo = null, low = 0;
-    const tauNear = stk && tau > -0.5 && tau < 0.15 && kind !== 'serve' && !letGo;
+    const tauNear = stk && tau > -0.5 && tau < 0.15 && kind !== 'serve' && !letGo && !inLeap;
     if (tauNear) {
       const px = stk.phase === 'pre' ? this.pc.x : bl.x, pz = stk.phase === 'pre' ? this.pc.z : bl.z, dd = Math.hypot(px, pz);
       // (and bending lower for a low one)
@@ -532,36 +637,22 @@ class Motion {
     // (eased, so the body leans into a lunge instead of jumping there)
     this.shiftS.lerp(out.shift, dt <= 0 ? 1 : 1 - Math.exp(-dt * 10));
     out.shift.copy(this.shiftS);
+    out.shift.z += leap.in;
     this.lowS += (low - this.lowS) * (dt <= 0 ? 1 : 1 - Math.exp(-dt * 14));
     let crouch = sunk + this.lowS;
 
-    // ---- a jump (a jumping shot: in the air from contact, then landing) ----
-    // (0.4 m up, as the flat players hop; a planned one loads the legs, then
-    // leaves the ground just before contact)
-    const jt = pose.jump != null && pose.jump >= 0 ? pose.jump : -1;
-    let jump = 0, tuck = 0;
-    if (jt >= 0) {
-      const h0 = this.lift || 0;
-      jump = jt < 0.07 ? lerp(h0, JUMP_H, smooth(jt / 0.07)) : jt < 0.3 ? JUMP_H * (1 - ((jt - 0.07) / 0.23) ** 2) : 0;
-      tuck = jt < 0.3 ? Math.max(0.1 * Math.sin(Math.PI * jt / 0.3), 0.1 * (h0 / JUMP_H) * (1 - clamp01(jt / 0.1))) : 0;
-      if (jt >= 0.3 && jt < 0.6) crouch += 0.08 * Math.sin(Math.PI * (jt - 0.3) / 0.3);
-      if (jt >= 0.07) this.lift = 0;
-    } else if (planJump) {
-      const lt = -tau;
-      jump = this.lift = lt < JUMP_LEAD ? JUMP_PRE * smooth(1 - lt / JUMP_LEAD) : 0;
-      tuck = 0.1 * (jump / JUMP_H);
-      crouch += 0.1 * (lt > JUMP_LEAD ? smooth(clamp01(1 - (lt - JUMP_LEAD) / 0.25)) : smooth(lt / JUMP_LEAD));   // (the load)
-    } else if (this.lift > 0) {
-      // up for a jump that didn't come: back down
-      jump = this.lift = Math.max(0, this.lift - dt * 2.5);
-    }
-    const air = lerp(cur.air, this.from.air, xu) + jump;
+    // ---- a leap: the legs bend, straighten to drive him up, and give as he lands ----
+    const give = leap.down < 0.5 ? swell(leap.down, -0.02, 0.09, 0.1, 0.42) : 0;
+    const push = aloft ? swell(leap.v, 0, 0.14, 0.18, 0.4) : 0;   // (up on his toes, legs straight)
+    crouch += JUMP_LOAD * leap.load + 0.12 * give - 0.03 * push;
+    const air = lerp(cur.air, this.from.air, xu) + leap.y;
 
     // ---- the body: hips, turn, lean; and the shoulders from them ----
     const hipY = 0.87 - 0.04 * (1 - spdN) - crouch * 1.3 + air;
     const lean = lerp(cur.lean, this.from.lean, xu), bend = lerp(cur.bend, this.from.bend, xu);
-    const pitch = 0.14 * spdN * (vl.z / (p.ch.speed / scale || 1)) + 0.08 * crouch + lean;
-    const roll = 0.1 * spdN * (vl.x / (p.ch.speed / scale || 1)) + bend;
+    // (leaping he leans in over the ball he's hitting, then towards where he'll land)
+    const pitch = 0.14 * spdN * (vl.z / (p.ch.speed / scale || 1)) + 0.08 * crouch + lean + (aloft ? 0.16 * swell(leap.v, 0.3, 0.7, 0.8, 1) : 0) + 0.12 * give;
+    const roll = 0.1 * spdN * (vl.x / (p.ch.speed / scale || 1)) + bend - (aloft ? leap.s * 0.12 * swell(leap.v, 0.25, 0.65, 0.75, 1) : 0);
     const SR = this.shoulder(out.sh[0], 0, hipY, out.shift, ty, pitch, roll);
     const SL = this.shoulder(out.sh[1], 1, hipY, out.shift, ty, pitch, roll);
 
@@ -585,7 +676,7 @@ class Motion {
     o.ok = true;
     this.koSide = kind === 'serve' || kind === 'oh' || letGo ? 0 : kind ? s : this.wing || 1;
     if (this.koSide) this.keepOut(o.h, o.q, o.ty, this.out.shift.x, this.out.shift.z, this.koSide);
-    o.ty = ty; o.crouch = sunk; o.air = air - jump; o.lean = lean; o.bend = bend;
+    o.ty = ty - leap.s * JUMP_CHEST * leap.turn; o.crouch = sunk; o.air = air - leap.y; o.lean = lean; o.bend = bend;
     out.hand.copy(o.h);
     out.q.copy(o.q);
     out.shaft.set(0, 1, 0).applyQuaternion(o.q);
@@ -597,7 +688,7 @@ class Motion {
 
     // ---- the turn ----
     this.torsoYaw = ty;
-    this.hipYaw = o.hy;
+    this.hipYaw = o.hy + leap.s * JUMP_HIPS * leap.turn;
     // the feet turn less than the hips (an open stance), the knees between
     const stanceK = stk ? lerp(1, K.stance, wS) : 1;
     const stanceYaw = this.hipYaw * stanceK, footYaw = this.hipYaw * lerp(1, 0.6, stk ? wS : 0);
@@ -648,7 +739,7 @@ class Motion {
     // (sideways and backwards: quick shuffle steps, about 7 a second at full speed)
     const thr = spdW > 0.3 ? lerp(Math.max(0.04, spdW / 7 / scale * 0.45), stride * 0.5, fwdness) : 0.1;
     const nAir = (F[0].air ? 1 : 0) + (F[1].air ? 1 : 0), inAir = F[0].air ? F[0] : F[1];
-    const canStart = jt < 0 && (nAir === 0 || (nAir === 1 && inAir.t > lerp(0.8, 0.35, fwdness) && spdW > 1.5));
+    const canStart = !inLeap && (nAir === 0 || (nAir === 1 && inAir.t > lerp(0.8, 0.35, fwdness) && spdW > 1.5));
     if (canStart) {
       const i = errs[0] >= errs[1] ? 0 : 1;
       const f = F[i];
@@ -684,8 +775,8 @@ class Motion {
         if (f.air) f.from.copy(f.w);
       }
       const of = out.feet[i];
-      // (off the court with the body in a jump, knees tucked)
-      of.x = loc.x; of.z = loc.z; of.lift = lift + air + tuck; of.yaw = footYaw + (i ? 0.12 : -0.12);
+      of.x = loc.x; of.z = loc.z; of.lift = lift + air; of.yaw = footYaw + (i ? 0.12 : -0.12);
+      if (inLeap) this.leapFoot(of, f, i, root, footYaw);
     }
 
     // ---- the hips ----
@@ -757,11 +848,17 @@ export class OctopusRig {
 
     // the mantle hops once a step and squashes as it lands
     const hop = spd * 0.07 * Math.abs(Math.sin(st));
-    const sq = Math.sin(t * 2.2) * 0.02 * (1 - spd) + spd * 0.05 * Math.cos(2 * st);
+    // (and for a leap: it flattens as the tentacles bend under it, stretches
+    // as they fling it up, and flattens again as it lands)
+    const J = M.leap, v1 = J.v, up1 = v1 >= 0 && v1 < 1;
+    const spring = 0.13 * J.load - (up1 ? 0.13 * swell(v1, 0, 0.14, 0.18, 0.6) : 0) + (J.down < 0.6 ? 0.15 * swell(J.down, -0.03, 0.07, 0.08, 0.3) - 0.04 * swell(J.down, 0.24, 0.34, 0.36, 0.55) : 0);
+    const sq = Math.sin(t * 2.2) * 0.02 * (1 - spd) + spd * 0.05 * Math.cos(2 * st) + spring;
     const bottom = 0.95 - crouch * 0.8 + hop + M.air;
-    body.position.set(0, bottom, 0);
+    body.position.set(0, bottom, J.in);
     body.scale.set(1 + sq, 1 - sq, 1 + sq);
-    body.rotation.set(0.16 * spd * dirFw + 0.05 * crouch + M.pitch * 0.5, M.torsoYaw * 0.7, -0.16 * spd * dirRx + M.roll * 0.5, 'YXZ');
+    // (leaping, it leans well over towards where it'll land)
+    const tip = up1 ? swell(v1, 0.2, 0.6, 0.7, 1) : 0;
+    body.rotation.set(0.16 * spd * dirFw + 0.05 * crouch + M.pitch * 0.5 + 0.08 * tip, M.torsoYaw * 0.7 + J.s * 0.25 * J.turn, -0.16 * spd * dirRx + M.roll * 0.5 - J.s * 0.1 * tip, 'YXZ');
     body.updateMatrix();
     // eyes look where he's heading, and blink
     const look = Math.max(-0.18, Math.min(0.18, -dirRx * spd * 0.18 + Math.sin(t * 0.7) * 0.04));
@@ -772,17 +869,33 @@ export class OctopusRig {
     for (const L6 of this.legs) {
       const { az, i } = L6;
       const ph = st + (i % 2) * Math.PI + az * 0.3;
-      const lift = spd * 0.16 * Math.max(0, Math.sin(ph)) + M.air;
+      let lift = spd * 0.16 * Math.max(0, Math.sin(ph)) + M.air;
       const swayK = spd * 0.26 * Math.cos(ph);
       const wave = Math.sin(t * 2.4 + i * 1.1) * 0.04 * (1 - spd * 0.5);
-      const ox = Math.sin(az), oz = Math.cos(az);
+      let ox = Math.sin(az), oz = Math.cos(az);
       // base on the mantle's rim (moves with it)
       a.set(ox * 0.19, 0.02, oz * 0.19 * 0.9).applyMatrix4(body.matrix);
-      const reach = 0.7 + wave + crouch * 0.6;
+      let reach = 0.7 + wave + crouch * 0.6, slack = 1, kx = 0, kz = 0;
+      if (v1 >= 0) {
+        // a leap: the tentacles on the side he hits from push off last, trail
+        // under him together, swinging round after his turn, then kick up
+        // behind; the others lead, and reach out to land first
+        const q = clamp01(0.5 - 0.35 * J.s * ox - 0.3 * oz);   // (0: leads, 1: last)
+        const off1 = smooth(clamp01((v1 - 0.12 * q) / 0.24)), on1 = smooth(clamp01((v1 - 0.66 - 0.3 * q) / 0.3));
+        const h = off1 * (1 - on1);
+        const turn = az + (body.rotation.y - J.s * 0.5 * swell(v1, 0.15, 0.45, 0.5, 0.95)) * h;
+        ox = Math.sin(turn); oz = Math.cos(turn);
+        reach = lerp(reach, 0.34, h);
+        slack = 1 - 0.75 * h;
+        const kick = 0.24 * (1 - q) * swell(v1, 0, 0.3, 0.36, 0.8) - 0.55 * q * swell(v1, 0.25, 0.68, 0.72, JUMP_STEP);
+        kx = Math.sin(J.s * J.turn) * kick; kz = Math.cos(J.s * J.turn) * kick;
+        // (a tip leaves the court only once its tentacle is pulled straight)
+        lift += (lerp(0.02, 0.12, 1 - q) * h + Math.abs(kick) * (kick > 0 ? 0.9 : 0.75)) - Math.min(M.air, 0.1) * (1 - off1);
+      }
       // feet trail and reach along the run (three.js x is the model's left)
-      d.set(ox * reach - dirRx * swayK, lift, oz * reach + dirFw * swayK);
-      b.set(a.x + ox * 0.32, a.y - 0.08, a.z + oz * 0.32);
-      cc.set(d.x + ox * 0.06, 0.32 + lift * 0.5, d.z + oz * 0.06);
+      d.set(ox * reach - dirRx * swayK + kx, lift, oz * reach + dirFw * swayK + kz + J.in);
+      b.set(a.x + ox * 0.32 * slack, a.y - 0.08 - 0.2 * (1 - slack), a.z + oz * 0.32 * slack);
+      cc.set(d.x + ox * 0.06 - kx * 0.3, 0.32 + lift * lerp(0.95, 0.5, slack), d.z + oz * 0.06 - kz * 0.3);
       const P = L6.pts, N = P.length;
       for (let k = 0; k < N - 2; k++) cubicPt(P[k], a, b, cc, d, k / (N - 3));
       // the tip flicks outwards along the ground

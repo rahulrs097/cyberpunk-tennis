@@ -242,7 +242,7 @@
       if (d.side === side) lobBack = lob && oppLob;
       else oppLob = lob;
       if (d.side === side) {
-        const ground = d.kind === 'ground' || d.kind === 'power';
+        const ground = d.kind === 'ground' || d.kind === 'power' || d.kind === 'jump';
         if (ground) kinds.add(d.wing);
         else if (d.kind === 'volley' || d.kind === 'powerVolley') kinds.add('volley');
         else if (d.kind === 'overhead') kinds.add('smash');
