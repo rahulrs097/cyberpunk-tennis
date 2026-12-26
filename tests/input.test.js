@@ -106,3 +106,29 @@ test('input: no guest message can break the rally on the host', () => {
     for (const k of ['x', 'y', 'z']) assert.ok(Number.isFinite(g.ball.pos[k]) && Number.isFinite(g.ball.vel[k]), 'ball ' + k + ' at frame ' + i);
   }
 });
+
+test("the tutorial's finger swipes the way its shot is read: a quick flick for a drive, serve or smash, a slow one for the lob", () => {
+  const { Input } = loadEngine();
+  const fs = require('fs'), path = require('path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const main = fs.readFileSync(path.join(__dirname, '..', 'js', 'main.js'), 'utf8');
+  // the flick: from 40% to 53% of the finger's loop
+  const flick = /@keyframes ghostFlick \{ 0%, (\d+)% \{[^}]*\}[^@]*?(\d+)%, 100% \{ transform: translateY\(calc\(-1 \* var\(--len\)\)\)/.exec(html);
+  assert.ok(flick, 'the ghostFlick keyframes');
+  const share = (+flick[2] - +flick[1]) / 100;
+  const loop = (cls) => { const m = new RegExp(`#ghost\\.${cls} \\{ --dur: ([\\d.]+)s`).exec(html); return m ? +m[1] * 1000 : 1300; };
+  const len = (k) => { const m = new RegExp(`GHOST_LEN = \\{[^}]*${k}: ([\\d.]+)`).exec(main); return m ? +m[1] : +/GHOST_FLICK = ([\d.]+)/.exec(main)[1]; };
+  // what a finger copying it would swipe, on a 400 px screen
+  const swipe = (k, ms) => Input.swipeToInput(path12(0, -len(k) * 400, ms), 400);
+  function path12(dx, dy, ms) { const pts = []; for (let i = 0; i <= 12; i++) pts.push({ x: 200 + dx * i / 12, y: 600 + dy * i / 12, t: ms * i / 12 }); return pts; }
+  for (const k of ['up', 'serve']) {
+    const s = swipe(k, loop('g-' + k) * share);
+    assert.ok(!s.lob && s.depth === 1 && s.pace > 0.4 && s.pace < 0.95 && s.over === 0, k + ': a drive at more than half pace, to the baseline ' + JSON.stringify(s));
+  }
+  const smash = swipe('smash', loop('g-smash') * share);
+  assert.ok(!smash.lob && smash.pace > 0.8 && smash.over === 0, 'smash: harder still ' + JSON.stringify(smash));
+  const short = swipe('short', loop('g-short') * share);
+  assert.ok(!short.lob && short.depth < 0.2, 'drop shot: short ' + JSON.stringify(short));
+  const lob = swipe('lob', loop('g-lob') * 0.75);
+  assert.ok(lob.lob, 'the lob is a lob ' + JSON.stringify(lob));
+});

@@ -2,8 +2,17 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.12.0";
+  CT.VERSION = "1.12.1";
   CT.NEWS = [
+    {
+      "v": "1.12.1",
+      "date": "2026-12-26",
+      "notes": [
+        "The tutorial's finger now swipes at the speed a drive needs, so copying it no longer plays a lob.",
+        "Copying the finger on a serve lands it in the box, and on other shots sends the ball where the finger points.",
+        "The finger no longer comes back after a ball that was out of reach or too awkward to make."
+      ]
+    },
     {
       "v": "1.12.0",
       "date": "2026-12-26",

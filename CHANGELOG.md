@@ -23,6 +23,12 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.12.1 - 2026-12-26
+
+- The tutorial's finger now swipes at the speed a drive needs, so copying it no longer plays a lob.
+- Copying the finger on a serve lands it in the box, and on other shots sends the ball where the finger points.
+- The finger no longer comes back after a ball that was out of reach or too awkward to make.
+
 ## 1.12.0 - 2026-12-26
 
 - Philosopher can jump into his forehand and Octopus into his backhand: swipe hard at a high, slow ball when you're set.

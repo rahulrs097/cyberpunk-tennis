@@ -434,7 +434,11 @@
     g.phase = 'pointOver';
     g.phaseWall = 0;
     for (const p of g.players) p.pending = null;
-    emit(g, 'drill', { ok, text, x: at ? at.x : null, y: at ? at.y : null, shot: g.lastShot && g.lastShot.side === 0 ? g.lastShot : null });
+    // (a fed ball that went by out of the player's reach: no swipe could have
+    // made it, so the tutorial doesn't show them one)
+    const p0 = g.players[0], c = p0.cross;
+    const outOfReach = text === 'Missed' && !!c && c.t >= g.lastHitT && !reachedAt(p0, c);
+    emit(g, 'drill', { ok, text, x: at ? at.x : null, y: at ? at.y : null, shot: g.lastShot && g.lastShot.side === 0 ? g.lastShot : null, outOfReach });
   }
 
   function requestToss(g, side) {
@@ -2148,6 +2152,8 @@
   // How far into a jumping shot p is, in game seconds since contact
   // (0..air is in the air, then landing and recovering until air +
   // recover), or -1 when not jumping.
+  CT.AIM_FULL = AIM_FULL;
+  CT.predictCross = predictCross;
   CT.JUMP = { air: JUMP_AIR, recover: JUMP_RECOVER };
   CT.jumpPhase = (g, p) => (jumping(g, p) ? g.time - p.jumpAt : -1);
   // Could p jump into this ball if they meet it at `pos` (with the swipe

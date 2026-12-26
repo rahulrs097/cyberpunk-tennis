@@ -1009,6 +1009,19 @@ test('the machine never returns a ball, and missing it is a failed rep', () => {
   assert.equal(g.match.games[0] + g.match.games[1], 0, 'the score never moves');
 });
 
+test('a fed ball missed out of reach says so, so the tutorial shows no swipe for it', () => {
+  // (automove off and the player kept far from the forehand feed)
+  const CT = loadEngine();
+  const ends = [];
+  const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', control: ['human', 'feeder'], autoMove: [false, false], timeScale: 0.75,
+    drill: { reps: 0, wing: 'fh' }, onEvent: (t, e) => { if (t === 'drill') ends.push(e); } });
+  for (let i = 0; i < 60 * 30 && ends.length < 2; i++) { g.players[0].x = g.players[0].tx = -7; CT.updateGame(g, 1 / 60); }
+  assert.ok(ends.length >= 2 && ends.every((e) => e.text === 'Missed' && e.outOfReach === true), JSON.stringify(ends));
+  // one in reach that went by is a miss like any other
+  const near = drill(CT, { wing: 'fh' }, false).ends;
+  assert.ok(near.every((e) => e.text === 'Missed' && e.outOfReach === false), JSON.stringify(near));
+});
+
 test('volley and smash drills: the player at the net hits the ball out of the air', () => {
   const CT = loadEngine();
   for (const [feed, kinds] of [['volley', ['volley', 'powerVolley']], ['smash', ['overhead']]]) {
