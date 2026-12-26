@@ -2150,6 +2150,10 @@
   // recover), or -1 when not jumping.
   CT.JUMP = { air: JUMP_AIR, recover: JUMP_RECOVER };
   CT.jumpPhase = (g, p) => (jumping(g, p) ? g.time - p.jumpAt : -1);
+  // Could p jump into this ball if they meet it at `pos` (with the swipe
+  // already made, if there is one)? For the 3D players' legs to get ready.
+  const JUMP_SWIPE = { pace: 1, spinDir: 1, lob: false };
+  CT.mayJump = (g, p, wing, pos, input) => jumpable(g, p, wing, pos, input || JUMP_SWIPE);
   CT.snapshot = snapshot;
   CT.applySnapshot = applySnapshot;
   CT.cleanEvent = cleanEvent;
