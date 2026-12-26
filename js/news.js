@@ -2,15 +2,32 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.11.0";
+  CT.VERSION = "1.12.0";
   CT.NEWS = [
     {
-      "v": "1.11.0",
+      "v": "1.12.0",
       "date": "2026-12-26",
       "notes": [
         "Philosopher can jump into his forehand and Octopus into his backhand: swipe hard at a high, slow ball when you're set.",
         "A jumping shot is faster but harder to time, and you can't move until you've landed.",
         "The CPU jumps on high, slow balls into the open court, so soft rallies end sooner."
+      ]
+    },
+    {
+      "v": "1.11.0",
+      "date": "2026-12-26",
+      "notes": [
+        "3D players swing like real pros, built from motion capture: the Philosopher after Tsitsipas, the Octopus after Medvedev.",
+        "New 3D one-handed backhand, slices, serve and smash, and a toss you don't hit is caught.",
+        "The racket never goes behind a 3D player's back, also when reaching for a low ball at their feet.",
+        "Settings > About has a Credits page for the sounds, art, code and motion data the game uses."
+      ]
+    },
+    {
+      "v": "1.10.4",
+      "date": "2026-12-26",
+      "notes": [
+        "Fast swipes read as fast even when the game is busy drawing, so full pace and overhits are easier to reach."
       ]
     },
     {
