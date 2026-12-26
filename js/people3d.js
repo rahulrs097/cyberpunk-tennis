@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Body, glowMat, litMat, thicken } from './real3d.js';
-import { OctopusRig, PhilosopherRig, clamp01, joint3, set } from './rig3d.js';
+import { OctopusRig, PhilosopherRig, clamp01, joint3 } from './rig3d.js';
 
 const DIR = 'models/players/';
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -230,7 +230,7 @@ function buildPhilosopher(kit, colors, light) {
             b.hand.quaternion.copy(frame(q, a, fd)).multiply(b.h0);
           } else b.hand.quaternion.copy(frame(q, fd, b.n)).multiply(b.f0);
           b.wrist.copy(b.grip).applyQuaternion(b.hand.quaternion).negate().add(r.hand);
-          joint3(b.elbow, r.shoulder, b.wrist, UARM, FARM, set(w, r.s * 0.6, -1, -0.2));
+          joint3(b.elbow, r.shoulder, b.wrist, UARM, FARM, r.hint);
         }
         // (n: the axis the elbow bends about, kept while the arm is straight)
         a.subVectors(b.elbow, r.shoulder); fd.subVectors(b.wrist, b.elbow);

@@ -73,7 +73,7 @@ test('the 3D players and cars are there, and kept for offline once fetched', () 
     assert.ok(fs.statSync(path.join(root, 'models/cars', f)).size > 1000);
     assert.match(`/models/cars/${f}`, lazy);
   }
-  for (const f of ['people3d', 'rig3d', 'real3d', 'cars3d', 'glow3d', 'mirror3d', 'render3d']) assert.match(`/js/${f}.js`, lazy);
+  for (const f of ['people3d', 'rig3d', 'strokes', 'real3d', 'cars3d', 'glow3d', 'mirror3d', 'render3d']) assert.match(`/js/${f}.js`, lazy);
 });
 
 test('a broken pixel never reaches the glow', () => {

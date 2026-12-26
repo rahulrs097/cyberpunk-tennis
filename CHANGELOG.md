@@ -23,6 +23,12 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.11.0 - 2026-12-26
+
+- 3D players swing like real pros, built from motion capture: the Philosopher after Tsitsipas, the Octopus after Medvedev.
+- New 3D one-handed backhand, serve and smash, with the racket meeting the ball where it really is.
+- The racket never goes behind a 3D player's back, also when reaching for a low ball at their feet.
+
 ## 1.10.4 - 2026-12-26
 
 - Fast swipes read as fast even when the game is busy drawing, so full pace and overhits are easier to reach.

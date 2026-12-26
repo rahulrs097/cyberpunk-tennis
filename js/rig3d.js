@@ -1,12 +1,13 @@
 // How the 3D players move (Settings > 3D players, js/people3d.js): from the same pose the flat cards are drawn from
 // (render.js playerPose) to joints in space, each frame. Walk cycle, ready
-// position, backswing, ground strokes, serve and smash.
+// position, and the strokes, played from motion capture of real players
+// (js/strokes.js) and fitted to the real ball.
 // Nothing here draws, or feeds back into the game.
 import * as THREE from 'three';
+import { STROKES, STEP, T0, N as SN, CH, W } from './strokes.js';
 
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const clamp01 = (x) => Math.max(0, Math.min(1, x));
-const easeOut = (x) => 1 - (1 - x) * (1 - x);
 export const smooth = (x) => x * x * (3 - 2 * x);
 
 // Local frame of the model: rx to its right, up, fw towards the net.
@@ -19,43 +20,8 @@ function cubicPt(out, a, b, c, d, t) {
   return out.set(0, 0, 0).addScaledVector(a, u * u * u).addScaledVector(b, 3 * u * u * t).addScaledVector(c, 3 * u * t * t).addScaledVector(d, t * t * t);
 }
 
-// ---------------- the stroke, in 3D ----------------
-// Where the racket hand is (h), the way the shaft points from it (d) and the
-// way the strings face (n), at progress e (0..1) of a stroke, in the model's
-// local frame before the shoulders turn. s = 1 for the right side.
-const K_SERVE = [
-  // e, hand (rx, up, fw), shaft, the way the strings face
-  [0.0, [0.25, 1.10, 0.25], [0.15, 0.3, 1.0], [-1, 0, 0.15]],      // set: racket out in front
-  [0.3, [0.36, 1.70, -0.10], [0.3, 0.85, -0.45], [-1, 0, 0]],     // trophy: racket head up behind his head
-  [0.5, [0.20, 2.45, 0.22], [0.0, 1.0, 0.3], [0, 0.15, 1]],       // contact, high up
-  [0.75, [0.0, 1.55, 0.62], [-0.3, -0.35, 1.0], [0, 0.15, 1]],
-  [1.0, [-0.38, 0.98, 0.28], [-0.6, -0.8, 0.15], [0, 0.15, 1]],
-];
 const tv = new THREE.Vector3(), tw = new THREE.Vector3();
-function serveAt(e, out) {
-  let i = 0;
-  while (i < K_SERVE.length - 2 && e > K_SERVE[i + 1][0]) i++;
-  const [e0, h0, d0, n0] = K_SERVE[i], [e1, h1, d1, n1] = K_SERVE[i + 1];
-  const u = smooth(clamp01((e - e0) / (e1 - e0)));
-  set(out.h, lerp(h0[0], h1[0], u), lerp(h0[1], h1[1], u), lerp(h0[2], h1[2], u));
-  set(out.d, lerp(d0[0], d1[0], u), lerp(d0[1], d1[1], u), lerp(d0[2], d1[2], u)).normalize();
-  set(out.n, lerp(n0[0], n1[0], u), lerp(n0[1], n1[1], u), lerp(n0[2], n1[2], u));
-  return out;
-}
-function groundAt(s, e, out) {
-  const phi = lerp(2.3, -1.6, e);                      // round the body: back, beside, across
-  const rad = 0.6 + 0.14 * Math.sin(e * Math.PI);
-  const up = 0.82 + 0.85 * e * e;                       // low through the ball, high finish
-  const sx = Math.sin(phi), cz = Math.cos(phi);
-  set(out.h, s * sx * rad, up, cz * rad);
-  // radial (outwards), and the way the hand is moving (phi falling)
-  set(tv, s * sx, 0, cz);
-  set(tw, -s * cz, 0, sx);
-  const k = lerp(-0.9, 0.7, e), lift = lerp(-0.35, 1.7, e * e);
-  out.d.copy(tv).addScaledVector(tw, k).add(tw.set(0, lift, 0)).normalize();
-  set(out.n, -s * cz, 0.1, sx);
-  return out;
-}
+// The ready position: racket out in front, head up and to the left
 function readyAt(spd, t, st, out) {
   const bob = Math.sin(t * 6) * 0.03 * (1 - spd) + Math.sin(st) * 0.07 * spd;
   set(out.h, 0.36, 0.98 + bob - 0.05 * spd, 0.45);
@@ -64,19 +30,64 @@ function readyAt(spd, t, st, out) {
   return out;
 }
 const mk = () => ({ h: new THREE.Vector3(), d: new THREE.Vector3(), n: new THREE.Vector3() });
-const A0 = mk(), A1 = mk();
+const A0 = mk();
+
+// ---------------- the strokes ----------------
+// Each stroke is a table of poses on its own clock tau (0: the ball is
+// struck), from the ready position and back to it: the chest's and hips'
+// turn, how low the hips are, the lean, both hands (from their shoulders,
+// in the chest's turned frame), where the racket points and its strings
+// face, and the elbows. Forehands, the Octopus's two-handed backhand and the
+// volleys are real players' strokes (Philosopher's after Tsitsipas,
+// Octopus's after Medvedev); the one-handed backhand, serve and smash are
+// drawn after them (tools/strokes/build.py).
+const SV = new Float32Array(W), VECS = ['h', 'd', 'n', 'e', 'f', 'fe'];
+const mkStroke = () => ({ hy: 0, sy: 0, drop: 0, air: 0, lean: 0, bend: 0, grip: 0,
+  h: new THREE.Vector3(), d: new THREE.Vector3(), n: new THREE.Vector3(), e: new THREE.Vector3(), f: new THREE.Vector3(), fe: new THREE.Vector3() });
+function strokeAt(tab, tau, out) {
+  const x = Math.max(0, Math.min(SN - 1, (tau - T0) / STEP));
+  const i = Math.min(SN - 2, Math.floor(x)), u = x - i, u2 = u * u, u3 = u2 * u;
+  const i0 = Math.max(0, i - 1) * W, i1 = i * W, i2 = (i + 1) * W, i3 = Math.min(SN - 1, i + 2) * W;
+  // (Catmull-Rom; 0.005 = its 1/2 times the table's 1/100)
+  for (let c = 0; c < W; c++) {
+    const p0 = tab[i0 + c], p1 = tab[i1 + c], p2 = tab[i2 + c], p3 = tab[i3 + c];
+    SV[c] = 0.005 * (2 * p1 + (p2 - p0) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 + (3 * p1 - p0 - 3 * p2 + p3) * u3);
+  }
+  out.hy = SV[CH.hy[0]]; out.sy = SV[CH.sy[0]]; out.drop = SV[CH.drop[0]]; out.air = SV[CH.air[0]];
+  out.lean = SV[CH.lean[0]]; out.bend = SV[CH.bend[0]]; out.grip = clamp01(SV[CH.grip[0]]);
+  for (let j = 0; j < VECS.length; j++) { const k = VECS[j], o = CH[k][0]; out[k].set(SV[o], SV[o + 1], SV[o + 2]); }
+  out.d.normalize();
+  return out;
+}
+// Each kind of stroke: how long before the ball it starts (its table is the
+// ready position until then), and when its table is back in the ready
+// position after; how far the feet turn with the hips (an open stance on
+// the forehand, closed on the backhand, side-on to serve)
+const KIND = {
+  fh: { start: 0.95, end: 0.8, stance: 0.35 }, bh: { start: 0.95, end: 0.8, stance: 0.65 },
+  fhv: { start: 0.6, end: 0.6, stance: 0.5 }, bhv: { start: 0.6, end: 0.6, stance: 0.6 },
+  oh: { start: 0.95, end: 0.8, stance: 0.8 }, serve: { start: 0.95, end: 0.8, stance: 0.85 },
+};
+const SWING_T = 0.28;       // the game's swing: p.swing 0 to 1 in this many seconds after contact
+const SERVE_SET = -0.7;     // on the serve's clock: standing ready to toss
+const RL = 0.57;            // hand to the racket's sweet spot
+const CATCH = 0.08;         // an early or late swing catches up with its clock in this long
+const XF = 0.18;            // a change of stroke mid-way blends across in this long
+const HEAD_C = 0.5, KO_BACK = -0.12;   // the racket head's middle, along the shaft from the hand; behind the back: behind this
+const JUMP_H = 0.35;        // a jumping shot's leap (0.4 m)
+const JUMP_LEAD = 0.1;      // a planned one leaves the ground this long before contact,
+const JUMP_PRE = 0.26;      // and is this high up when it meets the ball
 
 // ---------------- 3D-only movement ----------------
 // What the flat sprites can't do: feet that stay planted on the court and
 // step (side shuffles, crossovers when sprinting, a split step as the
-// opponent hits, a lunge to a wide ball), the whole body turning side-on
-// for the backswing and unwinding through the ball, and the racket meeting
-// the real ball where it is, not on a fixed arc. All in the model's own
-// frame (three.js units, before its 1.15 scale); the feet are kept in
-// world space so they don't slide.
+// opponent hits, a lunge to a wide ball), the strokes above, the racket
+// meeting the real ball where it is. All in the model's own frame (three.js
+// units, before its 1.15 scale); the feet are kept in world space so they
+// don't slide.
 const SHOULDER_PH = 1.42;   // shoulder height of the Philosopher at rest
 const UPV = new THREE.Vector3(0, 1, 0);
-const CONTACT_Z = 0.42;     // where a ground stroke is met, in front of the body
+const CONTACT_Z = 0.3;      // where a ground stroke is met, in front of the body (the game's own, 0.35 m)
 const HAND_FRONT = 0.28, HAND_OUT = 0.42;   // the racket hand at contact: at least this far out in front
 const QX = new THREE.Vector3(), QY = new THREE.Vector3(), QZ = new THREE.Vector3(), QM = new THREE.Matrix4();
 const quatOf = (q, d, n) => {
@@ -88,73 +99,160 @@ const quatOf = (q, d, n) => {
   return q.setFromRotationMatrix(QM.makeBasis(X, Y, Z));
 };
 const STILL = { g: { ball: null, phase: '' }, p: { moving: false, v: 0, dirX: 0, dirY: 0, side: 0, ch: { speed: 5, overheadZ: 2.4 } } };
-const mkPose = () => ({ h: new THREE.Vector3(), q: new THREE.Quaternion() });
-const poseFrom = (P, A) => { P.h.copy(A.h); quatOf(P.q, A.d, A.n); return P; };
-const blendPose = (out, a, b, u) => { out.h.lerpVectors(a.h, b.h, u); out.q.slerpQuaternions(a.q, b.q, u); return out; };
+// a whole pose: racket hand and its turn, free hand, both elbows' bend, the turns of chest and hips, crouch, lean
+const mkPose = () => ({ h: new THREE.Vector3(), q: new THREE.Quaternion(), off: new THREE.Vector3(), eh: new THREE.Vector3(), feh: new THREE.Vector3(),
+  ty: 0, hy: 0, crouch: 0, lean: 0, bend: 0, air: 0, grip: 0 });
+const copyPose = (o, a) => {
+  o.h.copy(a.h); o.q.copy(a.q); o.off.copy(a.off); o.eh.copy(a.eh); o.feh.copy(a.feh);
+  o.ty = a.ty; o.hy = a.hy; o.crouch = a.crouch; o.lean = a.lean; o.bend = a.bend; o.air = a.air; o.grip = a.grip;
+  return o;
+};
+const blendPose = (o, a, b, u) => {
+  o.h.lerpVectors(a.h, b.h, u); o.q.slerpQuaternions(a.q, b.q, u); o.off.lerpVectors(a.off, b.off, u);
+  o.eh.lerpVectors(a.eh, b.eh, u); o.feh.lerpVectors(a.feh, b.feh, u);
+  o.ty = lerp(a.ty, b.ty, u); o.hy = lerp(a.hy, b.hy, u); o.crouch = lerp(a.crouch, b.crouch, u); o.lean = lerp(a.lean, b.lean, u);
+  o.bend = lerp(a.bend, b.bend, u); o.air = lerp(a.air, b.air, u); o.grip = lerp(a.grip, b.grip, u);
+  return o;
+};
+const EH_R = L(0.6, -1, -0.2), EH_L = L(-0.6, -1, -0.2);   // elbows hanging: down and out
+const EU = new THREE.Euler(0, 0, 0, 'YXZ'), EM = new THREE.Matrix4();
+const QF = new THREE.Quaternion(), QF2 = new THREE.Quaternion(), QI = new THREE.Quaternion();
 
 class Motion {
-  // twoHanded: both hands stay on the racket through a backhand; otherwise
-  // the free hand holds the throat on the backswing and lets go to swing
-  constructor(shoulderY, twoHanded = false) {
+  // style: whose strokes (js/strokes.js); shoulders: where his shoulders
+  // are from the hips, in the chest's frame
+  constructor(shoulderY, style = 'philosopher', shoulders = [L(0.2, 0.55, 0), L(-0.2, 0.55, 0)]) {
     this.shY = shoulderY;
-    this.twoHanded = twoHanded;
+    this.S0 = shoulders;
+    const tab = (k) => STROKES[`${style}.${k}`] || STROKES[k];
+    this.tabs = { fh: tab('fh'), bh: tab('bh'), fhv: tab('fhv'), bhv: tab('bhv'), oh: tab('oh'), serve: tab('serve') };
     this.grip = 0; this.shiftS = new THREE.Vector3();
     this.feet = [0, 1].map(() => ({ w: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), air: false, t: 0, dur: 0.2, h: 0.08 }));
     this.ready = false;
     this.lastHitter = null; this.split = 0;
-    this.wing = null; this.over = false; this.locked = false; this.wingW = 1;
+    this.wing = null; this.over = false; this.vol = false; this.locked = false;
     this.wasSwing = false;
-    this.contact = mkPose(); this.back = mkPose(); this.finish = mkPose(); this.cur = mkPose(); this.tmpP = mkPose(); this.rdy = mkPose();
+    this.stk = null;   // the stroke being played: { kind, s, tab, phase: 'pre' | 'swing' | 'post', tau, k, hit }
+    this.P = mkStroke(); this.P0 = mkStroke();
+    this.koC = new THREE.Vector3(); this.koD = new THREE.Vector3();
+    this.koTop = 1.55; this.koHalf = 0.38;   // (where the body hides it: up to the shoulders, or a tall mantle's top; and its half width)
+    this.cur = mkPose(); this.rdy = mkPose(); this.from = mkPose(); this.o = mkPose(); this.xf = 0;
+    this.fitH = new THREE.Vector3(); this.fitQ = new THREE.Quaternion(); this.fitHS = new THREE.Vector3(); this.fitQS = new THREE.Quaternion(); this.fitOn = false;
     this.lastT = null;
     this.pc = new THREE.Vector3(); this.pcF = new THREE.Vector3();
     this.hipYaw = 0; this.torsoYaw = 0; this.headYaw = 0; this.runTurn = 0;
     this.out = {
       feet: [{ x: 0, z: 0, lift: 0, yaw: 0 }, { x: 0, z: 0, lift: 0, yaw: 0 }],
       hand: new THREE.Vector3(), q: new THREE.Quaternion(), shaft: new THREE.Vector3(), off: new THREE.Vector3(), shift: new THREE.Vector3(), grip: 0,
+      eh: new THREE.Vector3(), feh: new THREE.Vector3(), sh: [new THREE.Vector3(), new THREE.Vector3()],
     };
     this.bl = new THREE.Vector3(); this.bv = new THREE.Vector3(); this.vl = new THREE.Vector3();
-    this.tw = new THREE.Vector3(); this.tw2 = new THREE.Vector3();
+    this.tw = new THREE.Vector3(); this.tw2 = new THREE.Vector3(); this.tw3 = new THREE.Vector3();
     // (the feet's scratch, so a frame makes no garbage)
     this.want0 = [new THREE.Vector3(), new THREE.Vector3()]; this.land = [new THREE.Vector3(), new THREE.Vector3()];
     this.errs = [0, 0]; this.lungeTo = { x: 0, z: 0 }; this.lastRoot = null;
   }
-  // where the ball will be after dt (local frame, local gravity), bouncing once
+  // where the ball will be after dt (local frame, local gravity), bouncing
+  // once (this.bounced: it does on the way)
   predict(out, p, vel, dt, gl) {
     let y = p.y, vy = vel.y, tt = dt;
+    this.bounced = false;
     if (y > 0.04 && y + vy * tt - 0.5 * gl * tt * tt < 0.04) {
       const tb = (vy + Math.sqrt(Math.max(0, vy * vy + 2 * gl * (y - 0.04)))) / gl;
-      if (tb > 0 && tb < tt) { vy = -(vy - gl * tb) * 0.72; y = 0.04; tt -= tb; }
+      if (tb > 0 && tb < tt) { vy = -(vy - gl * tb) * 0.72; y = 0.04; tt -= tb; this.bounced = true; }
     }
     return out.set(p.x + vel.x * dt, Math.max(0.05, y + vy * tt - 0.5 * gl * tt * tt), p.z + vel.z * dt);
   }
-  // the racket held so its head meets point pc (a ground stroke, or overhead)
-  contactAt(P, pc, over, s) {
-    const d = this.tw, n = this.tw2;
-    // (met beside him at the latest, never behind his back)
-    if (!over) pc = this.pcF.set(pc.x, pc.y, Math.max(pc.z, 0.12 * Math.abs(pc.x)));
-    if (over) d.set(0, 1, 0.3);
-    else {
-      d.set(pc.x, 0, pc.z);
-      if (d.lengthSq() < 1e-4) d.set(-s, 0, 0.3);
-      d.normalize();
-      // a low ball: racket head dropped; a high one: level
-      d.y = Math.max(-0.75, Math.min(0.35, (pc.y - 1.0) * 0.9));
+  // the ball's flight by the game's own physics (CT.stepBall, when it's
+  // there): how long until it reaches his contact plane (null: it doesn't),
+  // where (into at, world), and whether it bounces on the way
+  flight(b, p, at, scale) {
+    const CTg = globalThis.CT;
+    if (!CTg || !CTg.stepBall) return null;
+    const c = this.sim || (this.sim = { pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 } });
+    c.pos.x = b.pos.x; c.pos.y = b.pos.y; c.pos.z = b.pos.z; c.vel.x = b.vel.x; c.vel.y = b.vel.y; c.vel.z = b.vel.z;
+    c.spin = b.spin || 0; c.side = b.side || 0; c.inFlight = true; c.netted = !!b.netted; c.active = true;
+    const fwd = p.fwd || 1, plane = fwd * p.y + CONTACT_Z * scale;
+    let t = 0, bounced = false;
+    for (let i = 0; i < 160; i++) {
+      const ev = CTg.stepBall(c, 1 / 120);
+      t += 1 / 120;
+      if (ev === 'net') return null;
+      if (ev === 'bounce') { if (bounced) return null; bounced = true; }
+      if (fwd * c.pos.y <= plane) { this.bounced = bounced; at.set(c.pos.x, c.pos.z, -c.pos.y); return t; }
     }
-    d.normalize();
-    n.set(0, 0.05, 1);
-    P.h.copy(pc).addScaledVector(d, -0.57);
+    return null;
+  }
+  // shoulder i (0: the racket's) for a body at hips y, shift sh, turned ty, leaning
+  shoulder(out, i, y, sh, ty, lean, bend) {
+    EM.makeRotationFromEuler(EU.set(lean, ty, bend, 'YXZ'));
+    return out.copy(this.S0[i]).applyMatrix4(EM).add(tv.set(sh.x, y, sh.z));
+  }
+  // the stroke's pose at contact moved to meet the ball at pc: how far its
+  // hand moves (fitH) and how its racket turns (fitQ) there. P0: the
+  // table at contact; y, sh: the body then
+  fitTo(pc, over, y, sh) {
+    const P0 = this.P0, S = this.shoulder(this.tw3, 0, y, sh, P0.sy, P0.lean, P0.bend);
+    const h0 = this.tw.copy(P0.h).applyAxisAngle(UPV, P0.sy).add(S);
+    const d0 = this.tw2.copy(P0.d).applyAxisAngle(UPV, P0.sy);
+    const d = QY.copy(d0);
+    if (!over) {
+      // (met beside him at the latest, never behind his back)
+      pc = this.pcF.set(pc.x, pc.y, Math.max(pc.z, 0.12 * Math.abs(pc.x)));
+      // a low ball: racket head dropped; a high one: level
+      const c0 = h0.y + d0.y * RL;
+      const el = Math.max(-0.9, Math.min(0.45, Math.asin(Math.max(-1, Math.min(1, d0.y))) + (pc.y - c0) * 0.9));
+      const hz = Math.hypot(d0.x, d0.z) || 1;
+      d.set(d0.x / hz * Math.cos(el), Math.sin(el), d0.z / hz * Math.cos(el));
+    }
+    const H = QZ.copy(pc).addScaledVector(d, -RL);
     // a ball in close by his feet: the hand stays out in front of him and the
     // racket reaches down from there, never tucked into (or behind) his body
-    if (!over && (P.h.z < HAND_FRONT || Math.hypot(P.h.x, P.h.z) < HAND_OUT)) {
-      P.h.z = Math.max(P.h.z, HAND_FRONT);
-      const r = Math.hypot(P.h.x, P.h.z);
-      if (r < HAND_OUT) { P.h.x *= HAND_OUT / r; P.h.z *= HAND_OUT / r; }
-      P.h.y = Math.max(P.h.y, 0.6);
-      d.subVectors(pc, P.h).normalize();
+    if (!over && (H.z < HAND_FRONT || Math.hypot(H.x, H.z) < HAND_OUT)) {
+      H.z = Math.max(H.z, HAND_FRONT);
+      const r = Math.hypot(H.x, H.z);
+      if (r < HAND_OUT) { H.x *= HAND_OUT / r; H.z *= HAND_OUT / r; }
+      H.y = Math.max(H.y, 0.6);
+      d.subVectors(pc, H).normalize();
     }
-    quatOf(P.q, d, n);
-    return P;
+    this.fitH.subVectors(H, h0);
+    this.fitQ.setFromUnitVectors(d0.normalize(), d);
+    // (kept in the chest's frame, so that before and after contact, with the
+    // chest turned, the hand moves along with it: in towards the chest, not
+    // round behind the body)
+    this.fitH.applyAxisAngle(UPV, -P0.sy);
+    QF.setFromAxisAngle(UPV, P0.sy);
+    this.fitQ.premultiply(QF2.copy(QF).invert()).multiply(QF);
+    this.fitOn = true;
   }
+  // The racket head never behind his back: one that would be behind the
+  // body, inside the shoulders (as a forehand's lag can leave it, the racket
+  // trailing back from a hand by the hip), is turned out about the hand to
+  // the side the hand is on, just far enough. (side: the stroke's, if the
+  // hand is in the middle; 1 his right)
+  // (h, q: the racket hand and its turn; yaw, cx, cz: the body's turn and
+  // middle; q is changed)
+  keepOut(h, q, yaw, cx, cz, side) {
+    const c = this.koC, D = this.koD;
+    const inside = (phi) => {
+      D.set(0, 1, 0).applyQuaternion(q).applyAxisAngle(UPV, phi);
+      c.copy(h).addScaledVector(D, HEAD_C);
+      if (c.y < 0.55 || c.y > this.koTop) return false;
+      c.x -= cx; c.z -= cz; c.applyAxisAngle(UPV, -yaw);
+      return c.z < KO_BACK && Math.abs(c.x) < this.koHalf;
+    };
+    if (!inside(0)) return;
+    c.copy(h); c.x -= cx; c.z -= cz;
+    const hx = c.applyAxisAngle(UPV, -yaw).x;   // (three.js -x is his right)
+    const dir = Math.abs(hx) > 0.05 ? (hx < 0 ? 1 : -1) : side;   // (turning +y swings a racket pointing back to his right)
+    if (inside(dir * 1.6)) return;
+    let lo = 0, hi = 1.6;
+    for (let i = 0; i < 8; i++) { const m = (lo + hi) / 2; if (inside(dir * m)) lo = m; else hi = m; }
+    q.premultiply(QF.setFromAxisAngle(UPV, dir * hi));
+  }
+
+  // blend across from the pose now, over xt seconds (a stroke cut short, or changed)
+  cut(xt = XF) { if (this.o.ok) { copyPose(this.from, this.o); this.xf = 1; this.xt = xt; } }
   step(pose, root, info, armLen) {
     const { g, p } = info;
     const out = this.out, b = g.ball, scale = root.scale.x, yaw = root.rotation.y;
@@ -183,9 +281,8 @@ class Motion {
     }
     this.split = Math.max(0, this.split - dt);
 
-    // ---- the stroke ----
+    // ---- the ball coming: where and when it'll be met, which side ----
     const swinging = pose.swing >= 0;
-    const e = swinging ? easeOut(Math.min(1, pose.swing)) : 0;
     let tta = Infinity;
     let incoming = haveBall && g.phase === 'rally' && b.inFlight && b.lastHitter !== p.side && bv.z < -1;
     if (incoming) {
@@ -194,135 +291,166 @@ class Motion {
       // behind his back: the racket comes back to the ready position
       if (tta < -0.05) { incoming = false; tta = Infinity; }
     }
-    if (incoming) {
-      if (tta < 1.2) {
-        this.predict(this.pc, bl, bv, Math.max(0, tta), gl);
+    let flown = null;
+    if (incoming && tta > 0 && tta < 1.6) {
+      // (to the game's physics: drag, spin, the bounce)
+      flown = this.flight(b, p, this.tw, scale);
+      if (flown != null) tta = flown;
+    }
+    // (the game's own plan for this ball, for the CPU and automove: where
+    // he'll be, and which side he'll take it on)
+    const plan = p.plan && !p.leaving && p.plan.wing ? p.plan : null;
+    if (incoming && tta < 1.2) {
+      const fwd = p.fwd || 1, at = this.tw;
+      if (flown != null && plan) this.pc.set(-fwd * (at.x - plan.x) / scale, at.y / scale, fwd * (-at.z - plan.y) / scale);
+      else {
+        if (flown != null) root.worldToLocal(this.pc.copy(at));
+        else this.predict(this.pc, bl, bv, Math.max(0, tta), gl);
         // (relative to where his run is taking him)
         this.pc.addScaledVector(vl, -Math.min(tta, 0.3));
-        // forehand or backhand: picked as the backswing starts, and changed
-        // only by a clear change of side until the last moment
-        if (tta < 0.8 && !this.locked) {
-          const wing = this.pc.x < 0 ? 1 : -1;   // (three.js -x is his right)
-          if (this.wing == null || Math.abs(this.pc.x) > 0.15) this.wing = wing;
-          this.over = this.pc.y > (p.ch.overheadZ / scale);
-          if (tta < 0.3) this.locked = true;
-        }
+      }
+      // forehand or backhand, volley or not: picked as the backswing starts,
+      // and changed only by a clear change until the last moment
+      if (tta < 0.95 && !this.locked) {
+        const wing = plan ? (plan.wing === 'bh' ? -1 : 1) : this.pc.x < 0 ? 1 : -1;   // (three.js -x is his right)
+        if (this.wing == null || plan || Math.abs(this.pc.x) > 0.3) this.wing = wing;
+        this.over = this.pc.y > (p.ch.overheadZ / scale);
+        this.vol = !this.bounced && !(b.bounces > 0);
+        if (tta < 0.3) this.locked = true;
       }
     }
-    let s = this.wing != null ? this.wing : pose.prepWing === 'bh' ? -1 : 1;
-    if (swinging && pose.wing) s = pose.wing === 'bh' ? -1 : 1;
-    const serve = swinging ? pose.wing === 'serve' : !!pose.toss;
-    // (the toss goes back to the trophy, not to a ground stroke's backswing
-    // with the racket down behind his hips)
-    const over = swinging ? (pose.wing === 'oh' || pose.wing === 'serve') : serve || (this.over && this.wing != null);
-    // (an overhead is hit on his racket side whichever side the ball is: he
-    // turns side-on as for a serve, never the other way with the racket behind him)
-    if (over) s = 1;
-    // (eased from one side to the other, so a change of wing in the backswing
-    // brings the racket round in front of him, never across behind his back)
-    this.wingW += (s - this.wingW) * (dt <= 0 ? 1 : 1 - Math.exp(-dt * 12));
-    let coil = 0, crouch = 0, offOnRacket = false, grip = 0;
-    const bhGround = s < 0 && !over && !serve;
-    const cur = this.cur;
-    readyAt(spdN, pose.t, pose.stride != null ? pose.stride : pose.t * 9, A0);
-    A0.h.y += 0.1;
-    poseFrom(this.rdy, A0);
-    if (over) { serveAt(0.3, A1); poseFrom(this.back, A1); serveAt(1, A1); poseFrom(this.finish, A1); }
-    else { groundAt(s, 0, A1); poseFrom(this.back, A1); groundAt(s, 1, A1); poseFrom(this.finish, A1); }
+
+    // ---- which stroke, and how far through it ----
+    const serving = g.server === p.side && (g.phase === 'preServe' || pose.toss);
+    let stk = this.stk, tau = 0;
+    const tabOf = (kind) => this.tabs[kind];
     if (swinging) {
-      if (!this.wasSwing) {
-        // met now: the follow-through starts from the real ball
-        if (haveBall && Math.hypot(bl.x, bl.z) < 1.8) this.contactAt(this.contact, bl, over, s);
-        else if (this.wing == null) { (over ? serveAt(0.5, A1) : groundAt(s, 0.35, A1)); poseFrom(this.contact, A1); }
-      }
-      if (over) blendPose(cur, this.contact, this.finish, e);
-      else {
-        // (through the ball out in front of him on the way to the finish: one
-        // turn from the contact straight to the finish is near a half turn,
-        // and could go the other way round, the racket swinging behind him)
-        groundAt(s, 0.55, A1); poseFrom(this.tmpP, A1);
-        if (e < 0.4) blendPose(cur, this.contact, this.tmpP, e / 0.4);
-        else blendPose(cur, this.tmpP, this.finish, (e - 0.4) / 0.6);
-      }
-      if (bhGround && this.twoHanded) grip = 1;
-      coil = over ? 0.6 * (1 - e) - 0.3 * e : -0.7 * e;
-      crouch = over ? 0.04 * Math.sin(e * Math.PI) : 0.07 * Math.sin(e * Math.PI) + 0.05 * (1 - e);
-    } else if (pose.toss) {
-      // the toss: racket drops back to the trophy as the ball climbs
-      serveAt(0, A1); poseFrom(this.tmpP, A1);
-      const u = haveBall ? smooth(clamp01((bl.y - 1.3) / 1.1)) : 0;
-      blendPose(cur, this.tmpP, this.back, u);
-      // and whips up to the ball in the last moment as it falls
-      if (haveBall && bv.y < 0) {
-        const ct = 2.35, tt = (bl.y - ct) / -bv.y;
-        if (tt < 0.16) {
-          this.pc.set(bl.x, ct, bl.z);
-          this.contactAt(this.contact, this.pc, true, 1);
-          blendPose(cur, this.back, this.contact, smooth(clamp01(1 - tt / 0.16)));
+      const kind = pose.wing === 'serve' ? 'serve' : pose.wing === 'oh' ? 'oh'
+        : (pose.wing === 'bh' ? 'bh' : 'fh') + (stk && stk.phase === 'pre' && stk.kind.endsWith('v') ? 'v' : '');
+      if (!this.wasSwing || !stk || stk.phase === 'post') {
+        // struck now: the clock jumps to contact, quickly if the swing was early or late
+        let hit = stk && stk.phase === 'pre' ? stk.tau : -0.12;
+        const prepared = stk && stk.phase === 'pre' && stk.kind === kind && this.fitOn;
+        if (!stk || stk.kind !== kind) { this.cut(); hit = Math.max(hit, -0.12); }
+        stk = this.stk = { kind, tab: tabOf(kind), phase: 'swing', tau: hit, hit, k: 0 };
+        // (and the racket meets the ball where it really is: as it was
+        // getting ready for, or if it wasn't, where the ball is now)
+        if (!prepared && haveBall && Math.hypot(bl.x, bl.z) < 2) {
+          strokeAt(stk.tab, 0, this.P0);
+          this.fitTo(this.pcF.copy(bl), kind === 'serve' || kind === 'oh', 0.87 - 0.04 - this.P0.drop + this.P0.air, this.shiftS);
         }
       }
-      coil = 0.6 * u; crouch = 0.12 * u;
-    } else if (incoming && tta < 0.8) {
-      this.contactAt(this.contact, this.pc, over, s);
-      if (tta > 0.24) {
-        let q = smooth(clamp01((0.8 - tta) / 0.42));
-        if (!over && this.wingW * s < 0.999) {
-          // changing wing: back towards the ready position, then out the other side
-          const ws = this.wingW;
-          groundAt(ws < 0 ? -1 : 1, 0, A1); poseFrom(this.back, A1);
-          if (ws * s < 0) s = -s;
-          q *= smooth(Math.abs(ws));
-        }
-        blendPose(cur, this.rdy, this.back, q);
-        cur.h.y += 0.15 * Math.sin(q * Math.PI);   // the loop of the backswing
-        if (s < 0 && !over && !serve) grip = 1;   // the free hand takes the racket back by its throat
-        coil = q; crouch = 0.08 * q;
-      } else {
-        const u = smooth(clamp01(1 - Math.max(0, tta) / 0.24));
-        blendPose(cur, this.back, this.contact, u);
-        if (!over) cur.h.y -= 0.12 * Math.sin(u * Math.PI);   // low to high
-        if (bhGround) grip = this.twoHanded ? 1 : 1 - smooth(clamp01(u * 2.5));   // one hand: let go and swing
-        coil = 1 - u; crouch = 0.08 + 0.02 * u;
-      }
+      const s28 = pose.swing * SWING_T;
+      tau = s28 + Math.min(0, stk.hit) * Math.max(0, 1 - s28 / CATCH);
+      stk.tau = tau;
     } else {
-      cur.h.copy(this.rdy.h); cur.q.copy(this.rdy.q);
-      offOnRacket = spdN < 0.3;
+      // what the ball (or the serve) wants now
+      let kind = null, t = 0;
+      if (serving) {
+        kind = 'serve';
+        // the toss is struck at its top: the clock runs to it
+        t = pose.toss && haveBall ? Math.min(-0.005, -Math.max(0, bv.y) / gl) : SERVE_SET;
+      } else if (incoming && this.wing != null) {
+        kind = this.over ? 'oh' : (this.wing > 0 ? 'fh' : 'bh') + (this.vol ? 'v' : '');
+        if (tta >= KIND[kind].start) kind = null;
+      }
+      if (kind && !(stk && stk.phase === 'pre' && stk.kind === kind)) {
+        // a new stroke (or a change of side or kind): starting late, its
+        // backswing is cut short to reach the ball in time
+        if (stk || this.xf > 0) this.cut();
+        const T = KIND[kind].start, t0 = kind === 'serve' ? T : tta;
+        stk = this.stk = { kind, tab: tabOf(kind), phase: 'pre', tau: -T, hit: 0, k: t0 < T ? (T - t0) / (t0 * t0) : 0, fresh: true };
+      }
+      if (kind === 'serve') {
+        if (Math.abs(t - stk.tau) > 0.08 + dt) this.cut(0.07);   // (the toss: from standing ready to the ball leaving the hand, quickly)
+        tau = stk.tau = t;
+      } else if (kind) {
+        const x = Math.max(0, tta), want = Math.min(-0.005, -x - stk.k * x * x);
+        // (then the clock runs on, a little faster or slower to keep time
+        // with the ball, whose guessed arrival shifts, e.g. as it bounces;
+        // never backwards)
+        if (stk.fresh) stk.tau = want;
+        else stk.tau = Math.min(-0.005, stk.tau + dt * Math.max(0.1, Math.min(3, 1 + (want - stk.tau) / 0.06)));
+        stk.fresh = false;
+        tau = stk.tau;
+      } else if (stk && stk.phase !== 'pre') {
+        // after the swing: the follow-through, and back to the ready
+        // position (sooner when he runs off)
+        stk.phase = 'post';
+        stk.tau += dt * (1 + 0.6 * spdN);
+        tau = stk.tau;
+        if (tau >= KIND[stk.kind].end) stk = this.stk = null;
+      } else if (stk) {
+        // the ball he was getting ready for isn't coming after all
+        this.cut();
+        stk = this.stk = null;
+      }
     }
     this.wasSwing = swinging;
-    // eased towards (quick in the stroke itself), so a change of wing or a
-    // new ball never snaps the racket round
-    const sm = this.sm || (this.sm = { h: cur.h.clone(), q: cur.q.clone() });
-    const k = dt <= 0 ? 1 : 1 - Math.exp(-dt * (swinging || (incoming && tta < 0.24) || pose.toss ? 60 : 16));
-    sm.h.lerp(cur.h, k); sm.q.slerp(cur.q, k);
-    out.hand.copy(sm.h);
-    out.q.copy(sm.q);
-    out.shaft.set(0, 1, 0).applyQuaternion(sm.q);
-    out.offOnRacket = offOnRacket;
-    this.grip += (grip - this.grip) * (dt <= 0 ? 1 : 1 - Math.exp(-dt * 25));
-    out.grip = this.grip;
-    // the free hand: points at the ball on the backswing, balances, tosses
-    if (pose.toss) set(out.off, -0.1, 2.05, 0.25);
-    else if (swinging && over) { const u = clamp01(e * 1.8); set(out.off, -lerp(0.1, 0.2, u), lerp(2.0, 1.0, u), lerp(0.3, 0.25, u)); }
-    else if (swinging) {
-      if (s > 0) set(out.off, lerp(-0.2, -0.45, e), lerp(1.2, 1.05, e), lerp(0.45, -0.1, e));
-      // (a one-handed backhand: the free arm goes back the other way, the
-      // chest staying side-on; a two-hander's is on the racket anyway)
-      else set(out.off, lerp(-0.42, -0.5, e), lerp(1.12, 1.18, e), lerp(-0.12, -0.38, e));
-    } else if (incoming && tta < 0.8) {
-      const q = clamp01((0.8 - tta) / 0.42);
-      set(this.tw, -0.4, 1.0, 0.2); set(out.off, s > 0 ? -0.15 : 0.1, 1.2, s > 0 ? 0.55 : 0.4);
-      out.off.lerpVectors(this.tw, out.off, q);
-      if (bhGround && tta < 0.24) set(out.off, -0.42, 1.12, -0.12);
-    } else set(out.off, -0.42, 1.0 + Math.sin(pose.t * 4) * 0.02, 0.2);
+    const kind = stk ? stk.kind : null, K = kind ? KIND[kind] : null;
+    // the side the racket is on (for the lunge's foot)
+    const s = kind ? (kind[0] === 'b' ? -1 : 1) : this.wing != null ? this.wing : 1;
 
-    // a lunge: a ball beyond reach pulls the body (and that foot) towards it
+    // a CPU that means to jump at this ball (its plan) gets off the ground
+    // before contact and meets it in the air (one who swipes jumps as he hits)
+    const planJump = !!(stk && stk.phase === 'pre' && (kind === 'fh' || kind === 'bh') && p.plan && p.plan.jump &&
+      (!g.control || g.control[p.side] === 'cpu'));
+
+    // ---- the fit to the ball, before contact ----
+    if (stk && stk.phase === 'pre' && kind !== 'serve' && incoming && tta < 1.2) {
+      strokeAt(stk.tab, 0, this.P0);
+      this.fitTo(this.pc, kind === 'oh', 0.83 - this.P0.drop + this.P0.air + (planJump ? JUMP_PRE : 0), this.shiftS);
+    } else if (stk && stk.phase === 'pre' && kind === 'serve' && pose.toss && haveBall) {
+      // (the toss's top)
+      strokeAt(stk.tab, 0, this.P0);
+      this.fitTo(this.pcF.set(bl.x, bl.y + Math.max(0, bv.y) ** 2 / (2 * gl), bl.z), true, 0.83 - this.P0.drop + this.P0.air, this.shiftS);
+    } else if (!stk) this.fitOn = false;
+    // (eased: a new ball, or the guess of where it'll be met changing, moves it smoothly)
+    const kf = dt <= 0 ? 1 : 1 - Math.exp(-dt * 14);
+    if (this.fitOn) { this.fitHS.lerp(this.fitH, kf); this.fitQS.slerp(this.fitQ, kf); }
+    else { this.fitHS.multiplyScalar(1 - kf); this.fitQS.slerp(QI, kf); }
+
+    // ---- the pose: the stroke's, eased in from (and out to) the ready position ----
+    const P = this.P;
+    let wS = 0;
+    if (stk) {
+      strokeAt(stk.tab, tau, P);
+      wS = tau < 0 ? smooth(clamp01((tau + K.start) / 0.25)) : 1 - smooth(clamp01((tau - K.end + 0.35) / 0.3));
+    }
+    // sprinting sideways: the hips (and some of the chest) turn into the run
+    const side = Math.abs(vl.x) > 1.4 && spdN > 0.55 && !(stk && wS > 0.3);
+    const want = side ? Math.sign(vl.x) * 0.9 * clamp01((Math.abs(vl.x) - 1.4) / 1.5) : 0;
+    this.runTurn += (want - this.runTurn) * (1 - Math.exp(-dt * 8));
+    // the ready position (also running)
+    const rdy = this.rdy;
+    readyAt(spdN, pose.t, pose.stride != null ? pose.stride : pose.t * 9, A0);
+    A0.h.y += 0.1;
+    rdy.h.copy(A0.h); quatOf(rdy.q, A0.d, A0.n);
+    rdy.ty = this.runTurn * 0.5; rdy.hy = this.runTurn * 0.75; rdy.crouch = 0; rdy.lean = 0; rdy.bend = 0; rdy.air = 0;
+    rdy.grip = spdN < 0.3 ? 1 : 0;
+    set(rdy.off, -0.42, 1.0 + Math.sin(pose.t * 4) * 0.02, 0.2);
+    rdy.eh.copy(EH_R); rdy.feh.copy(EH_L);
+    const cur = this.cur;
+    copyPose(cur, rdy);
+    if (stk) {
+      cur.ty = lerp(rdy.ty, P.sy, wS); cur.hy = lerp(rdy.hy, P.hy, wS);
+      cur.crouch = P.drop / 1.3 * wS; cur.lean = P.lean * wS; cur.bend = P.bend * wS; cur.air = P.air * wS;
+      cur.grip = lerp(rdy.grip, P.grip, wS);
+    }
+    // (blending across from a stroke cut short)
+    this.xf = Math.max(0, this.xf - dt / (this.xt || XF));
+    const xu = this.xf > 0 ? smooth(this.xf) : 0;
+    const ty = lerp(cur.ty, this.from.ty, xu);
+
+    // ---- the lunge: a ball beyond reach pulls the body (and that foot) towards it ----
     out.shift.set(0, 0, 0);
-    let lungeTo = null;
-    if ((incoming && tta < 0.5) || (swinging && e < 0.4)) {
-      const px = incoming ? this.pc.x : bl.x, pz = incoming ? this.pc.z : bl.z, dd = Math.hypot(px, pz);
+    let lungeTo = null, crouch = lerp(cur.crouch, this.from.crouch, xu);
+    const tauNear = stk && tau > -0.5 && tau < 0.15 && kind !== 'serve';
+    if (tauNear) {
+      const px = stk.phase === 'pre' ? this.pc.x : bl.x, pz = stk.phase === 'pre' ? this.pc.z : bl.z, dd = Math.hypot(px, pz);
       // (and bending lower for a low one)
-      crouch += Math.max(0, Math.min(0.07, (0.7 - (incoming ? this.pc.y : bl.y)) * 0.2));
-      if (dd > 0.8 && dd < 2.6) {
+      crouch += Math.max(0, Math.min(0.07, (0.7 - (stk.phase === 'pre' ? this.pc.y : bl.y)) * 0.2));
+      if (dd > 0.8 && dd < 2.6 && kind !== 'oh') {
         const k = Math.min(0.32, dd - 0.8) / dd;
         out.shift.set(px * k, 0, pz * k * 0.5);
         crouch += Math.min(0.12, (dd - 0.8) * 0.12);
@@ -330,26 +458,83 @@ class Motion {
         lungeTo.x = px * Math.min(1, 0.85 / dd); lungeTo.z = pz * Math.min(1, 0.85 / dd);
       }
     }
-
     // (eased, so the body leans into a lunge instead of jumping there)
     this.shiftS.lerp(out.shift, dt <= 0 ? 1 : 1 - Math.exp(-dt * 10));
     out.shift.copy(this.shiftS);
 
+    // ---- a jump (a jumping shot: in the air from contact, then landing) ----
+    // (0.4 m up, as the flat players hop; a planned one loads the legs, then
+    // leaves the ground just before contact)
+    const jt = pose.jump != null && pose.jump >= 0 ? pose.jump : -1;
+    let jump = 0, tuck = 0;
+    if (jt >= 0) {
+      const h0 = this.lift || 0;
+      jump = jt < 0.07 ? lerp(h0, JUMP_H, smooth(jt / 0.07)) : jt < 0.3 ? JUMP_H * (1 - ((jt - 0.07) / 0.23) ** 2) : 0;
+      tuck = jt < 0.3 ? Math.max(0.1 * Math.sin(Math.PI * jt / 0.3), 0.1 * (h0 / JUMP_H) * (1 - clamp01(jt / 0.1))) : 0;
+      if (jt >= 0.3 && jt < 0.6) crouch += 0.08 * Math.sin(Math.PI * (jt - 0.3) / 0.3);
+      if (jt >= 0.07) this.lift = 0;
+    } else if (planJump) {
+      const lt = -tau;
+      jump = this.lift = lt < JUMP_LEAD ? JUMP_PRE * smooth(1 - lt / JUMP_LEAD) : 0;
+      tuck = 0.1 * (jump / JUMP_H);
+      crouch += 0.1 * (lt > JUMP_LEAD ? smooth(clamp01(1 - (lt - JUMP_LEAD) / 0.25)) : smooth(lt / JUMP_LEAD));   // (the load)
+    } else if (this.lift > 0) {
+      // up for a jump that didn't come: back down
+      jump = this.lift = Math.max(0, this.lift - dt * 2.5);
+    }
+    const air = lerp(cur.air, this.from.air, xu) + jump;
+
+    // ---- the body: hips, turn, lean; and the shoulders from them ----
+    const hipY = 0.87 - 0.04 * (1 - spdN) - crouch * 1.3 + air;
+    const lean = lerp(cur.lean, this.from.lean, xu), bend = lerp(cur.bend, this.from.bend, xu);
+    const pitch = 0.14 * spdN * (vl.z / (p.ch.speed / scale || 1)) + 0.08 * crouch + lean;
+    const roll = 0.1 * spdN * (vl.x / (p.ch.speed / scale || 1)) + bend;
+    const SR = this.shoulder(out.sh[0], 0, hipY, out.shift, ty, pitch, roll);
+    const SL = this.shoulder(out.sh[1], 1, hipY, out.shift, ty, pitch, roll);
+
+    // ---- the arms ----
+    if (stk) {
+      // the stroke's hands, from the shoulders, turned with the chest; moved
+      // to meet the ball: fully from just before contact to just after, less
+      // and less further from it
+      const wf = tau < 0 ? smooth(clamp01((tau + 0.5) / 0.44)) : 1 - smooth(clamp01((tau - 0.04) / 0.32));
+      const H = this.tw.copy(P.h).addScaledVector(this.fitHS, wf).applyAxisAngle(UPV, ty).add(SR);
+      const D = this.tw2.copy(P.d), Nn = this.tw3.copy(P.n);
+      if (wf > 0) { QF.copy(QI).slerp(this.fitQS, wf); D.applyQuaternion(QF); Nn.applyQuaternion(QF); }
+      D.applyAxisAngle(UPV, ty); Nn.applyAxisAngle(UPV, ty);
+      cur.h.lerpVectors(rdy.h, H, wS);
+      quatOf(QF, D, Nn); cur.q.slerpQuaternions(rdy.q, QF, wS);
+      cur.off.lerpVectors(rdy.off, this.tw.copy(P.f).applyAxisAngle(UPV, ty).add(SL), wS);
+      cur.eh.lerpVectors(rdy.eh, this.tw.copy(P.e).applyAxisAngle(UPV, ty), wS);
+      cur.feh.lerpVectors(rdy.feh, this.tw.copy(P.fe).applyAxisAngle(UPV, ty), wS);
+    }
+    const o = blendPose(this.o, cur, this.from, xu);
+    o.ok = true;
+    this.koSide = kind === 'serve' || kind === 'oh' ? 0 : kind ? s : this.wing || 1;
+    if (this.koSide) this.keepOut(o.h, o.q, o.ty, this.out.shift.x, this.out.shift.z, this.koSide);
+    o.ty = ty; o.crouch = crouch; o.air = air - jump; o.lean = lean; o.bend = bend;
+    out.hand.copy(o.h);
+    out.q.copy(o.q);
+    out.shaft.set(0, 1, 0).applyQuaternion(o.q);
+    out.off.copy(o.off);
+    out.eh.copy(o.eh); out.feh.copy(o.feh);
+    out.offOnRacket = false;
+    this.grip += (o.grip - this.grip) * (dt <= 0 ? 1 : 1 - Math.exp(-dt * 30));
+    out.grip = this.grip;
+
     // ---- the turn ----
-    // sprinting sideways: the hips (and some of the chest) turn into the run
-    const side = Math.abs(vl.x) > 1.4 && spdN > 0.55 && !(incoming && tta < 0.5) && !swinging;
-    const want = side ? Math.sign(vl.x) * 0.9 * clamp01((Math.abs(vl.x) - 1.4) / 1.5) : 0;
-    this.runTurn += (want - this.runTurn) * (1 - Math.exp(-dt * 8));
-    const torso = -s * coil * (over ? 0.9 : 1.15) + this.runTurn * 0.5;
-    this.torsoYaw += (torso - this.torsoYaw) * (1 - Math.exp(-dt * 18));
-    this.hipYaw = this.torsoYaw * 0.5 + this.runTurn * 0.5;
+    this.torsoYaw = ty;
+    this.hipYaw = o.hy;
+    // the feet turn less than the hips (an open stance), the knees between
+    const stanceK = stk ? lerp(1, K.stance, wS) : 1;
+    const stanceYaw = this.hipYaw * stanceK, footYaw = this.hipYaw * lerp(1, 0.6, stk ? wS : 0);
     // the head keeps the ball in view
     let hy = this.torsoYaw * 0.3;
     if (haveBall) hy = Math.max(this.torsoYaw - 1.1, Math.min(this.torsoYaw + 1.1, Math.atan2(bl.x, Math.max(0.3, bl.z))));
     this.headYaw += (hy - this.headYaw) * (1 - Math.exp(-dt * 10));
 
     // ---- the feet ----
-    const cy = Math.cos(this.hipYaw), sy = Math.sin(this.hipYaw);
+    const cy = Math.cos(stanceYaw), sy = Math.sin(stanceYaw);
     const stance = 0.17 + crouch * 0.6 + (this.split > 0 ? 0.06 : 0);
     const spdW = v;
     // Running forwards: long strides, each foot landing ahead of the body and
@@ -390,14 +575,14 @@ class Motion {
     // (sideways and backwards: quick shuffle steps, about 7 a second at full speed)
     const thr = spdW > 0.3 ? lerp(Math.max(0.04, spdW / 7 / scale * 0.45), stride * 0.5, fwdness) : 0.1;
     const nAir = (F[0].air ? 1 : 0) + (F[1].air ? 1 : 0), inAir = F[0].air ? F[0] : F[1];
-    const canStart = nAir === 0 || (nAir === 1 && inAir.t > lerp(0.8, 0.35, fwdness) && spdW > 1.5);
+    const canStart = jt < 0 && (nAir === 0 || (nAir === 1 && inAir.t > lerp(0.8, 0.35, fwdness) && spdW > 1.5));
     if (canStart) {
       const i = errs[0] >= errs[1] ? 0 : 1;
       const f = F[i];
       // (running, a foot lifts only once the body is over the other one, so
       // both feet are never out in front of it)
-      const o = F[1 - i], ol = root.worldToLocal(this.tw.copy(o.w));
-      const otherAhead = spdW > 1 && fwdness > 0.4 && !o.air && ((ol.x - out.shift.x) * ux + (ol.z - out.shift.z) * uz) > 0.06;
+      const o2 = F[1 - i], ol = root.worldToLocal(this.tw.copy(o2.w));
+      const otherAhead = spdW > 1 && fwdness > 0.4 && !o2.air && ((ol.x - out.shift.x) * ux + (ol.z - out.shift.z) * uz) > 0.06;
       if (!f.air && errs[i] > thr && !otherAhead) { f.air = true; f.t = 0; f.dur = dur; f.h = h; f.from.copy(f.w); f.to.copy(land[i]); }
     }
     for (let i = 0; i < 2; i++) {
@@ -425,19 +610,23 @@ class Motion {
         f.w.copy(root.localToWorld(this.tw2.set(loc.x, 0, loc.z)));
         if (f.air) f.from.copy(f.w);
       }
-      const o = out.feet[i];
-      o.x = loc.x; o.z = loc.z; o.lift = lift; o.yaw = this.hipYaw + (i ? 0.12 : -0.12);
+      const of = out.feet[i];
+      // (off the court with the body in a jump, knees tucked)
+      of.x = loc.x; of.z = loc.z; of.lift = lift + air + tuck; of.yaw = footYaw + (i ? 0.12 : -0.12);
     }
 
     // ---- the hips ----
-    const air = (F[0].air ? Math.sin(Math.PI * F[0].t) : 0) + (F[1].air ? Math.sin(Math.PI * F[1].t) : 0);
+    const stepAir = (F[0].air ? Math.sin(Math.PI * F[0].t) : 0) + (F[1].air ? Math.sin(Math.PI * F[1].t) : 0);
     const hop = this.split > 0 ? 0.05 * Math.sin(Math.PI * (1 - this.split / 0.3)) : 0;
-    out.hipY = 0.87 - 0.04 * (1 - spdN) - crouch * 1.3 + air * 0.025 * spdN + hop - 0.04 * fwdness * spdN;
+    out.hipY = hipY + stepAir * 0.025 * spdN + hop - 0.04 * fwdness * spdN;
     out.crouch = crouch;
+    out.air = air;
+    out.pitch = pitch; out.roll = roll;
     out.spd = spdN;
     out.runRx = -vl.x / (p.ch.speed / scale || 1);
     out.runFw = vl.z / (p.ch.speed / scale || 1);
     out.torsoYaw = this.torsoYaw; out.hipYaw = this.hipYaw; out.headYaw = this.headYaw;
+    out.kneeYaw = (this.hipYaw + footYaw) / 2;
     return out;
   }
 }
@@ -472,38 +661,31 @@ export class OctopusRig {
     // six to walk on, two arms (the racket's first)
     this.legs = [-2.75, -1.75, -0.6, 0.6, 1.75, 2.75].map((az, i) => ({ az, i, pts: pts() }));
     this.arms = [1, -1].map((s) => ({ s, pts: pts() }));
-    this.mo = new Motion(1.37, true);   // a two-handed backhand
+    // (Medvedev's strokes: a flat forehand, a two-handed backhand; his
+    // shoulders, from where Motion puts the hips, on the mantle)
+    this.mo = new Motion(1.37, 'octopus', [L(0.24, 0.34, 0.02), L(-0.24, 0.34, 0.02)]);
+    this.mo.koTop = 2.0; this.mo.koHalf = 0.66;
+    this.shaft = new THREE.Vector3();
     this.sh = [new THREE.Vector3(), new THREE.Vector3()];
   }
 
   // pose: render.js playerPose; dir: running direction in the local frame (rx, fw)
   step(pose, dirRx, dirFw, info) {
     const { body, sh } = this;
-    // the racket meeting the real ball and the turn come from Motion
-    // (above), as for the Philosopher; his tentacles keep their own walk
-    const M = info ? this.mo.step(pose, this.root, info, REACH) : null;
+    // the stroke, the racket meeting the real ball and the turn come from
+    // Motion (above), as for the Philosopher; his tentacles keep their own walk
+    const M = this.mo.step(pose, this.root, info || STILL, REACH);
     const t = pose.t, spd = pose.speed || 0, st = pose.stride != null ? pose.stride : t * 9;
-    const swinging = pose.swing >= 0;
-    const e = swinging ? easeOut(Math.min(1, pose.swing)) : 0;
-    const over = swinging && (pose.wing === 'serve' || pose.wing === 'oh');
-    const s = swinging ? (pose.wing === 'bh' ? -1 : 1) : pose.prepWing === 'bh' ? -1 : 1;
-    const prep = !swinging && !pose.toss ? clamp01(pose.prep || 0) : 0;
-    // crouch and coil, as the drawing's swingState
-    let crouch = 0, coil = 0;
-    if (swinging && !over) { crouch = 0.08 * Math.sin(e * Math.PI); coil = Math.cos(e * Math.PI); }
-    else if (swinging) crouch = e < 0.3 ? lerp(0.02, -0.05, e / 0.3) : lerp(-0.05, 0.05, (e - 0.3) / 0.7);
-    else if (pose.toss) { crouch = 0.08; coil = 0.3; }
-    else if (prep > 0) { crouch = 0.06 * prep; coil = easeOut(prep); }
-    if (M) crouch = M.crouch;
-    this.grip = M ? M.grip : 0;   // how far his free tentacle holds the racket too
+    const crouch = M.crouch;
+    this.grip = M.grip;   // how far his free tentacle holds the racket too
 
     // the mantle hops once a step and squashes as it lands
     const hop = spd * 0.07 * Math.abs(Math.sin(st));
     const sq = Math.sin(t * 2.2) * 0.02 * (1 - spd) + spd * 0.05 * Math.cos(2 * st);
-    const bottom = 0.95 - crouch * 0.8 + hop;
+    const bottom = 0.95 - crouch * 0.8 + hop + M.air;
     body.position.set(0, bottom, 0);
     body.scale.set(1 + sq, 1 - sq, 1 + sq);
-    body.rotation.set(0.16 * spd * dirFw + 0.05 * crouch, M ? M.torsoYaw * 0.55 : -s * coil * 0.45, -0.16 * spd * dirRx, 'YXZ');
+    body.rotation.set(0.16 * spd * dirFw + 0.05 * crouch + M.pitch * 0.5, M.torsoYaw * 0.7, -0.16 * spd * dirRx + M.roll * 0.5, 'YXZ');
     body.updateMatrix();
     // eyes look where he's heading, and blink
     const look = Math.max(-0.18, Math.min(0.18, -dirRx * spd * 0.18 + Math.sin(t * 0.7) * 0.04));
@@ -514,7 +696,7 @@ export class OctopusRig {
     for (const L6 of this.legs) {
       const { az, i } = L6;
       const ph = st + (i % 2) * Math.PI + az * 0.3;
-      const lift = spd * 0.16 * Math.max(0, Math.sin(ph));
+      const lift = spd * 0.16 * Math.max(0, Math.sin(ph)) + M.air;
       const swayK = spd * 0.26 * Math.cos(ph);
       const wave = Math.sin(t * 2.4 + i * 1.1) * 0.04 * (1 - spd * 0.5);
       const ox = Math.sin(az), oz = Math.cos(az);
@@ -532,66 +714,29 @@ export class OctopusRig {
       P[N - 1].set(d.x + ox * 0.11, d.y + 0.05 + Math.abs(wave) * 0.4, d.z + oz * 0.11);
     }
 
-    // racket hand and its racket
-    const R = A0;
-    if (swinging && over) serveAt(pose.wing === 'oh' ? 0.15 + 0.85 * e : e, R);
-    else if (swinging) groundAt(s, e, R);
-    else if (pose.toss) { serveAt(0, R); R.h.y += Math.sin(t * 5) * 0.015; }
-    else {
-      readyAt(spd, t, st, R);
-      if (prep > 0) {
-        groundAt(s, 0, A1);
-        const qq = easeOut(prep);
-        R.h.lerp(A1.h, qq); R.h.y += 0.22 * Math.sin(qq * Math.PI);
-        R.d.lerp(A1.d, qq).normalize(); R.n.lerp(A1.n, qq);
-      }
-    }
-    // the free arm: balances, points at the ball, tosses
-    const off = out;
-    if (pose.toss) set(off, -0.1, 2.0 + Math.sin(t * 5) * 0.02, 0.28);
-    else if (swinging && over) { const u = clamp01(e * 1.8); set(off, -lerp(0.1, 0.2, u), lerp(2.0, 1.0, u), lerp(0.3, 0.25, u)); }
-    else if (swinging) {
-      if (s > 0) set(off, lerp(-0.2, -0.5, e), lerp(1.15, 1.0, e), lerp(0.5, -0.15, e));
-      else set(off, lerp(0.05, 0.45, e), lerp(1.15, 1.2, e), lerp(0.35, -0.25, e));
-    } else {
-      set(off, -0.48 - 0.05 * spd, 0.92 + Math.sin(t * 4) * 0.03 - Math.sin(st) * 0.08 * spd, 0.12);
-      if (prep > 0) { set(v, s > 0 ? -0.15 : 0.1, 1.15, s > 0 ? 0.55 : 0.4); off.lerp(v, prep); }
-    }
     // shoulders turn with the mantle
     sh[0].set(-0.24, 0.22, 0.02).applyMatrix4(body.matrix);
     sh[1].set(0.24, 0.22, 0.02).applyMatrix4(body.matrix);
-    if (M) {
-      // the racket where the stroke meets the ball, within a tentacle's reach
-      v.subVectors(M.hand, sh[0]);
-      R.h.copy(sh[0]).addScaledVector(v, Math.min(1, REACH / (v.length() || 1)));
-      if (!M.offOnRacket) off.copy(M.off);
-      // (two hands on the backhand)
-      if (M.grip > 0.001) off.lerp(v.copy(R.h).addScaledVector(M.shaft, 0.3), M.grip);
-    }
-    tentacleArm(this.arms[0].pts, sh[0], R.h, OUT_R);
+    // the racket where the stroke has it, within a tentacle's reach
+    const R = A0.h, off = out;
+    v.subVectors(M.hand, sh[0]);
+    R.copy(sh[0]).addScaledVector(v, Math.min(1, REACH / (v.length() || 1)));
+    // (still never behind his back, with the mantle turned less than a chest)
+    const { racket } = this, q = racket.quaternion.copy(M.q);
+    if (this.mo.koSide) this.mo.keepOut(R, q, body.rotation.y, 0, 0, this.mo.koSide);
+    const shaft = this.shaft.set(0, 1, 0).applyQuaternion(q);
+    // the free tentacle balances, points, tosses; or holds the racket too
+    off.copy(M.off);
+    if (M.grip > 0.001) off.lerp(v.copy(R).addScaledVector(shaft, 0.3), M.grip);
+    tentacleArm(this.arms[0].pts, sh[0], R, OUT_R);
     tentacleArm(this.arms[1].pts, sh[1], off, OUT_L);
-    const { racket } = this;
-    if (M) {
-      racket.quaternion.copy(M.q);
-      racket.position.copy(R.h).addScaledVector(M.shaft, -0.04);
-      return;
-    }
-    // the racket: handle in the hand, shaft along d, strings facing n
-    Y.copy(R.d).normalize();
-    Z.copy(R.n).addScaledVector(Y, -R.n.dot(Y));
-    if (Z.lengthSq() < 1e-4) Z.set(0, 0, 1).addScaledVector(Y, -Y.z);
-    Z.normalize();
-    X.crossVectors(Y, Z);
-    m4.makeBasis(X, Y, Z);
-    racket.quaternion.setFromRotationMatrix(m4);
-    racket.position.copy(R.h).addScaledVector(Y, -0.04);
+    racket.position.copy(R).addScaledVector(shaft, -0.04);
   }
 }
 OctopusRig.N = 12;
 const REACH = 1.25;   // a tentacle arm reaches further than a human one
 const OUT_R = new THREE.Vector3(-1, 0, 0.3).normalize(), OUT_L = new THREE.Vector3(1, 0, 0.3).normalize();
 const a = new THREE.Vector3(), b = new THREE.Vector3(), cc = new THREE.Vector3(), d = new THREE.Vector3(), v = new THREE.Vector3(), w = new THREE.Vector3(), out = new THREE.Vector3();
-const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), m4 = new THREE.Matrix4();
 
 // An arm tentacle from the shoulder to the hand, sagging under its own weight
 function tentacleArm(pts, from, to, outward) {
@@ -615,8 +760,9 @@ export class PhilosopherRig {
     this.S0 = [L(sx, sy, sz), L(-sx, sy, sz)];
     const V3 = () => new THREE.Vector3();
     this.legs = [1, -1].map((s) => ({ s, hip: V3(), knee: V3(), foot: V3(), hint: V3(), yaw: 0, lift: 0 }));
-    this.arms = [1, -1].map((s) => ({ s, shoulder: V3(), elbow: V3(), hand: V3() }));
-    this.mo = new Motion(SHOULDER_PH);
+    this.arms = [1, -1].map((s) => ({ s, shoulder: V3(), elbow: V3(), hand: V3(), hint: V3() }));
+    // (Tsitsipas's strokes: a big, high forehand, a one-handed backhand)
+    this.mo = new Motion(SHOULDER_PH, 'philosopher', this.S0);
   }
 
   step(pose, info) {
@@ -625,7 +771,7 @@ export class PhilosopherRig {
     const M = this.M = this.mo.step(pose, this.root, info || STILL, ARM);
     const spd = M.spd;
     body.position.set(M.shift.x + Math.sin(t * 1.6) * 0.008 * (1 - spd), M.hipY, M.shift.z);
-    body.rotation.set(0.14 * spd * M.runFw + 0.08 * M.crouch, M.torsoYaw, -0.1 * spd * M.runRx, 'YXZ');
+    body.rotation.set(M.pitch, M.torsoYaw, M.roll, 'YXZ');
     body.updateMatrix();
     this.head = M.headYaw - M.torsoYaw;
     this.blink = (t + 1.7) % 3.9 < 0.12 ? 0.3 : 1;
@@ -637,23 +783,26 @@ export class PhilosopherRig {
       l.foot.set(f.x, ANKLE + f.lift, f.z);
       l.lift = f.lift;
       l.yaw = f.yaw - side * 0.12;
-      // knee straight forward, the way the hips face (barely out at all, so
-      // it never bows sideways, e.g. backpedalling, seen from the front)
-      l.hint.set(Math.sin(M.hipYaw) - side * 0.06 * Math.cos(M.hipYaw), 0.15, Math.cos(M.hipYaw) + side * 0.06 * Math.sin(M.hipYaw));
+      // knee straight forward, between the way the hips and the feet face
+      // (barely out at all, so it never bows sideways, e.g. backpedalling,
+      // seen from the front)
+      const ky = M.kneeYaw;
+      l.hint.set(Math.sin(ky) - side * 0.06 * Math.cos(ky), 0.15, Math.cos(ky) + side * 0.06 * Math.sin(ky));
       joint3(l.knee, l.hip, l.foot, THIGH, SHIN, l.hint);
     }
 
-    // the racket arm reaches for the racket's handle; the free arm balances
+    // the racket arm reaches for the racket's handle; the free arm balances,
+    // or holds the racket too; elbows bent the way the stroke has them
     const [R, O] = arms;
     for (let i = 0; i < 2; i++) arms[i].shoulder.copy(this.S0[i]).applyMatrix4(body.matrix);
     v.subVectors(M.hand, R.shoulder);
     R.hand.copy(R.shoulder).addScaledVector(v, Math.min(1, ARM / (v.length() || 1)));
     O.hand.copy(M.off);
-    if (M.offOnRacket) O.hand.copy(R.hand).addScaledVector(M.shaft, 0.3);
-    else if (M.grip > 0.001) O.hand.lerp(v.copy(R.hand).addScaledVector(M.shaft, 0.3), M.grip);
+    if (M.grip > 0.001) O.hand.lerp(v.copy(R.hand).addScaledVector(M.shaft, 0.3), M.grip);
     v.subVectors(O.hand, O.shoulder);
     O.hand.copy(O.shoulder).addScaledVector(v, Math.min(1, ARM / (v.length() || 1)));
-    for (const h of arms) joint3(h.elbow, h.shoulder, h.hand, UARM, FARM, set(w, h.s * 0.6, -1, -0.2));
+    R.hint.copy(M.eh); O.hint.copy(M.feh);
+    for (const h of arms) joint3(h.elbow, h.shoulder, h.hand, UARM, FARM, h.hint);
     return M;
   }
 }
