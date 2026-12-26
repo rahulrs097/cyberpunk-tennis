@@ -97,3 +97,12 @@ test('Record a clip films the court and the whole mix, and saves when the match 
   assert.match(js, /import\('\.\.\/vendor\/mediabunny\/mediabunny\.min\.mjs'\)/);
   assert.ok(fs.existsSync(path.join(root, 'vendor/mediabunny/mediabunny.min.mjs')));
 });
+
+test('Settings > About has Credits, with the motion dataset\'s own line and the licences it links to', () => {
+  const html = read('index.html');
+  assert.match(html, /id="newsBtn"[\s\S]*id="creditsBtn"[\s\S]*href="privacy.html"/, 'Credits sits under What\'s new');
+  const credits = /<div class="overlay" id="credits"[\s\S]*?id="creditsClose"/.exec(html)[0];
+  // (3DTennisDS's terms ask for exactly this, wherever its motion is used)
+  assert.ok(credits.replace(/<[^>]+>/g, '').includes('The used tennis motion capture dataset was obtained from https://tennisdb.cs.pollub.pl at the Lublin University of Technology.'));
+  for (const [, f] of credits.matchAll(/href="((?:vendor|fonts)\/[^"]+)"/g)) assert.ok(fs.existsSync(path.join(root, f)), `${f} is linked from Credits`);
+});

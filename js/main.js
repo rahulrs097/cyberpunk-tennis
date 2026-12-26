@@ -2250,7 +2250,7 @@
   }
   function reloadIfNewBuild() {
     if (!newBuild || !fetched || document.hidden) return;
-    const quiet = ['lobby', 'trophies', 'help', 'news', 'settings', 'end', 'pauseMenu'].every((id) => $(id).hidden);
+    const quiet = ['lobby', 'trophies', 'help', 'news', 'credits', 'settings', 'end', 'pauseMenu'].every((id) => $(id).hidden);
     // (not while a name or room code is being typed)
     const el = document.activeElement, typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
     if ($('menu').hidden || !quiet || typing) return;
@@ -2399,7 +2399,7 @@
   // (back from the privacy policy, the page may start again on that entry)
   let backEntry = !!(history.state && history.state.ct === 'back'), dropping = false;
   function backCloses() {
-    return $('menu').hidden || ['news', 'settings', 'trophies', 'help', 'practice'].some((id) => !$(id).hidden);
+    return $('menu').hidden || ['news', 'credits', 'settings', 'trophies', 'help', 'practice'].some((id) => !$(id).hidden);
   }
   function syncBack() {
     if (dropping) return;
@@ -2412,6 +2412,7 @@
     backEntry = false;
     const open = (id) => !$(id).hidden;
     if (open('news')) $('newsClose').click();
+    else if (open('credits')) $('creditsClose').click();
     else if (open('settings')) $('settingsClose').click();
     else if (open('trophies')) $('achClose').click();
     else if (open('help')) $('helpClose').click();
@@ -2875,7 +2876,7 @@
     checkBuild();
     setInterval(() => { if (!document.hidden) checkBuild(); }, 5 * 60 * 1000);
     // closing the trophies or help sheet lands back on the menu
-    for (const id of ['trophies', 'help', 'news', 'settings', 'practice']) new MutationObserver(reloadIfNewBuild).observe($(id), { attributes: true, attributeFilter: ['hidden'] });
+    for (const id of ['trophies', 'help', 'news', 'credits', 'settings', 'practice']) new MutationObserver(reloadIfNewBuild).observe($(id), { attributes: true, attributeFilter: ['hidden'] });
     document.querySelectorAll('.pick').forEach((b) => b.addEventListener('click', () => pickChar(b.dataset.char)));
     // the chips picked, and what Play will start
     const litTile = () => {
@@ -3065,6 +3066,8 @@
     $('newsBtn').addEventListener('click', showNews);
     $('newsNote').addEventListener('click', showNews);
     $('newsClose').addEventListener('click', () => { $('news').hidden = true; });
+    $('creditsBtn').addEventListener('click', () => { $('credits').hidden = false; $('credits').scrollTop = 0; });
+    $('creditsClose').addEventListener('click', () => { $('credits').hidden = true; });
     newsNote();
     window.addEventListener('popstate', onBack);
     document.querySelectorAll('[data-stats]').forEach((b) => b.addEventListener('click', () => showStats(b.dataset.stats)));

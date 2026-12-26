@@ -515,6 +515,7 @@
   .news h3 { margin: 0 0 6px; display: flex; justify-content: space-between; gap: 8px; font: 700 14px var(--display); letter-spacing: 0.05em; color: var(--cyan); }
   .news h3 small { font: 400 12px var(--ui); letter-spacing: 0.02em; color: var(--muted); }
   .news ul { margin: 0; padding-left: 18px; display: grid; gap: 5px; font-size: 13px; line-height: 1.4; }
+  .credits a { color: var(--cyan); overflow-wrap: anywhere; }
   /* one line, so it doesn't push the menu past the screen: the version,
      the first change cut short, and the link */
   .news-note { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; column-gap: 10px; text-align: left; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--ball);
@@ -807,9 +808,8 @@
       <div class="shead">About</div>
       <!-- the game's version: tools/bump.js changes it (tests/version.test.js checks it matches package.json) -->
       <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.11.0</span></small></span></button>
+      <button class="srow link" id="creditsBtn"><span>Credits<small>Motion data, sounds, art, code and fonts</small></span></button>
       <a class="srow link" href="privacy.html"><span>Privacy policy</span></a>
-      <!-- the dataset's terms ask for this line wherever its motion is used (tools/strokes) -->
-      <p class="rules credit">The used tennis motion capture dataset was obtained from <a href="https://tennisdb.cs.pollub.pl" target="_blank" rel="noopener">https://tennisdb.cs.pollub.pl</a> at the Lublin University of Technology.</p>
     </div>
     <button class="btn primary" id="settingsClose">Done</button>
   </div>
@@ -819,6 +819,36 @@
     <div class="title"><b>What's new</b></div>
     <div class="news" id="newsList"></div>
     <button class="btn primary" id="newsClose">Done</button>
+  </div>
+</div>
+<!-- Everything the game uses that it didn't make itself, and its licence.
+     Keep it in step with the READMEs (sound/, models/*, tools/strokes) when one is added. -->
+<div class="overlay" id="credits" hidden>
+  <div class="sheet">
+    <div class="title"><b>Credits</b></div>
+    <div class="news credits">
+      <section class="rel"><h3>Player motion</h3><ul>
+        <!-- (the dataset's terms ask for exactly this line) -->
+        <li>The used tennis motion capture dataset was obtained from <a href="https://tennisdb.cs.pollub.pl" target="_blank" rel="noopener">https://tennisdb.cs.pollub.pl</a> at the Lublin University of Technology.</li>
+      </ul></section>
+      <section class="rel"><h3>Sounds</h3><ul>
+        <li>Hits, serves and slices: jamesdrake89, on Freesound (CC0)</li>
+        <li>Bounces and the ball in the net: amsaenz03, on Freesound (CC0)</li>
+        <li>Thunder: DaniloSFX, roboroo and hifijohn, on Freesound (CC0)</li>
+        <li>Rain: PhilllChabbb, on Freesound (CC0)</li>
+        <li>Announcer voice: made with Kokoro TTS (Apache 2.0)</li>
+      </ul></section>
+      <section class="rel"><h3>3D art</h3><ul>
+        <li>Philosopher's body and skin: MakeHuman, by Data Collection AB, Joel Palmius and Jonas Hauquier (CC0)</li>
+        <li>From Poly Haven (CC0): Asphalt Floor by eye-candy.xyz, Rusty Metal 04 by Amal Kumar, the Shanghai Bund sky by Greg Zaal and the Covered Car by MP</li>
+      </ul></section>
+      <section class="rel"><h3>Code and fonts</h3><ul>
+        <li><a href="vendor/three/LICENSE" target="_blank" rel="noopener">three.js</a> (MIT)</li>
+        <li><a href="vendor/mediabunny/LICENSE" target="_blank" rel="noopener">Mediabunny</a>, for recorded clips (MPL 2.0)</li>
+        <li><a href="fonts/OFL-Tektur.txt" target="_blank" rel="noopener">Tektur</a> and <a href="fonts/OFL-Chakra-Petch.txt" target="_blank" rel="noopener">Chakra Petch</a> fonts (SIL Open Font License 1.1)</li>
+      </ul></section>
+    </div>
+    <button class="btn primary" id="creditsClose">Done</button>
   </div>
 </div>
 <div class="overlay" id="trophies" hidden>
