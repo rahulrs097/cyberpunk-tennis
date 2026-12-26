@@ -1219,7 +1219,7 @@
         // wing (Octopus would otherwise take a forehand feed on his backhand)
         if (g.drill && c.side === 0 && g.drill.cur && wing === g.drill.cur) q += 3;
         q -= dist * 0.05;
-        cands.push({ t, x: px, y: py, z, slack, q, wing, jump });
+        cands.push({ t, x: px, y: py, z, slack, q, wing, jump, ball: jump && g.control[c.side] === 'cpu' ? Object.assign(CT.cloneBall(b), { bounces }) : null });
       }
     }
     c.leaving = letGo;
@@ -1227,8 +1227,38 @@
     let best = null;
     for (const k of cands) if (k.slack >= 0.15 && (!best || k.q > best.q)) best = k;
     if (!best) for (const k of cands) if (!best || k.slack > best.slack) best = k;
+    // A CPU only sets up for a jump it can land: once it's off the ground
+    // it goes through with it (cpuChooseShot)
+    if (best.ball && !jumpLands(g, c, best)) {
+      best = null;
+      for (const k of cands) { if (k.jump) { k.jump = false; k.q -= JUMP_Q; } if (k.slack >= 0.15 && (!best || k.q > best.q)) best = k; }
+      if (!best) for (const k of cands) if (!best || k.slack > best.slack) best = k;
+    }
     c.plan = best;
     c.tx = best.x; c.ty = best.y;
+  }
+
+  // Would CPU c's jumping shot from candidate k (cpuPlan) go wide into the
+  // open court and land in, even mistimed by its share of the CPU's error
+  // (JUMP_GUARD)? Tried at full pace and a little less, as cpuChooseShot does.
+  function jumpLands(g, c, k) {
+    const keep = { ball: g.ball, x: c.x, y: c.y, plan: c.plan, moving: c.moving, v: c.v };
+    const opp = g.players[1 - c.side], tx = (opp.x > 0 ? -1 : 1) * (COURT.SW - 0.45) * 0.8;
+    g.ball = k.ball; c.x = k.x; c.y = k.y; c.plan = k; c.moving = false; c.v = 0;
+    try {
+      for (let pace = 1; pace >= JUMP_PACE - 1e-9; pace -= 0.07) {
+        const input = { aim: 0, landX: tx, pace, over: 0, spinDir: 1, curve: 0, depth: 1, clear: 0.35, jump: true, memo: {} };
+        const e = (JUMP_GUARD[0] + JUMP_GUARD[1] * g.cpuSmart) * cpuTimingError(g, c, k.wing, pace, true);
+        const ok = (err) => { const shot = computeShot(g, c, input, err); return shot.kind === 'jump' && landsIn(c, shot); };
+        if (ok(0) && ok(e) && ok(-e)) return true;
+      }
+      return false;
+    } finally { Object.assign(c, { x: keep.x, y: keep.y, plan: keep.plan, moving: keep.moving, v: keep.v }); g.ball = keep.ball; }
+  }
+  // Whether `shot` by c lands in with room to spare (the CPU's own test).
+  function landsIn(c, shot) {
+    const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side), land = fl.land;
+    return c.fwd * land.y > 0.3 && fl.netClear > 0.3 && Math.abs(land.x) < COURT.SW - 0.25 && Math.abs(land.y) < COURT.HL - 0.3;
   }
 
   // True when the ball in flight lands in and bounces twice before `o` can
@@ -1410,12 +1440,13 @@
       else pace = Math.min(pace, T.pace[0]);
     }
     // Set under a high, slowish ball on his jumping wing that he meant to
-    // jump at (cpuPlan): jump into it, hard into the open court. If no jump at it
-    // would go in, he plays the ball he would have anyway (plain).
-    let jump = !lob && !touch && !pass && c.plan && c.plan.jump && jumpable(g, c, c.plan.wing, b.pos, { pace: 1, spinDir: 1 });
-    const plain = { pace, tx, spinDir, depth, punish };
+    // jump at (cpuPlan): jump into it, hard into the open court.
+    // (it wins over a lob, a drop or a pass picked above: he's already on
+    // his way up)
+    const jump = !!(c.plan && c.plan.jump && jumpable(g, c, c.plan.wing, b.pos, { pace: 1, spinDir: 1 }));
+    if (jump) lob = touch = pass = feet = false;
     // (a jump is a putaway: nobody jumps to hit it down the middle, so it
-    // goes wide into the open court or not at all)
+    // goes wide into the open court)
     if (jump) { punish = true; spinDir = 1; depth = 1; pace = 1; tx = away * edge * rand(0.8, 0.95); }
     // an easy ball with plenty of time: go for it, away from them
     let goFor = !jump && !lob && !touch && !pass && !highDeep && slack > 0.6 && b.pos.z > 0.8;
@@ -1472,11 +1503,7 @@
     for (let i = 0; i < 6; i++) {
       // the CPU plays with a safe margin over the net
       input = { aim: 0, landX: tx, pace, over: 0, jump, spinDir, curve: pass ? 0 : curve, lob, clear: feet ? 0.12 : pass || finish || jump ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep && !jump, steady: float ? lerp(T.wall[0], T.wall[1], best) : finish ? FINISH_ERR : 1, pass, float, memo: {} };
-      const lands = (err) => {
-        const shot = computeShot(g, c, input, err);
-        const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side), land = fl.land;
-        return fwd * land.y > 0.3 && fl.netClear > 0.3 && Math.abs(land.x) < COURT.SW - 0.25 && Math.abs(land.y) < COURT.HL - 0.3;
-      };
+      const lands = (err) => landsIn(c, computeShot(g, c, input, err));
       // Going for a winner, it picks a shot that still goes in when mistimed
       // by a share of its usual error (more for a smarter CPU): it wins the
       // point with pace and angle, not by aiming at the lines and missing.
@@ -1490,11 +1517,13 @@
         smart * (1 - staminaF(c)));
       const e = guard * input.steady * cpuTimingError(g, c, wing, pace, jump && pace >= JUMP_PACE);
       if (lands(0) && (!e || (lands(e) && lands(-e)))) break;
-      // (a jumping shot gives up only a little pace, never its width: it's
-      // a jump into the corner or nothing)
+      // (a jumping shot gives up only a little pace, never its width. Once
+      // he's set up for it and is leaving the ground, he goes through with
+      // it, at the risk of missing: falling back to a soft rally ball then
+      // looked like a floaty jump)
       if (jump) {
         if (i < 3) { pace = Math.max(JUMP_PACE, pace - 0.07); continue; }
-        jump = false; ({ pace, tx, spinDir, depth, punish } = plain); continue;
+        break;
       }
       // (a pass is no use through the middle: give up pace before width)
       pace = Math.max(finish && touch ? 0 : 0.15, pace - (pass || finish ? 0.08 : 0.12));
@@ -1606,7 +1635,8 @@
     let shot = computeShot(g, c, input, err);
     const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side);
     const goesIn = fl.netClear > 0 && c.fwd * fl.land.y > 0 && CT.inSingles(fl.land.x, fl.land.y);
-    const r = goesIn || input.lob ? 1 : Math.random();
+    // (a jump that misses misses: it isn't shanked into a soft sitter)
+    const r = goesIn || input.lob || shot.kind === 'jump' ? 1 : Math.random();
     if (r < 0.15) {
       shot = computeShot(g, c, { ...input, memo: undefined, depth: 0.45, pace: input.pace * 0.6, landX: input.landX * 0.3 }, err * 0.3);
     }
