@@ -23,6 +23,12 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.12.3 - 2026-12-26
+
+- A jumping shot keeps its full power however tired you are.
+- Jump with less stamina than it costs and you're out of breath: you can't move for a second after landing.
+- The CPU's jumping shots no longer come off soft and floaty.
+
 ## 1.12.2 - 2026-12-26
 
 - The record button is a clear red "Record" button.

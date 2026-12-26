@@ -1980,3 +1980,29 @@ test('a Pro CPU jumps into the open court, not down the middle', () => {
   assert.ok(jumps >= 10, `${jumps} jumps`);
   assert.ok(wide >= jumps * 0.8, `${wide} of ${jumps} wide`);
 });
+
+test('a jumping shot is full power however tired, and one that costs more stamina than is left roots the player for a second after landing', () => {
+  const CT = loadEngine(1);
+  const input = { aim: 0, landX: 2, depth: 1, pace: 1, spinDir: 1 };
+  const sp = (v) => Math.hypot(v.x, v.y, v.z);
+  let s = jumpSetup(CT, 'philosopher', 'fh');
+  const fresh = CT._computeShot(s.g, s.p, input, 0);
+  s = jumpSetup(CT, 'philosopher', 'fh');
+  s.p.stamina = 3;
+  const tired = CT._computeShot(s.g, s.p, input, 0);
+  assert.equal(tired.kind, 'jump');
+  assert.ok(Math.abs(sp(tired.vel) - sp(fresh.vel)) < 0.5, `${sp(tired.vel)} vs ${sp(fresh.vel)}`);
+  // out of breath: no moving until a second after landing and recovering
+  CT._applyShot(s.g, s.p, tired);
+  assert.ok(s.g.lastShot.gassed);
+  s.p.tx = 4; s.p.ty = -10;
+  const step = (secs) => { for (let t = 0; t < secs; t += 1 / 120) CT.updateGame(s.g, 1 / 120 / s.g.timeScale); };
+  step(CT.JUMP.air + CT.JUMP.recover + 0.95);
+  assert.ok(Math.abs(s.p.x) < 0.05, 'still rooted: ' + s.p.x);
+  step(0.4);
+  assert.ok(s.p.x > 0.3, 'then off again: ' + s.p.x);
+  // with the stamina for it, they're off as soon as they've landed
+  s = jumpSetup(CT, 'philosopher', 'fh');
+  CT._applyShot(s.g, s.p, CT._computeShot(s.g, s.p, input, 0));
+  assert.ok(!s.g.lastShot.gassed);
+});
