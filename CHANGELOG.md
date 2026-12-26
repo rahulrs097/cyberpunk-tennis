@@ -25,7 +25,7 @@ makes a GitHub release from the same notes.
 
 ## 1.13.0 - 2026-12-26
 
-- First person on the 3D courts shows your own hand and racket swinging, and your shadow.
+- First person on the 3D courts shows your own racket in your hand as you swing, and your shadow.
 
 ## 1.12.0 - 2026-12-26
 

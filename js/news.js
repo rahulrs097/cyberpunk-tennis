@@ -8,7 +8,7 @@
       "v": "1.13.0",
       "date": "2026-12-26",
       "notes": [
-        "First person on the 3D courts shows your own hand and racket swinging, and your shadow."
+        "First person on the 3D courts shows your own racket in your hand as you swing, and your shadow."
       ]
     },
     {

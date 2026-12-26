@@ -1177,6 +1177,8 @@ function buildBoard(scene, R) {
 // the metre, feet at (CW/2, FEET), and shown on a card standing at their
 // feet, turned to face the camera, like the flat view's sprite.
 const PPM = 80, CARD_W = 3.6, CARD_UP = 3.0, CARD_DOWN = 0.4;
+// (first person: your racket stays this long (ms) after the swing's end)
+const OWN_HOLD = 250;
 const NEAR_EYES = 0.45, nearAt = new THREE.Vector3(), headAt = new THREE.Vector3(0, 0.53, 0);
 function tooNear(model, cam) {
   model.root.updateMatrixWorld();
@@ -1222,7 +1224,7 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
   let drawn = -1e9;
   let model = null;   // the 3D model (Settings > 3D players, r.chars3d; js/people3d.js)
   let own3d = false;     // first person as this player, with the model: only its hands and racket show
-  let ownEyes = false;
+  let ownEyes = false, swungAt = -1e9;
   return {
     card, tex,
     get body() { return model && model.root.visible && !ownEyes ? model.root : null; },
@@ -1271,7 +1273,13 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
         if (thrown) lampShadows.place(index, model.root.position);
         // (a racket right in your face, as the eyes come forward through
         // where you stood to serve: not drawn till it's clear)
-        if (ownEyes) model.root.visible = !tooNear(model, cam);
+        // Only from your swipe to the end of the follow-through (Rahul: the
+        // racket in the ready stance hid the incoming ball)
+        if (ownEyes) {
+          const t = performance.now();
+          if (p.swing >= 0) swungAt = t;
+          model.root.visible = t - swungAt < OWN_HOLD && !tooNear(model, cam);
+        }
       }
       if (hidden) return;
       // the drawing (and its upload) at 30 fps; the card still moves every frame
