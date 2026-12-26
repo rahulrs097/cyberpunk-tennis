@@ -23,6 +23,11 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.13.0 - 2026-12-26
+
+- First person on the 3D courts shows your own arms swinging your racket, and your shadow.
+- Serving in first person as the Philosopher, you see him from behind.
+
 ## 1.12.0 - 2026-12-26
 
 - Philosopher can jump into his forehand and Octopus into his backhand: swipe hard at a high, slow ball when you're set.

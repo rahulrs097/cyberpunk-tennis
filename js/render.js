@@ -2174,7 +2174,8 @@
     }
     drawGuides(ctx, r, g, human, info, land);
     if (r.view === 'first') {
-      drawRacketView(ctx, r, g, g.players[human]);
+      // (with the 3D players, your own racket is the 3D one, in your hand)
+      if (!r.three.ownRacket(human)) drawRacketView(ctx, r, g, g.players[human]);
       if (!r.noRing) drawTimingRing(ctx, r, g, info);
     }
   }

@@ -53,9 +53,50 @@ async function loadKit(id, light) {
   kits[fileOf(id, light)] = kit;
 }
 
-// The model's meshes on a skeleton of loose bones, each set every frame
-function assemble(kit, root, mats) {
-  const bone = {}, at = {};
+// First person: of your own model only the forearms and hands (or the ends
+// of the tentacles) are drawn, round the racket, fading out up the arm. Each
+// corner's share of those bones (keep: how much of each bone, by name) goes
+// with the shape as rKeep; the triangles with none of it are left out. Made
+// once per model file; it shares the model's own corners.
+function armsOnly(kit, name, keep) {
+  const fp = kit.fp || (kit.fp = {});
+  if (name in fp) return fp[name];
+  const geo = kit.geo[name], si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight, idx = geo.index;
+  const share = kit.bones.map(([b]) => keep(b));
+  const w = new Float32Array(si.count);
+  for (let i = 0; i < si.count; i++) for (let k = 0; k < 4; k++) w[i] += share[si.getComponent(i, k)] * sw.getComponent(i, k);
+  const tris = [];
+  const n = idx ? idx.count : si.count, at = (j) => (idx ? idx.getX(j) : j);
+  for (let j = 0; j < n; j += 3) if (Math.max(w[at(j)], w[at(j + 1)], w[at(j + 2)]) > FADE[0]) tris.push(at(j), at(j + 1), at(j + 2));
+  if (!tris.length) return (fp[name] = null);
+  const out = new THREE.BufferGeometry();
+  for (const [a, attr] of Object.entries(geo.attributes)) out.setAttribute(a, attr);
+  out.setAttribute('rKeep', new THREE.BufferAttribute(w, 1));
+  out.setIndex(tris);
+  return (fp[name] = out);
+}
+// (where the arm fades out: from none at FADE[0] of the share to all at FADE[1])
+const FADE = [0.3, 0.8];
+// The same material, fading out by rKeep (see-through: drawn after the
+// solid things, still hiding what is behind it)
+function fading(m) {
+  const c = m.clone();
+  c.transparent = true;
+  c.onBeforeCompile = (s, gl) => {
+    m.onBeforeCompile(s, gl);
+    s.vertexShader = 'attribute float rKeep; varying float vKeep;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvKeep = rKeep;');
+    s.fragmentShader = 'varying float vKeep;\n' + s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      diffuseColor.a *= smoothstep(${FADE[0].toFixed(2)}, ${FADE[1].toFixed(2)}, vKeep);
+      if (diffuseColor.a < 0.004) discard;`);
+  };
+  c.customProgramCacheKey = () => m.customProgramCacheKey() + '-fade';
+  return c;
+}
+
+// The model's meshes on a skeleton of loose bones, each set every frame.
+// keep: how much of each bone is the arms seen in first person (armsOnly)
+function assemble(kit, root, mats, keep) {
+  const bone = {}, at = {}, whole = [], arms = [];
   const bones = kit.bones.map(([name, p]) => {
     const b = bone[name] = new THREE.Bone();
     b.position.copy(at[name] = p);
@@ -69,9 +110,27 @@ function assemble(kit, root, mats) {
     root.add(m);
     m.bind(skeleton, new THREE.Matrix4());
     // a lighter copy of the whole figure only throws the shadow
-    if (name === 'cast') { m.visible = false; m.userData.casts = m.userData.castOnly = true; }
+    if (name === 'cast') { m.visible = false; m.userData.casts = m.userData.castOnly = true; continue; }
+    whole.push(m);
+    const part = armsOnly(kit, name, keep);
+    if (!part) continue;
+    const a = new THREE.SkinnedMesh(part, fading(mats[name]));
+    a.frustumCulled = false;
+    a.visible = false;
+    root.add(a);
+    a.bind(skeleton, new THREE.Matrix4());
+    arms.push(a);
   }
-  return { bone, at };
+  // seen from your own eyes: only the arms (and the racket, which isn't skinned)
+  let fp = false;
+  const firstPerson = (on, also = []) => {
+    if (on === fp) return;
+    fp = on;
+    for (const m of whole) m.visible = !on;
+    for (const m of arms) m.visible = on;
+    for (const m of also) m.visible = !on;
+  };
+  return { bone, at, firstPerson };
 }
 
 // ---------------- turning a bone ----------------
@@ -126,14 +185,14 @@ const SKIRT = [['skFL', 1, 1], ['skFR', 0, 1], ['skSL', 1, 0], ['skSR', 0, 0], [
 
 function buildPhilosopher(kit, colors, light) {
   const root = new THREE.Group(), body = new Body(root), { tex } = kit;
-  const { bone, at } = assemble(kit, root, {
+  const { bone, at, firstPerson } = assemble(kit, root, {
     skin: litMat({ map: tex.skin, vertexColors: true, roughness: 0.56 }, { light, body }),
     cloth: litMat({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide }, { light, body }),
     hair: litMat({ map: tex.hair, vertexColors: true, roughness: 0.45 }, { light, body }),
     metal: litMat({ vertexColors: true, roughness: 0.3, metalness: 1 }, { light, body }),
     glow: glowMat(kit.inverses[0].elements[0], { color: new THREE.Color(1.5, 1.5, 1.5) }),
     cast: new THREE.MeshBasicMaterial(),
-  });
+  }, (b) => (/^(armB|foreA|foreB|hand)[RL]$/.test(b) ? 1 : 0));
   const racket = buildRacket(colors.glow, light, body);
   root.add(racket);
   body.balls = [[bone.head, 0, 0.07, 0, 0.14], [bone.chest, 0, 0.17, 0.02, 0.2], [bone.pelvis, 0, 0, 0, 0.19]];
@@ -160,7 +219,7 @@ function buildPhilosopher(kit, colors, light) {
   const carry = (b, name, base, o, q0) => b.position.subVectors(at[name], at[base]).applyQuaternion(q0).add(o);
   let last = 0;
   return {
-    root, id: 'philosopher', palm: rig.palm, get caught() { return rig.caught; },
+    root, id: 'philosopher', palm: rig.palm, get caught() { return rig.caught; }, firstPerson, racket,
     update(pose, dirRx, dirFw, info) {
       const M = rig.step(pose, info), { body } = rig;
       const dt = Math.min(0.05, Math.max(0, pose.t - last)) || 0;
@@ -267,6 +326,7 @@ const spdLean = (M) => clamp01(M.spd) * M.runFw;
 // have. tools/players/octo.py grew the model round the same sums.
 const TRAIL = [[0.07, 0], [0.135, 0.004], [0.19, 0.022], [0.222, 0.06], [0.222, 0.102], [0.192, 0.122]];   // out along the ground, then curling up
 const LEG = 16, RACKET = 23, FREE = 17;   // bones: walking, racket and free tentacles
+const FP_FROM = 6;   // first person: the two front tentacles fade in over the 3 bones from this one
 const LEG_R = Array.from({ length: LEG }, (_, k) => 0.0085 + 0.1 * (1 - k / (LEG - 1)) ** 1.12);
 const RACKET_R = Array.from({ length: RACKET }, (_, k) => (0.029 + 0.049 * (1 - Math.min(1, k / 11)) ** 0.85) * (1 - 0.72 * clamp01((k - 11) / 11)));
 const EYE_Y = 0.355, EYE_R = 0.3;   // where his eyes shine in the visor, from the head's foot
@@ -314,13 +374,13 @@ function lay(P, bones, rest, under, q) {
 function buildOctopus(kit, colors, light) {
   const root = new THREE.Group(), body = new Body(root);
   const glow = glowMat(kit.inverses[0].elements[0]);
-  const { bone, at } = assemble(kit, root, {
+  const { bone, at, firstPerson } = assemble(kit, root, {
     // (the file's shape is scaled to fit -1..1: its first bone knows by how much)
     skin: litMat({ vertexColors: true, roughness: 0.27 }, { rim: colors.glow, rimK: 0.12, grain: { map: kit.tex.grain, size: kit.inverses[0].elements[0] / 0.27, bump: 0.003 }, light, body }),
     glass: litMat({ vertexColors: true, color: 0x1c1828, roughness: 0.07, metalness: 0.75 }, { light, body }),
     glow,
     cast: new THREE.MeshBasicMaterial(),
-  });
+  }, (b) => (/^[rl]\d+$/.test(b) ? clamp01((b.slice(1) - FP_FROM) / 3) : 0));
   const racket = buildRacket(colors.glow, light, body);
   root.add(racket);
   const eyes = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(colors.accent).multiplyScalar(2.2), toneMapped: false }), 2);
@@ -343,7 +403,8 @@ function buildOctopus(kit, colors, light) {
   const lag = V3(), lagV = V3(), was = V3(), vel = V3(), now = V3();
   let last = 0;
   return {
-    root, id: 'octopus', palm: rig.palm, get caught() { return rig.caught; },
+    root, id: 'octopus', palm: rig.palm, get caught() { return rig.caught; }, racket,
+    firstPerson: (on) => firstPerson(on, [eyes]), bulky: true,
     update(pose, dirRx, dirFw, info) {
       rig.step(pose, dirRx, dirFw, info);
       const { body } = rig, dt = Math.min(0.05, Math.max(0, pose.t - last)) || 0;
@@ -404,7 +465,7 @@ function buildOctopus(kit, colors, light) {
 }
 const FREE_R = Array.from({ length: FREE }, (_, k) => 0.01 + 0.068 * (1 - k / (FREE - 1)) ** 0.95), now2 = V3();
 
-// one of the players as a sculpted model (once personReady): { root, id, update }
+// one of the players as a sculpted model (once personReady): { root, id, update, racket, firstPerson }
 export function buildPerson(id, colors, light) {
   return (id === 'octopus' ? buildOctopus : buildPhilosopher)(kits[fileOf(id, light)], colors, light);
 }

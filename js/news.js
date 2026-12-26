@@ -2,8 +2,16 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.12.0";
+  CT.VERSION = "1.13.0";
   CT.NEWS = [
+    {
+      "v": "1.13.0",
+      "date": "2026-12-26",
+      "notes": [
+        "First person on the 3D courts shows your own arms swinging your racket, and your shadow.",
+        "Serving in first person as the Philosopher, you see him from behind."
+      ]
+    },
     {
       "v": "1.12.0",
       "date": "2026-12-26",

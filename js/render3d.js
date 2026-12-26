@@ -290,6 +290,8 @@ export function create3d(r, R) {
       rain.material.uniforms.bright.value = Math.max(1, dpr / 2);
       if (level.bloom || !ownAA) picture = new Picture(gl, { w: canvas.width, h: canvas.height, samples: AA ? +AA[1] : dpr < FINE ? 4 : 2, glow: level.bloom && [r.W * level.glow, r.H * level.glow] });
     },
+    // (first person: is your own 3D racket drawn, in place of the flat one?)
+    ownRacket: (human) => players[human].ownRacket,
     draw(r, g, human, now) {
       gl.info.reset();   // counted over all the passes (?prof)
       // Auto graphics steps r.quality down (or back) while playing
@@ -1175,6 +1177,15 @@ function buildBoard(scene, R) {
 // the metre, feet at (CW/2, FEET), and shown on a card standing at their
 // feet, turned to face the camera, like the flat view's sprite.
 const PPM = 80, CARD_W = 3.6, CARD_UP = 3.0, CARD_DOWN = 0.4;
+// First person with the 3D players, the eyes closer than OWN[0] m to your own
+// player see only its arms and racket; further back than OWN[1] (serving) all of it
+const OWN = [0.8, 1.3];
+const NEAR_EYES = 0.45, nearAt = new THREE.Vector3(), headAt = new THREE.Vector3(0, 0.53, 0);
+function tooNear(model, cam) {
+  model.root.updateMatrixWorld();
+  const k = model.racket.matrixWorld;
+  return nearAt.setFromMatrixPosition(k).distanceTo(cam.position) < NEAR_EYES || nearAt.copy(headAt).applyMatrix4(k).distanceTo(cam.position) < NEAR_EYES;
+}
 function buildPlayer(scene, LAMPS, lampShadows, index) {
   const cv = document.createElement('canvas');
   cv.width = Math.round(CARD_W * PPM); cv.height = Math.round((CARD_UP + CARD_DOWN) * PPM);
@@ -1213,9 +1224,13 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
   const q = new THREE.Quaternion();
   let drawn = -1e9;
   let model = null;   // the 3D model (Settings > 3D players, r.chars3d; js/people3d.js)
+  let own3d = false;     // first person as this player, with the model
+  let ownEyes = false;   // and through its eyes: only its arms and racket show
   return {
     card, tex,
-    get body() { return model && model.root.visible ? model.root : null; },
+    get body() { return model && model.root.visible && !ownEyes ? model.root : null; },
+    // first person, your own racket and arms are drawn here (not render.js's flat racket)
+    get ownRacket() { return own3d; },
     // where the ball is (world) while he has it in his hand: before the
     // toss, or one he let drop and caught (null: he hasn't, or no 3D model)
     holding(g, out) {
@@ -1241,9 +1256,16 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
         lampShadows.setModel(index, model);
       }
       if (thrown) casts[0].pivot.visible = casts[1].pivot.visible = false;
-      if (!thrown || hidden) lampShadows.hide(index);
-      if (model) model.root.visible = as3d && !hidden;
-      if (hidden) return;
+      if (!thrown) lampShadows.hide(index);   // (first person too: you see your own shadow)
+      // (serving, the eyes step back behind you: then you see all of yourself)
+      own3d = hidden && as3d;
+      const back = own3d ? Math.hypot(r.cam.x - p.x, r.cam.y - p.y) : 0;
+      // (the Octopus's mantle would hide the court: him, still only the arms)
+      ownEyes = own3d && (back < OWN[0] || !!(model && model.bulky));
+      // (and while the eyes come back forward through where you are, nothing)
+      if (model) { model.root.visible = as3d && (back < OWN[0] || back > OWN[1]); model.firstPerson(ownEyes); }
+      if (hidden && !as3d) return;
+      hidden = hidden && ownEyes;   // (seen from behind: drawn as in the chase view, all but the card)
       const R = CT.R2D;
       const pos = R.proj(r, p.x, p.y, 0);
       const pose = R.playerPose(r, g, p, pos.behind ? { x: 0, y: 0, s: 1 } : pos);
@@ -1256,7 +1278,11 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
         model.update(pose, run * (p.dirX || 0) * f, run * (p.dirY || 0) * f, { g, p });
         lampShadows.soft = !isLight(r);
         if (thrown) lampShadows.place(index, model.root.position);
+        // (a racket right in your face, as the eyes come forward through
+        // where you stood to serve: not drawn till it's clear)
+        if (ownEyes && model.root.visible) model.root.visible = !tooNear(model, cam);
       }
+      if (hidden) return;
       // the drawing (and its upload) at 30 fps; the card still moves every frame
       const t = performance.now();
       if (!as3d && t - drawn >= 30) {
