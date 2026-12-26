@@ -2,8 +2,18 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.10.4";
+  CT.VERSION = "1.11.0";
   CT.NEWS = [
+    {
+      "v": "1.11.0",
+      "date": "2026-12-26",
+      "notes": [
+        "3D players swing like real pros, built from motion capture: the Philosopher after Tsitsipas, the Octopus after Medvedev.",
+        "New 3D one-handed backhand, slices, serve and smash, and a toss you don't hit is caught.",
+        "The racket never goes behind a 3D player's back, also when reaching for a low ball at their feet.",
+        "Settings > About has a Credits page for the sounds, art, code and motion data the game uses."
+      ]
+    },
     {
       "v": "1.10.4",
       "date": "2026-12-26",

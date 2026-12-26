@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Body, glowMat, litMat, thicken } from './real3d.js';
-import { OctopusRig, PhilosopherRig, clamp01, joint3, set } from './rig3d.js';
+import { OctopusRig, PhilosopherRig, clamp01, joint3 } from './rig3d.js';
 
 const DIR = 'models/players/';
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -160,7 +160,7 @@ function buildPhilosopher(kit, colors, light) {
   const carry = (b, name, base, o, q0) => b.position.subVectors(at[name], at[base]).applyQuaternion(q0).add(o);
   let last = 0;
   return {
-    root, id: 'philosopher',
+    root, id: 'philosopher', palm: rig.palm, get caught() { return rig.caught; },
     update(pose, dirRx, dirFw, info) {
       const M = rig.step(pose, info), { body } = rig;
       const dt = Math.min(0.05, Math.max(0, pose.t - last)) || 0;
@@ -220,6 +220,12 @@ function buildPhilosopher(kit, colors, light) {
         // turn the hand, and once more from there
         b.elbow.copy(r.elbow);
         for (let k = 0; k < 2; k++) {
+          // (n: the axis the elbow bends about, from the side it points to:
+          // the same however straight the arm is, so the hand and sleeve
+          // don't twist back and forth)
+          fd.subVectors(k ? b.wrist : r.hand, r.shoulder).normalize();
+          w.copy(r.hint).addScaledVector(fd, -r.hint.dot(fd));
+          if (w.lengthSq() > 1e-3) b.n.crossVectors(w, fd).normalize();
           fd.subVectors(k ? b.wrist : r.hand, b.elbow).normalize();
           if (i === 0) {
             // (a wrist only bends so far: past that the handle lies across the palm)
@@ -230,12 +236,9 @@ function buildPhilosopher(kit, colors, light) {
             b.hand.quaternion.copy(frame(q, a, fd)).multiply(b.h0);
           } else b.hand.quaternion.copy(frame(q, fd, b.n)).multiply(b.f0);
           b.wrist.copy(b.grip).applyQuaternion(b.hand.quaternion).negate().add(r.hand);
-          joint3(b.elbow, r.shoulder, b.wrist, UARM, FARM, set(w, r.s * 0.6, -1, -0.2));
+          joint3(b.elbow, r.shoulder, b.wrist, UARM, FARM, r.hint);
         }
-        // (n: the axis the elbow bends about, kept while the arm is straight)
         a.subVectors(b.elbow, r.shoulder); fd.subVectors(b.wrist, b.elbow);
-        w.crossVectors(a, fd);
-        if (w.lengthSq() > 2e-5) b.n.copy(w).normalize();
         b.armB.position.copy(r.shoulder); b.armA.position.copy(r.shoulder);
         b.armB.quaternion.copy(frame(q, a, b.n)).multiply(b.u0);
         // the shoulder's end of the arm takes half the twist
@@ -340,7 +343,7 @@ function buildOctopus(kit, colors, light) {
   const lag = V3(), lagV = V3(), was = V3(), vel = V3(), now = V3();
   let last = 0;
   return {
-    root, id: 'octopus',
+    root, id: 'octopus', palm: rig.palm, get caught() { return rig.caught; },
     update(pose, dirRx, dirFw, info) {
       rig.step(pose, dirRx, dirFw, info);
       const { body } = rig, dt = Math.min(0.05, Math.max(0, pose.t - last)) || 0;

@@ -1648,6 +1648,7 @@
 
   // ---------------- input ----------------
   let touch = null;
+  const SWIPE_SEEN = 24;   // px: a finger that has moved this far is swiping
   // A touch sample, timed by when the finger was there (the event's own
   // time), not by when the page got round to it: a busy frame delays the
   // handler, and timing by the handler made a fast flick read slow (the lift
@@ -1659,6 +1660,7 @@
     if (p.t < last.t) p.t = last.t;   // (never backwards, whatever the browser does)
     touch.pts.push(p);
   }
+  const swipeOver = () => { if (game) game.players[me].swipeDown = game.players[me].swiping = false; };
   function onDown(e) {
     ensureAudio();
     if (audio && audio.state === 'suspended') audio.resume();
@@ -1678,6 +1680,13 @@
     // is handed: a fast phone samples touches at 240 Hz)
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const c of evs.length ? evs : [e]) addPoint(c);
+    // (what the 3D player can see coming, js/rig3d.js: a swipe on its way
+    // down is a slice, and any swipe under way will hit the toss)
+    if (game) {
+      const P = game.players[me], a = touch.pts[0];
+      P.swipeDown = e.clientY - a.y > SWIPE_SEEN;
+      P.swiping = Math.hypot(e.clientX - a.x, e.clientY - a.y) > SWIPE_SEEN;
+    }
     e.preventDefault();
   }
   function onUp(e) {
@@ -1685,6 +1694,7 @@
     addPoint(e);
     const pts = touch.pts;
     touch = null;
+    swipeOver();
     e.preventDefault();
     if (net && net.held) return;   // paused for lag
     const a = pts[0], b = pts[pts.length - 1];
@@ -2250,7 +2260,7 @@
   }
   function reloadIfNewBuild() {
     if (!newBuild || !fetched || document.hidden) return;
-    const quiet = ['lobby', 'trophies', 'help', 'news', 'settings', 'end', 'pauseMenu'].every((id) => $(id).hidden);
+    const quiet = ['lobby', 'trophies', 'help', 'news', 'credits', 'settings', 'end', 'pauseMenu'].every((id) => $(id).hidden);
     // (not while a name or room code is being typed)
     const el = document.activeElement, typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
     if ($('menu').hidden || !quiet || typing) return;
@@ -2399,7 +2409,7 @@
   // (back from the privacy policy, the page may start again on that entry)
   let backEntry = !!(history.state && history.state.ct === 'back'), dropping = false;
   function backCloses() {
-    return $('menu').hidden || ['news', 'settings', 'trophies', 'help', 'practice'].some((id) => !$(id).hidden);
+    return $('menu').hidden || ['news', 'credits', 'settings', 'trophies', 'help', 'practice'].some((id) => !$(id).hidden);
   }
   function syncBack() {
     if (dropping) return;
@@ -2412,6 +2422,7 @@
     backEntry = false;
     const open = (id) => !$(id).hidden;
     if (open('news')) $('newsClose').click();
+    else if (open('credits')) $('creditsClose').click();
     else if (open('settings')) $('settingsClose').click();
     else if (open('trophies')) $('achClose').click();
     else if (open('help')) $('helpClose').click();
@@ -2857,7 +2868,7 @@
     canvas.addEventListener('pointerdown', onDown, { passive: false });
     canvas.addEventListener('pointermove', onMove, { passive: false });
     canvas.addEventListener('pointerup', onUp, { passive: false });
-    canvas.addEventListener('pointercancel', () => { touch = null; });
+    canvas.addEventListener('pointercancel', () => { touch = null; swipeOver(); });
     window.addEventListener('resize', () => { if (game) layout(); });
     document.addEventListener('visibilitychange', () => {
       // (the CPU rally behind the menu isn't a match, so there's nothing to pause)
@@ -2875,7 +2886,7 @@
     checkBuild();
     setInterval(() => { if (!document.hidden) checkBuild(); }, 5 * 60 * 1000);
     // closing the trophies or help sheet lands back on the menu
-    for (const id of ['trophies', 'help', 'news', 'settings', 'practice']) new MutationObserver(reloadIfNewBuild).observe($(id), { attributes: true, attributeFilter: ['hidden'] });
+    for (const id of ['trophies', 'help', 'news', 'credits', 'settings', 'practice']) new MutationObserver(reloadIfNewBuild).observe($(id), { attributes: true, attributeFilter: ['hidden'] });
     document.querySelectorAll('.pick').forEach((b) => b.addEventListener('click', () => pickChar(b.dataset.char)));
     // the chips picked, and what Play will start
     const litTile = () => {
@@ -3065,6 +3076,8 @@
     $('newsBtn').addEventListener('click', showNews);
     $('newsNote').addEventListener('click', showNews);
     $('newsClose').addEventListener('click', () => { $('news').hidden = true; });
+    $('creditsBtn').addEventListener('click', () => { $('credits').hidden = false; $('credits').scrollTop = 0; });
+    $('creditsClose').addEventListener('click', () => { $('credits').hidden = true; });
     newsNote();
     window.addEventListener('popstate', onBack);
     document.querySelectorAll('[data-stats]').forEach((b) => b.addEventListener('click', () => showStats(b.dataset.stats)));
