@@ -1648,6 +1648,17 @@
 
   // ---------------- input ----------------
   let touch = null;
+  // A touch sample, timed by when the finger was there (the event's own
+  // time), not by when the page got round to it: a busy frame delays the
+  // handler, and timing by the handler made a fast flick read slow (the lift
+  // arrived late, so the last stretch looked longer than it took), most of
+  // all with the heavy graphics a fast phone gets.
+  const pointOf = (e) => ({ x: e.clientX, y: e.clientY, t: e.timeStamp > 0 ? e.timeStamp : performance.now() });
+  function addPoint(e) {
+    const p = pointOf(e), last = touch.pts[touch.pts.length - 1];
+    if (p.t < last.t) p.t = last.t;   // (never backwards, whatever the browser does)
+    touch.pts.push(p);
+  }
   function onDown(e) {
     ensureAudio();
     if (audio && audio.state === 'suspended') audio.resume();
@@ -1658,17 +1669,20 @@
     // (nor while the ball cam follows a winner: the point is already won)
     if (CT.ballCamOn(renderer)) { e.preventDefault(); return; }
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* capture is optional: the swipe still works without it */ }
-    touch = { id: e.pointerId, pts: [{ x: e.clientX, y: e.clientY, t: performance.now() }] };
+    touch = { id: e.pointerId, pts: [pointOf(e)] };
     e.preventDefault();
   }
   function onMove(e) {
     if (!touch || e.pointerId !== touch.id) return;
-    touch.pts.push({ x: e.clientX, y: e.clientY, t: performance.now() });
+    // (every sample the screen took, not just the one per frame the page
+    // is handed: a fast phone samples touches at 240 Hz)
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    for (const c of evs.length ? evs : [e]) addPoint(c);
     e.preventDefault();
   }
   function onUp(e) {
     if (!touch || e.pointerId !== touch.id) return;
-    touch.pts.push({ x: e.clientX, y: e.clientY, t: performance.now() });
+    addPoint(e);
     const pts = touch.pts;
     touch = null;
     e.preventDefault();
@@ -1721,7 +1735,27 @@
       const x = at(a);
       return x !== undefined || renderer.view !== 'first' ? x : CT.viewAim(renderer.cam, game.players[me].fwd, a);
     };
-    playShot(CT.Input.swipeToInput(pts, dim, at, smashAt));
+    const input = CT.Input.swipeToInput(pts, dim, at, smashAt);
+    if (SWIPE_READOUT) showSwipeReadout(pts, dim, input);
+    playShot(input);
+  }
+
+  // ?swipe: what each swipe measured, in a strip at the top, so a phone's
+  // swipes can be compared with another's (full pace at 3.8 screens a
+  // second, overhit from 7; depth is full from 40% of the screen).
+  const SWIPE_READOUT = /[?&]swipe\b/.test(location.search);
+  function showSwipeReadout(pts, dim, input) {
+    let el = document.getElementById('swipeReadout');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'swipeReadout';
+      el.style.cssText = 'position:fixed;left:0;right:0;top:env(safe-area-inset-top,0);z-index:99;pointer-events:none;font:12px monospace;color:#0ff;background:rgba(0,0,0,.6);padding:4px 8px;white-space:pre';
+      document.body.append(el);
+    }
+    const a = pts[0], b = pts[pts.length - 1], ms = Math.max(1, b.t - a.t);
+    const len = Math.hypot(b.x - a.x, b.y - a.y) / dim;
+    el.textContent = 'swipe ' + len.toFixed(2) + ' screens in ' + Math.round(ms) + ' ms (' + pts.length + ' pts) · screen ' + Math.round(dim) + ' px @' + devicePixelRatio.toFixed(2)
+      + '\npace ' + Math.round(input.pace * 100) + '% · depth ' + Math.round(input.depth * 100) + '% · overhit ' + Math.round(input.over * 100) + '%' + (input.lob ? ' · lob' : '');
   }
 
   // Hit `input` (as CT.requestSwipe takes it).

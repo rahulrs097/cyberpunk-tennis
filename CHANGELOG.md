@@ -25,7 +25,7 @@ makes a GitHub release from the same notes.
 
 ## 1.10.4 - 2026-12-26
 
-- 3D players reach out in front for a low ball at their feet, instead of tucking the racket behind their back.
+- Fast swipes read as fast even when the game is busy drawing, so full pace and overhits are easier to reach.
 
 ## 1.10.3 - 2026-12-25
 

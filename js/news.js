@@ -8,7 +8,7 @@
       "v": "1.10.4",
       "date": "2026-12-26",
       "notes": [
-        "3D players reach out in front for a low ball at their feet, instead of tucking the racket behind their back."
+        "Fast swipes read as fast even when the game is busy drawing, so full pace and overhits are easier to reach."
       ]
     },
     {
