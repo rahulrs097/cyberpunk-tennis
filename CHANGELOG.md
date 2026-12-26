@@ -23,6 +23,11 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.12.2 - 2026-12-26
+
+- A jumping shot keeps its full power however tired you are.
+- Jump with less stamina than it costs and you're out of breath: you can't move for a second after landing.
+
 ## 1.12.1 - 2026-12-26
 
 - The tutorial's finger now swipes at the speed a drive needs, so copying it no longer plays a lob.

@@ -1514,7 +1514,7 @@
         const timing = d.perfect ? 'Perfect timing'
           : d.note && Math.abs(d.errMs) < 15 ? d.note
           : (d.errMs > 0 ? 'Late ' : 'Early ') + Math.abs(d.errMs) + ' ms' + (d.note ? ' · ' + d.note : '');
-        showShot([label, { text: timing, ms: d.perfect ? 0 : d.errMs, cls: d.perfect ? 'good' : '' }, d.overhit && { text: 'Overhit', cls: 'bad' }, d.kmh + ' km/h', d.spin, d.curve]);
+        showShot([label, { text: timing, ms: d.perfect ? 0 : d.errMs, cls: d.perfect ? 'good' : '' }, d.overhit && { text: 'Overhit', cls: 'bad' }, d.gassed && { text: 'Out of breath', cls: 'bad' }, d.kmh + ' km/h', d.spin, d.curve]);
         // (kept short: a light tick for a touch shot, a firmer one for a big hit)
         if (haptics) buzz(Math.round(8 + 14 * hitPace(d)));
       }

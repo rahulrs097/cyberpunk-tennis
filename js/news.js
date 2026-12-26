@@ -2,8 +2,16 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.12.1";
+  CT.VERSION = "1.12.2";
   CT.NEWS = [
+    {
+      "v": "1.12.2",
+      "date": "2026-12-26",
+      "notes": [
+        "A jumping shot keeps its full power however tired you are.",
+        "Jump with less stamina than it costs and you're out of breath: you can't move for a second after landing."
+      ]
+    },
     {
       "v": "1.12.1",
       "date": "2026-12-26",

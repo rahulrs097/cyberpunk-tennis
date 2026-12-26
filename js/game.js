@@ -23,6 +23,10 @@
   const JUMP_SPEED = 1.3, JUMP_MARGIN = 0.6;   // vs a normal drive: pace, and share of its margin inside the baseline
   const JUMP_COST = 3;          // stamina, on top of a power shot's
   const JUMP_AIR = 0.3, JUMP_RECOVER = 0.3;    // seconds in the air after contact, then landing and recovering
+  // A jump is a full-power hit however tired they are (Rahul, 2026-12-26),
+  // but one that costs more stamina than they have left leaves them unable
+  // to move for this long after landing, getting their breath back.
+  const GASSED = 1;
   const JUMP_PLAN = 0.35;       // time to spare (s) automove and the CPU need to set up for one
   const JUMP_LIFT = 0.5;        // how much higher off the ground a jump meets the ball (m)
   const JUMP_Q = 1.6;
@@ -139,7 +143,7 @@
       stamina: 100, cap: 100, run: 0, rest: 0, streak: 0,
       swing: -1, swingWing: 'fh', moving: false, anim: side * 1.7,
       prevRel: null, cross: null, pending: null, plan: null,
-      v: 0, dirX: 0, dirY: 0, reactUntil: 0, guess: 0, from: 0, speedF: 1, jumpAt: -1,
+      v: 0, dirX: 0, dirY: 0, reactUntil: 0, guess: 0, from: 0, speedF: 1, jumpAt: -1, gassedUntil: 0,
     };
   }
 
@@ -321,7 +325,7 @@
     }
     for (const p of g.players) {
       p.tx = p.x; p.ty = p.y; p.swing = -1; p.pending = null; p.plan = null;
-      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.jumpAt = -1;
+      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.jumpAt = -1; p.gassedUntil = 0;
       p.pattern = null; p.shotN = 0; p.lastTx = 0; p.seenAtNet = false; p.parked = false;
       if (!fresh) p.stamina = Math.min(p.cap, p.stamina + (p.cap - p.stamina) * (changeover ? STAMINA_CHANGEOVER : STAMINA_POINT));
     }
@@ -346,7 +350,7 @@
     m.server = 0; m.firstServe = true;
     for (const p of g.players) {
       p.swing = -1; p.pending = null; p.plan = null; p.cross = null; p.prevRel = null;
-      p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.stamina = 100; p.cap = 100; p.jumpAt = -1;
+      p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.stamina = 100; p.cap = 100; p.jumpAt = -1; p.gassedUntil = 0;
     }
     F.x = 0; F.y = 11; F.tx = F.x; F.ty = F.y;
     g.server = g.drill.serve ? 0 : 1;
@@ -601,7 +605,7 @@
     const drift = e * 0.085 * (wing === 'fh' ? 1 : -1);
     const powerF = Math.max(0.7, 1 - 0.1 * Math.pow(Math.abs(e), 1.5));
     const pace = clamp(input.pace, 0, 1), over = clamp(input.over || 0, 0, 1);
-    const capF = 0.68 + 0.32 * f;   // tired arms: up to a third less pace
+    const capF = kind === 'jump' ? 1 : 0.68 + 0.32 * f;   // tired arms: up to a third less pace (not jumping into it)
     let speed, spin, margin, minClear = input.clear || 0.12, depthLine = COURT.HL;
     let side = clamp(input.curve || 0, -1, 1), dropped = false;
 
@@ -753,6 +757,9 @@
   }
   // Still in the air or landing from a jumping shot.
   const jumping = (g, p) => p.jumpAt >= 0 && g.time < p.jumpAt + JUMP_AIR + JUMP_RECOVER;
+  // What a jumping shot would cost p in stamina now (the swing, the power
+  // streak and the jump).
+  const jumpCost = (p) => STAMINA_SWING + 3 * (p.streak + 1) + JUMP_COST;
 
   function applyShot(g, p, shot) {
     const b = g.ball;
@@ -765,6 +772,8 @@
     // once in at the net and volleying, automove covers the passing angle
     // rather than going back to the spot they tapped on the way in
     if (-p.fwd * p.y < NET_ZONE) p.netSpot = null;
+    // (more than they have left: out of breath, see GASSED)
+    const gassed = shot.kind === 'jump' && p.stamina < jumpCost(p);
     p.stamina = Math.max(0, p.stamina - STAMINA_SWING);
     if (shot.kind !== 'serve') {
       g.scout[p.side][shot.wing].n++;
@@ -781,6 +790,7 @@
     p.swing = 0;
     // (the renderer draws the jump from this: jumpPhase)
     p.jumpAt = shot.kind === 'jump' ? g.time : -1;
+    p.gassedUntil = gassed ? g.time + JUMP_AIR + JUMP_RECOVER + GASSED : 0;
     p.swingWing = shot.kind === 'overhead' ? 'oh' : shot.kind === 'serve' ? 'serve' : shot.wing;
     g.phase = 'rally';
     g.lastHitT = g.time;
@@ -803,6 +813,7 @@
       // service line, i.e. at the net
       stretched: shot.note === 'Stretched',
       wide: Math.abs(shot.pos.x) > COURT.SW,
+      gassed,
       vsNet: Math.abs(g.players[1 - p.side].y) < COURT.SL,
     };
     g.lastShot = info;
@@ -1716,6 +1727,13 @@
       const dx = p.tx - p.x, dy = p.ty - p.y;
       const d = Math.hypot(dx, dy);
       const sp = moveSpeed(p);
+      if (g.time < p.gassedUntil && !jumping(g, p)) {
+        // out of breath after a jump they couldn't afford: rooted to the
+        // spot, getting it back
+        p.v = 0; p.moving = false;
+        if (g.phase === 'rally') p.stamina = Math.min(p.cap, p.stamina + STAMINA_STILL * dt);
+        continue;
+      }
       if (jumping(g, p)) {
         // off the ground, then landing: carried on the way they were
         // going (slowing once down), with no turning or speeding up
@@ -2066,7 +2084,7 @@
       side: d.side, kind: oneOf(d.kind, ['serve', 'overhead', 'powerVolley', 'volley', 'power', 'jump'], 'ground'), wing: oneOf(d.wing, ['bh'], 'fh'),
       kmh: num(d.kmh, 0, 400) || 0, spin: oneOf(d.spin, ['Lob', 'Topspin', 'Slice'], 'Flat'), curve: oneOf(d.curve, ['curls right', 'curls left'], ''),
       errMs: num(d.errMs, -1000, 1000) || 0, note: oneOf(d.note, ['Jammed', 'Stretched', 'On the run', 'At your feet'], ''),
-      perfect: d.perfect === true, overhit: d.overhit === true, stretched: d.stretched === true, wide: d.wide === true, vsNet: d.vsNet === true, unreachable: d.unreachable === true,
+      perfect: d.perfect === true, overhit: d.overhit === true, stretched: d.stretched === true, wide: d.wide === true, gassed: d.gassed === true, vsNet: d.vsNet === true, unreachable: d.unreachable === true,
     }, solid(d)) : null),
     point: (d) => (isSide(d.winner) ? {
       winner: d.winner, text: oneOf(d.text, ['Ace', 'Winner', 'Out', 'Net', 'Double fault'], 'Point'), detail: oneOf(d.detail, ['Net', 'Fault', 'Serve clock']),
