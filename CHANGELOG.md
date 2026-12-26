@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.10.4 - 2026-12-26
+
+- 3D players reach out in front for a low ball at their feet, instead of tucking the racket behind their back.
+
 ## 1.10.3 - 2026-12-25
 
 - Recorded clips save as normal video files, so the gallery shows their length and YouTube takes them.

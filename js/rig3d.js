@@ -77,6 +77,7 @@ const A0 = mk(), A1 = mk();
 const SHOULDER_PH = 1.42;   // shoulder height of the Philosopher at rest
 const UPV = new THREE.Vector3(0, 1, 0);
 const CONTACT_Z = 0.42;     // where a ground stroke is met, in front of the body
+const HAND_FRONT = 0.28, HAND_OUT = 0.42;   // the racket hand at contact: at least this far out in front
 const QX = new THREE.Vector3(), QY = new THREE.Vector3(), QZ = new THREE.Vector3(), QM = new THREE.Matrix4();
 const quatOf = (q, d, n) => {
   const Y = QY.copy(d).normalize();
@@ -142,6 +143,15 @@ class Motion {
     d.normalize();
     n.set(0, 0.05, 1);
     P.h.copy(pc).addScaledVector(d, -0.57);
+    // a ball in close by his feet: the hand stays out in front of him and the
+    // racket reaches down from there, never tucked into (or behind) his body
+    if (!over && (P.h.z < HAND_FRONT || Math.hypot(P.h.x, P.h.z) < HAND_OUT)) {
+      P.h.z = Math.max(P.h.z, HAND_FRONT);
+      const r = Math.hypot(P.h.x, P.h.z);
+      if (r < HAND_OUT) { P.h.x *= HAND_OUT / r; P.h.z *= HAND_OUT / r; }
+      P.h.y = Math.max(P.h.y, 0.6);
+      d.subVectors(pc, P.h).normalize();
+    }
     quatOf(P.q, d, n);
     return P;
   }
@@ -310,6 +320,8 @@ class Motion {
     let lungeTo = null;
     if ((incoming && tta < 0.5) || (swinging && e < 0.4)) {
       const px = incoming ? this.pc.x : bl.x, pz = incoming ? this.pc.z : bl.z, dd = Math.hypot(px, pz);
+      // (and bending lower for a low one)
+      crouch += Math.max(0, Math.min(0.07, (0.7 - (incoming ? this.pc.y : bl.y)) * 0.2));
       if (dd > 0.8 && dd < 2.6) {
         const k = Math.min(0.32, dd - 0.8) / dd;
         out.shift.set(px * k, 0, pz * k * 0.5);
