@@ -63,17 +63,21 @@
   try { const v = localStorage.getItem('ct.full'); if (v !== null) fullOn = canFull && v === '1'; } catch (e) { /* storage is optional */ }
   // What's on screen in a match (Rahul, 2026-12-24, in place of the old Zen
   // setting): Hints (the hint line, shot chips, messages, ghost finger and
-  // landing X), the Scoreboard (off: the score goes up on the billboard, and
-  // the camera button goes to the pause menu) and the Timing circle (the
-  // rings round the ball and the toss). The Style row's Cyberpunk and Zen
-  // set all of these and the music at once (Zen: zen music, all off).
-  const shown = { hints: !oldZen, board: !oldZen, ring: !oldZen };
+  // landing X), the Scoreboard (off: the score goes up on the billboard), the
+  // Timing circle (the rings round the ball and the toss), the Position ring
+  // (the glow at each player's feet, its own switch since 2026-12-26), and the 1P/3P and
+  // Record buttons under the scoreboard (Rahul 2026-12-26: each its own
+  // switch; the scoreboard no longer takes 1P/3P with it). The Style row's
+  // Cyberpunk and Zen set all of these and the music at once (Zen: zen
+  // music, all off, so only pause is left on screen). Record is off by
+  // default and in both presets (Rahul 2026-12-26): turned on, Style shows Custom.
+  const shown = { hints: !oldZen, board: !oldZen, ring: !oldZen, feet: !oldZen, cambtn: !oldZen, recbtn: false };
   try {
     for (const k in shown) { const v = localStorage.getItem('ct.' + k); if (v !== null) shown[k] = v === '1'; }
   } catch (e) { /* storage is optional */ }
   const STYLES = {
-    cyberpunk: { music: 'cyber', hints: true, board: true, ring: true },
-    zen: { music: 'zen', hints: false, board: false, ring: false },
+    cyberpunk: { music: 'cyber', hints: true, board: true, ring: true, feet: true, cambtn: true, recbtn: false },
+    zen: { music: 'zen', hints: false, board: false, ring: false, feet: false, cambtn: false, recbtn: false },
   };
   let view = 'chase';  // camera: 'chase' (behind and above) or 'first' (your eyes)
   // (a saved 'vr', from when Cardboard VR was a camera choice, is chase now)
@@ -834,7 +838,7 @@
     else if (rainGain) rainGain.gain.setTargetAtTime(on ? RAIN_VOL : 0, audio.currentTime, on ? 1.4 : 0.6);
   }
 
-  // Record a clip (the red ring by the pause button): the game films its own court and records its
+  // Record a clip (the red-bordered Record button): the game films its own court and records its
   // own sound, straight to a video file. A phone's screen recorder can't hear
   // most of it: Chrome tells Android not to let other apps record its sound
   // (so the installed app is silent), and Firefox plays Web Audio through
@@ -867,8 +871,9 @@
     if (rec && rec.rainGain && rainEl) rec.rainGain.gain.value = rainEl.paused ? 0 : rainEl.volume;
   }
   function updateRecUi() {
-    const b = $('recStop');
-    b.hidden = !recType;
+    const b = $('recBtn');
+    b.hidden = !recType || (hidden('recbtn') && !rec);
+    b.lastChild.textContent = rec ? 'Stop' : 'Record';
     b.setAttribute('aria-label', rec ? 'Stop recording and save the clip' : 'Record a clip');
     b.title = rec ? 'Stop recording' : 'Record a clip';
     document.body.classList.toggle('recording', !!rec);
@@ -1371,7 +1376,9 @@
   function applyShown() {
     document.body.classList.toggle('nohints', hidden('hints'));
     document.body.classList.toggle('noboard', boardScore());
-    CT.setGuides(renderer, { ring: !hidden('ring') });
+    document.body.classList.toggle('nocambtn', hidden('cambtn'));
+    updateRecUi();
+    CT.setGuides(renderer, { ring: !hidden('ring'), feet: !hidden('feet') });
     if (!boardScore()) CT.showScore(renderer, null);
     if (game) { updateHud(); layout(); }
   }
@@ -2504,7 +2511,7 @@
   function styleNow() {
     for (const k in STYLES) {
       const st = STYLES[k];
-      if (st.music === music && st.hints === shown.hints && st.board === shown.board && st.ring === shown.ring) return k;
+      if (st.music === music && Object.keys(shown).every((s) => st[s] === shown[s])) return k;
     }
     return 'custom';
   }
@@ -2515,7 +2522,7 @@
   function setStyle(k) {
     const st = STYLES[k];
     if (!st) return;
-    for (const s of ['hints', 'board', 'ring']) setShown(s, st[s]);
+    for (const s in shown) setShown(s, st[s]);
     setMusic(st.music);
   }
 
@@ -3045,7 +3052,9 @@
     document.querySelectorAll('[data-shadows]').forEach((b) => b.addEventListener('click', () => setShadows(!shadowsOn)));
     $('resume').addEventListener('click', () => setPaused(false));
     // the red ring by the pause button starts filming; tapped again, it stops and saves
-    $('recStop').addEventListener('click', () => { if (rec) stopRec(); else startRec(); });
+    $('recBtn').addEventListener('click', () => { if (rec) stopRec(); else startRec(); });
+    // (a browser that can't record has no Record button to show or hide)
+    document.querySelectorAll('[data-show="recbtn"]').forEach((b) => { b.hidden = !recType; });
     updateRecUi();
     // Restart: the same players and level from 0–0. The match so far goes in
     // the history as retired, like one replaced from the menu, so it takes a
@@ -3104,6 +3113,13 @@
     $('achBtn').addEventListener('click', () => showTrophies('ach'));
     $('statsBtn').addEventListener('click', () => showTrophies('stats'));
     $('achClose').addEventListener('click', () => { $('trophies').hidden = true; });
+    // Settings tabs: show one page at a time (it stays on the last one picked)
+    const showSetTab = (k) => {
+      document.querySelectorAll('[data-stab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.stab === k)));
+      document.querySelectorAll('[data-spage]').forEach((pg) => { pg.hidden = pg.dataset.spage !== k; });
+      $('settings').scrollTop = 0;
+    };
+    document.querySelectorAll('[data-stab]').forEach((b) => b.addEventListener('click', () => showSetTab(b.dataset.stab)));
     $('settingsBtn').addEventListener('click', () => { $('settings').hidden = false; $('settings').scrollTop = 0; });
     $('settingsClose').addEventListener('click', () => { $('settings').hidden = true; });
     $('newsBtn').addEventListener('click', showNews);
