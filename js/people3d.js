@@ -53,8 +53,8 @@ async function loadKit(id, light) {
   kits[fileOf(id, light)] = kit;
 }
 
-// First person: of your own model only the forearms and hands (or the ends
-// of the tentacles) are drawn, round the racket, fading out up the arm. Each
+// First person: of your own model only the hands (or the ends of the
+// tentacles) are drawn, round the racket, fading out up the wrist. Each
 // corner's share of those bones (keep: how much of each bone, by name) goes
 // with the shape as rKeep; the triangles with none of it are left out. Made
 // once per model file; it shares the model's own corners.
@@ -192,7 +192,7 @@ function buildPhilosopher(kit, colors, light) {
     metal: litMat({ vertexColors: true, roughness: 0.3, metalness: 1 }, { light, body }),
     glow: glowMat(kit.inverses[0].elements[0], { color: new THREE.Color(1.5, 1.5, 1.5) }),
     cast: new THREE.MeshBasicMaterial(),
-  }, (b) => (/^(armB|foreA|foreB|hand)[RL]$/.test(b) ? 1 : 0));
+  }, (b) => (/^hand[RL]$/.test(b) ? 1 : /^foreB[RL]$/.test(b) ? 0.5 : 0));
   const racket = buildRacket(colors.glow, light, body);
   root.add(racket);
   body.balls = [[bone.head, 0, 0.07, 0, 0.14], [bone.chest, 0, 0.17, 0.02, 0.2], [bone.pelvis, 0, 0, 0, 0.19]];
@@ -326,7 +326,7 @@ const spdLean = (M) => clamp01(M.spd) * M.runFw;
 // have. tools/players/octo.py grew the model round the same sums.
 const TRAIL = [[0.07, 0], [0.135, 0.004], [0.19, 0.022], [0.222, 0.06], [0.222, 0.102], [0.192, 0.122]];   // out along the ground, then curling up
 const LEG = 16, RACKET = 23, FREE = 17;   // bones: walking, racket and free tentacles
-const FP_FROM = 6;   // first person: the two front tentacles fade in over the 3 bones from this one
+const FP_FROM = 8;   // first person: the two front tentacles fade in over the 3 bones from this one
 const LEG_R = Array.from({ length: LEG }, (_, k) => 0.0085 + 0.1 * (1 - k / (LEG - 1)) ** 1.12);
 const RACKET_R = Array.from({ length: RACKET }, (_, k) => (0.029 + 0.049 * (1 - Math.min(1, k / 11)) ** 0.85) * (1 - 0.72 * clamp01((k - 11) / 11)));
 const EYE_Y = 0.355, EYE_R = 0.3;   // where his eyes shine in the visor, from the head's foot
@@ -404,7 +404,7 @@ function buildOctopus(kit, colors, light) {
   let last = 0;
   return {
     root, id: 'octopus', palm: rig.palm, get caught() { return rig.caught; }, racket,
-    firstPerson: (on) => firstPerson(on, [eyes]), bulky: true,
+    firstPerson: (on) => firstPerson(on, [eyes]),
     update(pose, dirRx, dirFw, info) {
       rig.step(pose, dirRx, dirFw, info);
       const { body } = rig, dt = Math.min(0.05, Math.max(0, pose.t - last)) || 0;

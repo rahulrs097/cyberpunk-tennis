@@ -8,8 +8,7 @@
       "v": "1.13.0",
       "date": "2026-12-26",
       "notes": [
-        "First person on the 3D courts shows your own arms swinging your racket, and your shadow.",
-        "Serving in first person as the Philosopher, you see him from behind."
+        "First person on the 3D courts shows your own hand and racket swinging, and your shadow."
       ]
     },
     {
