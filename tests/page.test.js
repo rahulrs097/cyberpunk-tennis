@@ -86,7 +86,10 @@ test('a broken pixel never reaches the glow', () => {
 
 test('Record a clip films the court and the whole mix, and saves when the match is left', () => {
   const html = read('index.html'), js = read('js/main.js');
-  assert.match(html, /<button class="hud-btn" id="recStop" aria-label="Record a clip"[^>]*hidden>/);
+  assert.match(html, /<button class="rec-btn" id="recBtn" aria-label="Record a clip" hidden><i><\/i><span>Record<\/span><\/button>/);
+  assert.match(html, /<button data-recbtn aria-pressed="true">Record button/, 'it can be hidden in Settings');
+  assert.match(js, /recShow = localStorage\.getItem\('ct\.recbtn'\) !== '0'/);
+  assert.ok(!/body\.noboard[^{]*#camBtn/.test(html), 'Scoreboard off keeps the 1P/3P button');
   assert.match(js, /copy\.captureStream\(0\)/);
   assert.match(js, /cx\.drawImage\(d3 \? renderer\.three\.canvas : \$\('court'\)/, 'the 3D themes are filmed from the 3D view');
   assert.match(js, /Math\.floor\(cw \* fit \/ 16\) \* 16/, 'a size phone video encoders take');

@@ -834,7 +834,7 @@
     else if (rainGain) rainGain.gain.setTargetAtTime(on ? RAIN_VOL : 0, audio.currentTime, on ? 1.4 : 0.6);
   }
 
-  // Record a clip (the red ring by the pause button): the game films its own court and records its
+  // Record a clip (the red-bordered Record button): the game films its own court and records its
   // own sound, straight to a video file. A phone's screen recorder can't hear
   // most of it: Chrome tells Android not to let other apps record its sound
   // (so the installed app is silent), and Firefox plays Web Audio through
@@ -866,9 +866,12 @@
   function recRainLevel() {
     if (rec && rec.rainGain && rainEl) rec.rainGain.gain.value = rainEl.paused ? 0 : rainEl.volume;
   }
+  let recShow = true;   // Settings > Record button
+  try { recShow = localStorage.getItem('ct.recbtn') !== '0'; } catch (e) { /* storage is optional */ }
   function updateRecUi() {
-    const b = $('recStop');
-    b.hidden = !recType;
+    const b = $('recBtn');
+    b.hidden = !recType || (!recShow && !rec);
+    b.lastChild.textContent = rec ? 'Stop' : 'Record';
     b.setAttribute('aria-label', rec ? 'Stop recording and save the clip' : 'Record a clip');
     b.title = rec ? 'Stop recording' : 'Record a clip';
     document.body.classList.toggle('recording', !!rec);
@@ -3045,7 +3048,17 @@
     document.querySelectorAll('[data-shadows]').forEach((b) => b.addEventListener('click', () => setShadows(!shadowsOn)));
     $('resume').addEventListener('click', () => setPaused(false));
     // the red ring by the pause button starts filming; tapped again, it stops and saves
-    $('recStop').addEventListener('click', () => { if (rec) stopRec(); else startRec(); });
+    $('recBtn').addEventListener('click', () => { if (rec) stopRec(); else startRec(); });
+    document.querySelectorAll('[data-recbtn]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(recShow));
+      b.hidden = !recType;   // (a browser that can't record has no button to show)
+      b.addEventListener('click', () => {
+        recShow = !recShow;
+        try { localStorage.setItem('ct.recbtn', recShow ? '1' : '0'); } catch (e) { /* storage is optional */ }
+        b.setAttribute('aria-pressed', String(recShow));
+        updateRecUi();
+      });
+    });
     updateRecUi();
     // Restart: the same players and level from 0–0. The match so far goes in
     // the history as retired, like one replaced from the menu, so it takes a

@@ -2,8 +2,16 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.12.1";
+  CT.VERSION = "1.12.2";
   CT.NEWS = [
+    {
+      "v": "1.12.2",
+      "date": "2026-12-26",
+      "notes": [
+        "The record button is a clear red \"Record\" button, and Settings can hide it.",
+        "The 1P/3P camera button stays on screen with the scoreboard off."
+      ]
+    },
     {
       "v": "1.12.1",
       "date": "2026-12-26",

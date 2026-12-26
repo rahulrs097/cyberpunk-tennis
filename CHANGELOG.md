@@ -23,6 +23,11 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.12.2 - 2026-12-26
+
+- The record button is a clear red "Record" button, and Settings can hide it.
+- The 1P/3P camera button stays on screen with the scoreboard off.
+
 ## 1.12.1 - 2026-12-26
 
 - The tutorial's finger now swipes at the speed a drive needs, so copying it no longer plays a lob.

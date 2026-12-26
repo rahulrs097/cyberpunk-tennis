@@ -150,10 +150,19 @@
   /* the buttons stay in the corner when the scoreboard doesn't fill the row */
   #camBtn { margin-left: auto; }
   /* record a clip: a red ring by the pause button, a blinking dot while recording */
-  #recStop[hidden] { display: none; }
-  #recStop { display: grid; place-items: center; }
-  #recStop i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #ff3b4e; box-sizing: border-box; }
-  body.recording #recStop i { background: #ff3b4e; box-shadow: 0 0 8px #ff3b4e; animation: recBlink 1.2s steps(2, jump-none) infinite; }
+  /* Record: a red-bordered "● Record" button under the corner buttons, or at
+     the top centre when the scoreboard is off (Rahul: the round red ring
+     looked like a stop button). While recording the dot blinks and it says Stop. */
+  .rec-btn {
+    position: fixed; top: calc(env(safe-area-inset-top, 0px) + 60px); right: max(12px, env(safe-area-inset-right, 0px));
+    height: 36px; padding: 0 12px 0 10px; display: flex; align-items: center; gap: 7px;
+    background: var(--panel); color: #ff6b78; border: 1.5px solid #ff3b4e; border-radius: 6px;
+    font: 700 13px var(--ui); letter-spacing: 0.12em; text-transform: uppercase;
+  }
+  .rec-btn[hidden] { display: none; }
+  .rec-btn i { width: 10px; height: 10px; border-radius: 50%; background: #ff3b4e; }
+  body.recording .rec-btn i { box-shadow: 0 0 8px #ff3b4e; animation: recBlink 1.2s steps(2, jump-none) infinite; }
+  body.noboard .rec-btn { top: calc(env(safe-area-inset-top, 0px) + 12px); right: auto; left: 50%; transform: translateX(-50%); }
   @keyframes recBlink { 50% { opacity: 0.35; } }
 
   #msg {
@@ -230,13 +239,12 @@
   @keyframes ghostTap { 0%, 100% { transform: scale(1); opacity: 0.9; } 50% { transform: scale(0.7); opacity: 0.5; } }
 
   /* Hints off: no hint line, shot chips, messages or ghost finger.
-     Scoreboard off: the score goes up on the sky billboard instead, and the
-     camera button waits in the pause menu, so the pause button is alone. */
+     Scoreboard off: the score goes up on the sky billboard instead (the
+     1P/3P button stays: Rahul missed it). */
   body.nohints #msg, body.nohints #foot, body.nohints #ghost { display: none !important; }
-  body.noboard .board, body.noboard #camBtn { display: none !important; }
-  body.noboard #pauseBtn { margin-left: auto; }
+  body.noboard .board { display: none !important; }
   /* while the 3D rooftop loads the match waits, so no "Tap to toss" yet */
-  body.loading3d #foot, body.loading3d #ghost, body.loading3d #msg, body.loading3d .hud-btn { display: none !important; }
+  body.loading3d #foot, body.loading3d #ghost, body.loading3d #msg, body.loading3d .hud-btn, body.loading3d .rec-btn { display: none !important; }
   /* the first visit's one point: no scoreboard */
   body.demo #hud .board, body.demo #hud .board * { visibility: hidden !important; }
   .opts-sub { display: contents; }
@@ -618,9 +626,8 @@
   #end .vs-stats td { font-size: 14px; }
   /* the match is over: there's nothing to pause or film in first person */
   body.ended #camBtn, body.ended #pauseBtn { display: none !important; }
-  body.ended #recStop { margin-left: auto; }
-  /* the end screen covers the corner: while recording, the red dot stays on top so it can be stopped */
-  body.ended.recording #hud { z-index: 1; }
+  /* the end screen covers the button: while recording it stays on top so it can be stopped */
+  body.ended.recording .rec-btn { z-index: 1; }
   #end.lost .title b { color: var(--pink); text-shadow: 0 0 20px rgba(255,63,180,0.6); }
   #end.lost .end-score { color: var(--ink); }
 
@@ -657,8 +664,8 @@
   </div>
   <button class="hud-btn" id="camBtn" aria-label="Switch to first-person view" title="Camera (C)">1P</button>
   <button class="hud-btn" id="pauseBtn" aria-label="Pause">II</button>
-  <button class="hud-btn" id="recStop" aria-label="Record a clip" title="Record a clip" hidden><i></i></button>
 </div>
+<button class="rec-btn" id="recBtn" aria-label="Record a clip" hidden><i></i><span>Record</span></button>
 
 <div id="msg" hidden><div class="big"></div><div class="sub"></div></div>
 <div id="ghost" hidden></div>
@@ -744,6 +751,9 @@
         <button data-show="board" aria-pressed="true">Scoreboard<small>Off: the score goes on the billboard</small></button>
         <button data-show="ring" aria-pressed="true">Timing circle<small>The rings round the ball and the players' feet</small></button>
       </div>
+      <div class="seg toggles list">
+        <button data-recbtn aria-pressed="true">Record button<small>Films a clip of the match with all its sound</small></button>
+      </div>
 
       <div class="shead">Camera</div>
       <div class="srow choice"><span>View</span>
@@ -813,7 +823,7 @@
 
       <div class="shead">About</div>
       <!-- the game's version: tools/bump.js changes it (tests/version.test.js checks it matches package.json) -->
-      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.12.1</span></small></span></button>
+      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.12.2</span></small></span></button>
       <button class="srow link" id="creditsBtn"><span>Credits<small>Motion data, sounds, art, code and fonts</small></span></button>
       <a class="srow link" href="privacy.html"><span>Privacy policy</span></a>
     </div>
