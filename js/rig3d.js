@@ -38,8 +38,8 @@ const A0 = mk();
 // turn, how low the hips are, the lean, both hands (from their shoulders,
 // in the chest's turned frame), where the racket points and its strings
 // face, and the elbows. Forehands, the Octopus's two-handed backhand and the
-// volleys are real players' strokes (Philosopher's after Tsitsipas,
-// Octopus's after Medvedev); the one-handed backhand, slices, serve and
+// volleys are real players' strokes (big and high for the
+// Philosopher, flat for the Octopus); the one-handed backhand, slices, serve and
 // smash are drawn after them (tools/strokes/build.py).
 const SV = new Float32Array(W), VECS = ['h', 'd', 'n', 'e', 'f', 'fe'];
 const mkStroke = () => ({ hy: 0, sy: 0, drop: 0, air: 0, lean: 0, bend: 0, grip: 0,
@@ -825,7 +825,7 @@ export class OctopusRig {
     // six to walk on, two arms (the racket's first)
     this.legs = [-2.75, -1.75, -0.6, 0.6, 1.75, 2.75].map((az, i) => ({ az, i, pts: pts() }));
     this.arms = [1, -1].map((s) => ({ s, pts: pts() }));
-    // (Medvedev's strokes: a flat forehand, a two-handed backhand; his
+    // (his strokes: a flat forehand, a two-handed backhand; his
     // shoulders, from where Motion puts the hips, on the mantle)
     this.mo = new Motion(1.37, 'octopus', [L(0.24, 0.34, 0.02), L(-0.24, 0.34, 0.02)]);
     this.mo.koTop = 2.0; this.mo.koHalf = 0.66;
@@ -953,7 +953,7 @@ export class PhilosopherRig {
     this.arms = [1, -1].map((s) => ({ s, shoulder: V3(), elbow: V3(), hand: V3(), hint: V3() }));
     this.palm = this.arms[1].hand;   // his free hand (the ball in it before a serve)
     this.caught = false;   // (a toss he let go is back in it)
-    // (Tsitsipas's strokes: a big, high forehand, a one-handed backhand)
+    // (his strokes: a big, high forehand, a one-handed backhand)
     this.mo = new Motion(SHOULDER_PH, 'philosopher', this.S0);
   }
 
