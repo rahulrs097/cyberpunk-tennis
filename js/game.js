@@ -9,6 +9,24 @@
 
   const POWER_Z = 1.3;          // balls above this can be hit as power shots
   const CONTACT_AHEAD = 0.35;   // ideal contact point in front of the body
+  // The jumping shot (ch.jump: Philosopher's forehand, Octopus's backhand).
+  // Only off a high, slowish ball that has bounced, on that wing, with the
+  // player set (not running, stretched or jammed) and swiping at full pace
+  // with topspin: they leave the ground and drive it down hard and flat.
+  // (Rahul, 2026-12-26: limited to those balls; no changing direction or
+  // speeding up until they've landed and recovered.)
+  const JUMP_Z = 1.7;           // met at least this high (m), and below smash height
+  const JUMP_SLOW = 21;         // the ball arriving no faster than this (m/s)
+  const JUMP_PACE = 0.8;        // the swipe's pace from which it's a jump
+  const JUMP_RUN = 0.3;         // share of top speed they may still be moving at
+  const JUMP_WINDOW = 0.75;     // share of the usual timing window it leaves
+  const JUMP_SPEED = 1.3, JUMP_MARGIN = 0.6;   // vs a normal drive: pace, and share of its margin inside the baseline
+  const JUMP_COST = 3;          // stamina, on top of a power shot's
+  const JUMP_AIR = 0.3, JUMP_RECOVER = 0.3;    // seconds in the air after contact, then landing and recovering
+  const JUMP_PLAN = 0.35;       // time to spare (s) automove and the CPU need to set up for one
+  const JUMP_LIFT = 0.5;        // how much higher off the ground a jump meets the ball (m)
+  const JUMP_Q = 1.6;
+  const JUMP_GUARD = [0.7, 0.2]; // share of its error a CPU's jumping shot must still go in with: base, and more for a smarter CPU           // how much automove and the CPU prefer meeting such a ball up there
   // What a mistimed groundstroke or volley does, per timing window it is off
   // (computeShot). The tilt grows with its square, so a small error is
   // forgiven and a big one isn't. Set with full-pace swipes, so that a player
@@ -121,7 +139,7 @@
       stamina: 100, cap: 100, run: 0, rest: 0, streak: 0,
       swing: -1, swingWing: 'fh', moving: false, anim: side * 1.7,
       prevRel: null, cross: null, pending: null, plan: null,
-      v: 0, dirX: 0, dirY: 0, reactUntil: 0, guess: 0, from: 0, speedF: 1,
+      v: 0, dirX: 0, dirY: 0, reactUntil: 0, guess: 0, from: 0, speedF: 1, jumpAt: -1,
     };
   }
 
@@ -303,7 +321,7 @@
     }
     for (const p of g.players) {
       p.tx = p.x; p.ty = p.y; p.swing = -1; p.pending = null; p.plan = null;
-      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null;
+      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.jumpAt = -1;
       p.pattern = null; p.shotN = 0; p.lastTx = 0; p.seenAtNet = false; p.parked = false;
       if (!fresh) p.stamina = Math.min(p.cap, p.stamina + (p.cap - p.stamina) * (changeover ? STAMINA_CHANGEOVER : STAMINA_POINT));
     }
@@ -328,7 +346,7 @@
     m.server = 0; m.firstServe = true;
     for (const p of g.players) {
       p.swing = -1; p.pending = null; p.plan = null; p.cross = null; p.prevRel = null;
-      p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.stamina = 100; p.cap = 100;
+      p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.stamina = 100; p.cap = 100; p.jumpAt = -1;
     }
     F.x = 0; F.y = 11; F.tx = F.x; F.ty = F.y;
     g.server = g.drill.serve ? 0 : 1;
@@ -543,6 +561,7 @@
     // (input.roll: a high ball rolled back as a normal drive, not driven down flat)
     else if (pos.z >= POWER_Z && !input.roll) kind = 'power';
     else kind = 'ground';
+    if (kind === 'power' && jumpable(g, p, wing, pos, input)) kind = 'jump';
 
     // a smash swiped down aims the way it was swiped, not mirrored like a
     // slice. So does a serve: it's an overhead swing too, so a serve swiped
@@ -558,7 +577,7 @@
     const easeLob = isLob && (!!g.drill || -opp.fwd * opp.y < NET_ZONE);
     // (low, 0..1: a shoelace volley, which leaves less time to get it right)
     const low = kind === 'volley' ? comingIn(p) * clamp((0.8 - pos.z) / 0.4, 0, 1) : 0;
-    const W = windowFor(p, wing) * (easeLob ? LOB_EASE : 1) * lerp(1, LOW_WINDOW, low);
+    const W = windowFor(p, wing) * (easeLob ? LOB_EASE : 1) * lerp(1, LOW_WINDOW, low) * (kind === 'jump' ? JUMP_WINDOW : 1);
     // Where you are matters as well as when you swing: a ball jammed into
     // your body, one at full stretch, or one hit on the run is harder to
     // strike cleanly, so it counts as extra mistiming.
@@ -608,6 +627,8 @@
         // A high ball can be driven down hard and flat.
         speed *= 1.22; spin *= spin > 0 ? 0.5 : 0.8; margin *= 0.7;
       }
+      // jumping into it: harder still, and down into the court
+      if (kind === 'jump') { speed *= JUMP_SPEED; spin *= 0.4; margin *= JUMP_MARGIN; }
       if (kind === 'volley') {
         speed *= 0.72; spin *= 0.3;
         // dug up from the feet, it can only be lifted back
@@ -717,6 +738,18 @@
     return { pos, vel, spin, side, kind, wing, err, e, powerF, lob: isLob, note, over };
   }
 
+  // Could p play a jumping shot at the ball at `pos` on `wing` with this
+  // swipe (see JUMP_Z)? input: pace, spinDir, lob, run as in computeShot.
+  function jumpable(g, p, wing, pos, input) {
+    const ch = p.ch, b = g.ball;
+    if (ch.jump !== wing || b.bounces === 0 || input.lob || input.spinDir < 0 || clamp(input.pace, 0, 1) < JUMP_PACE) return false;
+    if (pos.z < JUMP_Z || pos.z >= ch.overheadZ || Math.hypot(b.vel.x, b.vel.y, b.vel.z) > JUMP_SLOW) return false;
+    const d = Math.abs(pos.x - p.x), run = Number.isFinite(input.run) ? input.run : p.moving ? p.v / ch.speed : 0;
+    return d >= 0.3 && d <= ch.reach * 0.6 && run <= JUMP_RUN;
+  }
+  // Still in the air or landing from a jumping shot.
+  const jumping = (g, p) => p.jumpAt >= 0 && g.time < p.jumpAt + JUMP_AIR + JUMP_RECOVER;
+
   function applyShot(g, p, shot) {
     const b = g.ball;
     b.pos = { ...shot.pos };
@@ -739,9 +772,11 @@
     // Back-to-back power groundstrokes cost 3, 6, 9... so baseline power
     // can't be spammed. Shots out of the air don't count and break the run:
     // an approach, a power volley and a smash is one attack, not three.
-    if (shot.kind === 'power') { p.streak++; p.stamina = Math.max(0, p.stamina - 3 * p.streak); }
+    if (shot.kind === 'power' || shot.kind === 'jump') { p.streak++; p.stamina = Math.max(0, p.stamina - 3 * p.streak - (shot.kind === 'jump' ? JUMP_COST : 0)); }
     else if (shot.kind !== 'serve') p.streak = 0;
     p.swing = 0;
+    // (the renderer draws the jump from this: jumpPhase)
+    p.jumpAt = shot.kind === 'jump' ? g.time : -1;
     p.swingWing = shot.kind === 'overhead' ? 'oh' : shot.kind === 'serve' ? 'serve' : shot.wing;
     g.phase = 'rally';
     g.lastHitT = g.time;
@@ -1107,6 +1142,10 @@
     let t = 0, bounces = b.bounces;
     const cands = [];
     let step = 0, letGo = false;
+    // (the CPU makes up its mind to jump at this one before it moves, and
+    // only then sets up for it: see JUMP_Q)
+    // (not up at the net: there it's volleyed or smashed before it bounces)
+    const jumpy = !c.atNet && (g.control[c.side] !== 'cpu' || Math.random() < ch.tactics.jumpGo * g.cpuSmart);
     while (t < 4.5) {
       // (read as if it clears the net: nobody knows a ball is netted until it is)
       const ev = CT.stepBall(b, PHYS.DT, NO_NET);
@@ -1153,6 +1192,11 @@
         if (z >= ch.overheadZ && !bounced) q += 2.2;
         // (not a moonball out deep: that's taken lower, on the rise)
         else if (bounced && z >= POWER_Z + 0.1 && -fwd * py < 10) q += 1.0 + 0.5 * (z - POWER_Z);
+        // A high, slowish ball on their jumping wing, with time to get set:
+        // be there to jump into it (see JUMP_Z), however deep it is.
+        const jump = jumpy && bounced && wing === ch.jump && z >= JUMP_Z + 0.08 && z < ch.overheadZ - 0.05 && slack >= JUMP_PLAN &&
+          Math.hypot(b.vel.x, b.vel.y, b.vel.z) <= JUMP_SLOW;
+        if (jump) q += JUMP_Q;
         q -= Math.max(0, -fwd * py - ch.home) * 0.25;   // don't drift too far back
         // (as the CPU he may take it earlier, to rush you: `early`)
         q += (ch.tactics.late - (g.control[c.side] === 'cpu' ? ch.tactics.early : 0)) * t + (wing === 'fh' ? ch.tactics.fhPref : 0);
@@ -1160,7 +1204,7 @@
         // wing (Octopus would otherwise take a forehand feed on his backhand)
         if (g.drill && c.side === 0 && g.drill.cur && wing === g.drill.cur) q += 3;
         q -= dist * 0.05;
-        cands.push({ t, x: px, y: py, z, slack, q, wing });
+        cands.push({ t, x: px, y: py, z, slack, q, wing, jump });
       }
     }
     c.leaving = letGo;
@@ -1350,19 +1394,27 @@
       if (Math.random() < g.cpuSmart) { punish = true; pace = Math.max(pace, T.pace[1] * g.cpuPace); tx = away * edge * rand(0.6, 0.75) * (0.6 + 0.4 * g.cpuSmart); }
       else pace = Math.min(pace, T.pace[0]);
     }
+    // Set under a high, slowish ball on his jumping wing that he meant to
+    // jump at (cpuPlan): jump into it, hard into the open court. If no jump at it
+    // would go in, he plays the ball he would have anyway (plain).
+    let jump = !lob && !touch && !pass && c.plan && c.plan.jump && jumpable(g, c, c.plan.wing, b.pos, { pace: 1, spinDir: 1 });
+    const plain = { pace, tx, spinDir, depth, punish };
+    // (a jump is a putaway: nobody jumps to hit it down the middle, so it
+    // goes wide into the open court or not at all)
+    if (jump) { punish = true; spinDir = 1; depth = 1; pace = 1; tx = away * edge * rand(0.8, 0.95); }
     // an easy ball with plenty of time: go for it, away from them
-    let goFor = !lob && !touch && !pass && !highDeep && slack > 0.6 && b.pos.z > 0.8;
+    let goFor = !jump && !lob && !touch && !pass && !highDeep && slack > 0.6 && b.pos.z > 0.8;
     if (goFor) { pace = Math.max(pace, T.pace[1] * g.cpuPace); tx = away * edge * 0.85; }
     // Stronger levels also finish points: a ball with time to set up, or an
     // opponent pulled out of position, gets hit near the line away from them.
     const attack = g.cpuAttack * T.attack * (Math.abs(opp.x) > 1.8 ? 1.5 : 1) * (1 + 0.3 * mood) * (1 + 2 * drag);
-    if (!lob && !touch && !pass && !goFor && !highDeep && slack > 0.3 && b.pos.z > 0.6 && Math.random() < attack) {
+    if (!jump && !lob && !touch && !pass && !goFor && !highDeep && slack > 0.3 && b.pos.z > 0.6 && Math.random() < attack) {
       goFor = true;
       pace = Math.max(pace, Math.min(1, T.pace[1] + 0.15));
       tx = away * edge * rand(0.75, 0.9);
     }
     // well ahead: a bit more margin
-    if (!goFor && !touch && !pass && !highDeep) tx *= T.safe * (1 + 0.1 * Math.min(0, mood));
+    if (!jump && !goFor && !touch && !pass && !highDeep) tx *= T.safe * (1 + 0.1 * Math.min(0, mood));
     if (slack < 0.2 && !lob && !pass) tx *= 0.5;           // stretched: play it back through the middle
     // A wall (T.wall) at full stretch doesn't drive it: he floats it back
     // high and deep, to buy time to get back.
@@ -1370,12 +1422,12 @@
     const best = clamp((smart - 0.55) / 0.45, 0, 1);       // above Club he digs them out better: steadier, and fewer sit up short
     if (float) { pace = Math.min(pace, 0.25); depth = Math.random() < lerp(T.wallShort[0], T.wallShort[1], best) ? 0.45 : 0.9; if (depth < 0.5) tx *= 0.4; }
     // A short ball with time to spare: hit an approach and follow it in.
-    let approach = !lob && !touch && !pass && T.approach > 0 && fromNet < 11 && slack > 0.15 + APPROACH_SLACK * smart && b.pos.z > 0.6 &&
+    let approach = !jump && !lob && !touch && !pass && T.approach > 0 && fromNet < 11 && slack > 0.15 + APPROACH_SLACK * smart && b.pos.z > 0.6 &&
       Math.random() < T.approach;
     // Or sneak in from further back, when they're pinned deep or stretched
     // and too busy with the ball to see it coming.
     const oppFrom = -opp.fwd * opp.y;
-    const sneak = !approach && !lob && !touch && !pass && !oppAtNet && T.sneak > 0 && c.shotN > 0 && fromNet < 13.5 && slack > 0.2 && b.pos.z > 0.6 &&
+    const sneak = !jump && !approach && !lob && !touch && !pass && !oppAtNet && T.sneak > 0 && c.shotN > 0 && fromNet < 13.5 && slack > 0.2 && b.pos.z > 0.6 &&
       (oppFrom > 13.5 || Math.abs(opp.x) > 2) && Math.random() < T.sneak;
     if (sneak) {
       approach = true;
@@ -1404,7 +1456,7 @@
     let input = null;
     for (let i = 0; i < 6; i++) {
       // the CPU plays with a safe margin over the net
-      input = { aim: 0, landX: tx, pace, over: 0, spinDir, curve: pass ? 0 : curve, lob, clear: feet ? 0.12 : pass || finish ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep, steady: float ? lerp(T.wall[0], T.wall[1], best) : finish ? FINISH_ERR : 1, pass, float, memo: {} };
+      input = { aim: 0, landX: tx, pace, over: 0, jump, spinDir, curve: pass ? 0 : curve, lob, clear: feet ? 0.12 : pass || finish || jump ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep && !jump, steady: float ? lerp(T.wall[0], T.wall[1], best) : finish ? FINISH_ERR : 1, pass, float, memo: {} };
       const lands = (err) => {
         const shot = computeShot(g, c, input, err);
         const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side), land = fl.land;
@@ -1417,10 +1469,18 @@
       // easier it is, the more of its own error the CPU allows for, so it
       // can't be beaten by feeding it soft balls and waiting for a miss.
       // And a smart CPU plays within itself when it's tired.
-      const guard = Math.max(pass ? 0.4 + 0.6 * smart : 0, goFor || punish || approach || finish ? 0.4 + 0.3 * smart : 0, cpuEase(g, c) * (0.7 + 0.3 * smart),
+      // (a jumping shot is a calculated risk: it only has to survive a
+      // smaller share of its error)
+      const guard = jump ? JUMP_GUARD[0] + JUMP_GUARD[1] * smart : Math.max(pass ? 0.4 + 0.6 * smart : 0, goFor || punish || approach || finish ? 0.4 + 0.3 * smart : 0, cpuEase(g, c) * (0.7 + 0.3 * smart),
         smart * (1 - staminaF(c)));
-      const e = guard * input.steady * cpuTimingError(g, c, wing, pace);
+      const e = guard * input.steady * cpuTimingError(g, c, wing, pace, jump && pace >= JUMP_PACE);
       if (lands(0) && (!e || (lands(e) && lands(-e)))) break;
+      // (a jumping shot gives up only a little pace, never its width: it's
+      // a jump into the corner or nothing)
+      if (jump) {
+        if (i < 3) { pace = Math.max(JUMP_PACE, pace - 0.07); continue; }
+        jump = false; ({ pace, tx, spinDir, depth, punish } = plain); continue;
+      }
       // (a pass is no use through the middle: give up pace before width)
       pace = Math.max(finish && touch ? 0 : 0.15, pace - (pass || finish ? 0.08 : 0.12));
       tx *= pass || finish ? 0.94 : 0.7;
@@ -1484,21 +1544,23 @@
   // How easy the ball at the CPU's racket is to hit, 0..1: 1 is a slow ball
   // at a comfortable height with time to set up for it. A fast ball, a
   // low or shoulder-high one, or one the CPU only just reaches is 0.
-  function cpuEase(g, c) {
-    const b = g.ball, slack = c.plan ? c.plan.slack : 0;
+  function cpuEase(g, c, jump) {
+    const b = g.ball, slack = c.plan ? c.plan.slack : 0, z = b.pos.z - (jump ? JUMP_LIFT : 0);
     const v = Math.hypot(b.vel.x, b.vel.y, b.vel.z);
     return clamp((slack - 0.1) / 0.3, 0, 1) * clamp(1 - (v - 12) / 8, 0, 1) *
-      clamp(1 - (Math.abs(b.pos.z - 1.0) - 0.25) / 0.5, 0, 1);
+      clamp(1 - (Math.abs(z - 1.0) - 0.25) / 0.5, 0, 1);
   }
 
   // How far off its timing the CPU is from being rushed or tired, in seconds
   // (cpuHit picks whether that's early or late).
   // `pace` is the pace the CPU chose for this shot: going big is riskier.
-  function cpuTimingError(g, c, wing, pace) {
+  // (jump: as a jumping shot, which meets the ball higher off the ground but
+  // no higher on the body)
+  function cpuTimingError(g, c, wing, pace, jump) {
     const slack = c.plan ? c.plan.slack : 0;
     let n = slack >= 0.5 ? 0 : ((0.5 - slack) / 0.5) * 1.4;
     n += Math.pow(pace, 3) * 0.8;
-    n += Math.abs(g.ball.pos.z - 1.0) * 0.6;
+    n += Math.abs(g.ball.pos.z - (jump ? JUMP_LIFT : 0) - 1.0) * 0.6;
     n += (1 - staminaF(c)) * 0.5;
     // smashing while still backpedalling (chasing down a lob) is hard to time
     if (g.ball.pos.z >= c.ch.overheadZ && c.moving && c.dirY * c.fwd < -0.5) n += 0.8;
@@ -1506,7 +1568,7 @@
     const v = Math.hypot(g.ball.vel.x, g.ball.vel.y, g.ball.vel.z);
     n += Math.max(0, (v - 16) / 10) * 0.6;
     // an easy ball is timed better, however hard the CPU swings at it
-    n = Math.min(n, 1.6) * (1 - EASY * cpuEase(g, c));
+    n = Math.min(n, 1.6) * (1 - EASY * cpuEase(g, c, jump));
     // g.cpuErr sets the difficulty, and g.cpuErrFast the same for hard-hit
     // balls. Every level times those better than its cpuErr: cpuEase never
     // helps against pace, and a mistimed reply to it goes long or into the
@@ -1525,7 +1587,7 @@
     // Mistiming goes both ways: a late forehand is pushed to the hitter's
     // right and an early one pulled across to the left (the other way round
     // on the backhand). Always late, every rally ball drifted back down the line.
-    const err = cpuTimingError(g, c, wing, input.pace) * input.steady * (Math.random() < CPU_EARLY ? -1 : 1);
+    const err = cpuTimingError(g, c, wing, input.pace, input.jump && input.pace >= JUMP_PACE) * input.steady * (Math.random() < CPU_EARLY ? -1 : 1);
     let shot = computeShot(g, c, input, err);
     const fl = CT.flight(shot.pos, shot.vel, shot.spin, shot.side);
     const goesIn = fl.netClear > 0 && c.fwd * fl.land.y > 0 && CT.inSingles(fl.land.x, fl.land.y);
@@ -1650,6 +1712,15 @@
       const dx = p.tx - p.x, dy = p.ty - p.y;
       const d = Math.hypot(dx, dy);
       const sp = moveSpeed(p);
+      if (jumping(g, p)) {
+        // off the ground, then landing: carried on the way they were
+        // going (slowing once down), with no turning or speeding up
+        if (g.time >= p.jumpAt + JUMP_AIR) p.v = Math.max(0, p.v - ACCEL * dt);
+        const step = p.v * dt;
+        p.x += p.dirX * step; p.y += p.dirY * step;
+        p.moving = p.v > 0.05;
+        continue;
+      }
       if (d > 0.02 && g.time >= p.reactUntil) {
         const ux = dx / d, uy = dy / d;
         // turning sharply means slowing down first
@@ -1912,7 +1983,7 @@
   // to on the guest's phone (their swingWing and moving go too).
   const SNAP_PLAYER = {
     x: [-FAR, FAR], y: [-FAR, FAR], tx: [-FAR, FAR], ty: [-FAR, FAR], stamina: [0, 100], cap: [0, 100], run: [0, LONG], streak: [0, 999],
-    swing: [-1, 2], v: [0, FAR], dirX: [-1, 1], dirY: [-1, 1], reactUntil: [0, LONG],
+    swing: [-1, 2], v: [0, FAR], dirX: [-1, 1], dirY: [-1, 1], reactUntil: [0, LONG], jumpAt: [-1, LONG],
   };
 
   // Everything the guest needs to draw the match, sent ~20 times a second.
@@ -1988,7 +2059,7 @@
       return at && v && m !== null ? { m, x: at.x, y: at.y, vx: v.x, vy: v.y, box: cleanBox(d.box) } : null;
     },
     hit: (d) => (isSide(d.side) ? Object.assign({
-      side: d.side, kind: oneOf(d.kind, ['serve', 'overhead', 'powerVolley', 'volley', 'power'], 'ground'), wing: oneOf(d.wing, ['bh'], 'fh'),
+      side: d.side, kind: oneOf(d.kind, ['serve', 'overhead', 'powerVolley', 'volley', 'power', 'jump'], 'ground'), wing: oneOf(d.wing, ['bh'], 'fh'),
       kmh: num(d.kmh, 0, 400) || 0, spin: oneOf(d.spin, ['Lob', 'Topspin', 'Slice'], 'Flat'), curve: oneOf(d.curve, ['curls right', 'curls left'], ''),
       errMs: num(d.errMs, -1000, 1000) || 0, note: oneOf(d.note, ['Jammed', 'Stretched', 'On the run', 'At your feet'], ''),
       perfect: d.perfect === true, overhit: d.overhit === true, stretched: d.stretched === true, wide: d.wide === true, vsNet: d.vsNet === true, unreachable: d.unreachable === true,
@@ -2074,6 +2145,11 @@
       cpuPace: L.pace, cpuDepth: L.depth, cpuAttack: L.attack, cpuSmart: L.smart };
   };
 
+  // How far into a jumping shot p is, in game seconds since contact
+  // (0..air is in the air, then landing and recovering until air +
+  // recover), or -1 when not jumping.
+  CT.JUMP = { air: JUMP_AIR, recover: JUMP_RECOVER };
+  CT.jumpPhase = (g, p) => (jumping(g, p) ? g.time - p.jumpAt : -1);
   CT.snapshot = snapshot;
   CT.applySnapshot = applySnapshot;
   CT.cleanEvent = cleanEvent;

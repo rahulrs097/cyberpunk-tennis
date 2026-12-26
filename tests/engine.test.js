@@ -1903,3 +1903,67 @@ test('a serve swiped down goes the way it was swiped, as a slice serve', () => {
     `down-right ${sideways(down.shot).toFixed(2)} vs up-right ${sideways(up.shot).toFixed(2)}`);
   assert.ok(down.shot.spin < 0 && up.shot.spin > 0, 'down is a slice serve, up has topspin');
 });
+
+// ---- jumping shots (2026-12-26) ----
+// A ball at shoulder height or above, slowish, on the player's set wing.
+function jumpSetup(CT, who, wing) {
+  const g = CT.createGame({ p0: who, p1: 'octopus', control: ['human', 'cpu'], autoMove: [true, false], ...levelOpts(CT, 'pro') });
+  const p = g.players[0];
+  Object.assign(p, { x: 0, y: -13, tx: 0, ty: -13 });
+  Object.assign(g.ball, { pos: { x: (wing === 'fh' ? 0.75 : -0.75), y: -12.65, z: 1.9 }, vel: { x: 0, y: -12, z: -1 }, bounces: 1, active: true, inFlight: true, lastHitter: 1 });
+  g.phase = 'rally';
+  return { g, p };
+}
+
+test('only Philosopher\'s forehand and Octopus\'s backhand jump, at a high slow ball swiped at full pace with topspin', () => {
+  const CT = loadEngine(1);
+  const kind = (who, wing, input) => { const { g, p } = jumpSetup(CT, who, wing); return CT._computeShot(g, p, { aim: 0, landX: 2, depth: 1, curve: 0, ...input }, 0).kind; };
+  assert.equal(kind('philosopher', 'fh', { pace: 1, spinDir: 1 }), 'jump');
+  assert.equal(kind('octopus', 'bh', { pace: 1, spinDir: 1 }), 'jump');
+  assert.equal(kind('philosopher', 'bh', { pace: 1, spinDir: 1 }), 'power');
+  assert.equal(kind('octopus', 'fh', { pace: 1, spinDir: 1 }), 'power');
+  assert.equal(kind('philosopher', 'fh', { pace: 0.6, spinDir: 1 }), 'power', 'a slower swipe is a normal power shot');
+  assert.equal(kind('philosopher', 'fh', { pace: 1, spinDir: -1 }), 'power', 'a slice is no jump');
+  // a fast ball, or one met on the run, is no jump either
+  const { g, p } = jumpSetup(CT, 'philosopher', 'fh');
+  g.ball.vel = { x: 0, y: -24, z: -1 };
+  assert.equal(CT._computeShot(g, p, { aim: 0, landX: 2, depth: 1, pace: 1, spinDir: 1 }, 0).kind, 'power');
+  assert.equal(kind('philosopher', 'fh', { pace: 1, spinDir: 1, run: 0.8 }), 'power');
+});
+
+test('a jumping shot is faster than a power shot, and leaves the player unable to turn or speed up until they have landed and recovered', () => {
+  const CT = loadEngine(1);
+  let s = jumpSetup(CT, 'philosopher', 'fh');
+  const power = CT._computeShot(s.g, s.p, { aim: 0, landX: 2, depth: 1, pace: 0.75, spinDir: 1 }, 0);
+  const jump = CT._computeShot(s.g, s.p, { aim: 0, landX: 2, depth: 1, pace: 1, spinDir: 1 }, 0);
+  const sp = (v) => Math.hypot(v.x, v.y, v.z);
+  assert.ok(sp(jump.vel) > sp(power.vel) * 1.1, `${sp(jump.vel)} vs ${sp(power.vel)}`);
+  CT._applyShot(s.g, s.p, jump);
+  assert.ok(CT.jumpPhase(s.g, s.p) >= 0);
+  s.p.tx = 4; s.p.ty = -10;
+  const lock = CT.JUMP.air + CT.JUMP.recover;
+  for (let t = 0; t < lock - 0.02; t += 1 / 120) CT.updateGame(s.g, 1 / 120 / s.g.timeScale);
+  assert.ok(Math.abs(s.p.x) < 0.05, 'still where they jumped: ' + s.p.x);
+  for (let t = 0; t < 0.4; t += 1 / 120) CT.updateGame(s.g, 1 / 120 / s.g.timeScale);
+  assert.equal(CT.jumpPhase(s.g, s.p), -1);
+  assert.ok(s.p.x > 0.3, 'then off again: ' + s.p.x);
+});
+
+test('a Pro CPU jumps into the open court, not down the middle', () => {
+  let jumps = 0, wide = 0;
+  for (let i = 0; i < 30; i++) {
+    const CT = loadEngine(200 + i);
+    const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', control: ['human', 'cpu'], ...levelOpts(CT, 'pro') });
+    const [o, c] = g.players;
+    Object.assign(o, { x: i % 2 ? 1.5 : -1.5, y: -13 });
+    Object.assign(c, { x: 0, y: 13, plan: { slack: 0.6, jump: true, wing: 'bh' } });
+    Object.assign(g.ball, { pos: { x: 0.75, y: 12.65, z: 1.9 }, vel: { x: 0, y: 12, z: -1 }, bounces: 1, active: true, inFlight: true, lastHitter: 0 });
+    g.phase = 'rally';
+    CT._cpuHit(g, c);
+    if (g.lastShot.kind !== 'jump') continue;
+    jumps++;
+    if (Math.abs(CT.flight(g.ball.pos, g.ball.vel, g.ball.spin, g.ball.side).land.x) > 2) wide++;   // (mistiming drifts it in a little)
+  }
+  assert.ok(jumps >= 10, `${jumps} jumps`);
+  assert.ok(wide >= jumps * 0.8, `${wide} of ${jumps} wide`);
+});

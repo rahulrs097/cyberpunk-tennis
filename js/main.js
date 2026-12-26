@@ -1119,7 +1119,7 @@
         // recorded: a serve's take for a serve, smash or power shot, a slice's
         // for a slice, a groundstroke's for the rest; a harder hit plays a
         // touch faster, so a little brighter
-        const set = /serve|overhead|power/.test(d.kind) ? 'serve' : d.spin === 'Slice' ? 'slice' : 'hit';
+        const set = /serve|overhead|power|jump/.test(d.kind) ? 'serve' : d.spin === 'Slice' ? 'slice' : 'hit';
         const rec = realSounds && nextTake(set);
         if (rec) { playSample(t, rec, 0.16 * v, 0.95 + pace * 0.1, bus); return; }
         noisy(t, 0.035 + pace * 0.02, 0.11 * v, 'bandpass', 1500 + pace * 900, 1.2, bus);   // string crack
@@ -1462,7 +1462,7 @@
       lineCallShown = false;
       rallyShots = d.kind === 'serve' ? 1 : rallyShots + 1;
       lastHit = d;
-      if (!tut && (rallyShots === LONG_RALLY || (d.perfect && d.side === me && /power|overhead/i.test(d.kind)))) CT.showBillboard(renderer, 'WOW', '#ff3fb4', 1.8);
+      if (!tut && (rallyShots === LONG_RALLY || (d.perfect && d.side === me && /power|overhead|jump/i.test(d.kind)))) CT.showBillboard(renderer, 'WOW', '#ff3fb4', 1.8);
       realSfx('hit', d);
       CT.impact(renderer, d);
       // a fast winner the other player can't get to: ride behind the ball
@@ -1472,12 +1472,12 @@
         // when the point is over (Rahul), close by: it's a big one
         if (theme === 'rain' && stormOn && renderer.fx && renderer.fx.hero) {
           d.struck = true;
-          stormStrike(d.kind === 'serve' ? 0.75 : /overhead|power/i.test(d.kind) ? 1 : CT.clamp((d.kmh - 70) / 90, 0.4, 0.8), true);
+          stormStrike(d.kind === 'serve' ? 0.75 : /overhead|power|jump/i.test(d.kind) ? 1 : CT.clamp((d.kmh - 70) / 90, 0.4, 0.8), true);
         }
       }
       if (d.side === me) {
         const kind = { fh: 'Forehand', bh: 'Backhand' }[d.wing];
-        const label = d.kind === 'serve' ? 'Serve' : d.kind === 'overhead' ? 'Overhead' : d.kind === 'volley' ? kind + ' volley' : d.kind === 'power' ? 'Power ' + kind.toLowerCase() : d.kind === 'powerVolley' ? 'Power ' + kind.toLowerCase() + ' volley' : kind;
+        const label = d.kind === 'serve' ? 'Serve' : d.kind === 'overhead' ? 'Overhead' : d.kind === 'volley' ? kind + ' volley' : d.kind === 'power' ? 'Power ' + kind.toLowerCase() : d.kind === 'jump' ? 'Jumping ' + kind.toLowerCase() : d.kind === 'powerVolley' ? 'Power ' + kind.toLowerCase() + ' volley' : kind;
         const timing = d.perfect ? 'Perfect timing'
           : d.note && Math.abs(d.errMs) < 15 ? d.note
           : (d.errMs > 0 ? 'Late ' : 'Early ') + Math.abs(d.errMs) + ' ms' + (d.note ? ' · ' + d.note : '');
