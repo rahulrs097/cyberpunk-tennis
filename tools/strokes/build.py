@@ -4,8 +4,8 @@
 Forehands, two-handed backhands and volleys are the mean of real strokes in
 3DTennisDS (https://tennisdb.cs.pollub.pl, Lublin University of Technology),
 weighted towards the players whose strokes are most like each character's:
-the Philosopher's after Tsitsipas (a big, high, sweeping forehand), the
-Octopus's after Medvedev (flat, the hand far back, wrapped round the neck).
+the Philosopher's a big, high, sweeping forehand, the Octopus's flat, the
+hand far back, wrapped round the neck.
 The set has no one-handed backhand, slice, serve or smash: those are drawn here by
 hand (DRAWN, below) from coaching analyses and the biomechanics literature,
 in the same form.
@@ -257,7 +257,7 @@ def drawn(keys):
 
 R = dict(ready=True)
 
-# One-handed backhand (the Philosopher, after Tsitsipas): a long, high
+# One-handed backhand (the Philosopher): a long, high
 # backswing that the free hand steers by the racket's throat, the shoulders
 # turned past side-on; the free hand lets go as the racket drops, and the
 # arm swings through straight, meeting the ball well in front with the
@@ -288,7 +288,7 @@ BH1 = [
     (0.80, dict(R, grip=1)),
 ]
 
-# The serve (both, after Medvedev's and Tsitsipas's): the toss arm goes up as
+# The serve (both): the toss arm goes up as
 # the racket goes down and back, to the trophy (side-on, knees bent, the
 # left shoulder up, back arched); the legs drive, the racket drops behind his
 # shoulder for a moment and whips up to meet the ball at full stretch, on
