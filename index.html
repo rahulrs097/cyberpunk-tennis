@@ -150,9 +150,9 @@
   /* the buttons stay in the corner when the scoreboard doesn't fill the row */
   #camBtn { margin-left: auto; }
   /* record a clip: a red ring by the pause button, a blinking dot while recording */
-  /* Record: a red-bordered "● Record" button under the corner buttons, or at
-     the top centre when the scoreboard is off (Rahul: the round red ring
-     looked like a stop button). While recording the dot blinks and it says Stop. */
+  /* Record: a red-bordered "● Record" button under the corner buttons,
+     always there (Rahul: the round red ring looked like a stop button; keep
+     it below pause with the scoreboard on or off). While recording the dot blinks and it says Stop. */
   .rec-btn {
     position: fixed; top: calc(env(safe-area-inset-top, 0px) + 60px); right: max(12px, env(safe-area-inset-right, 0px));
     height: 36px; padding: 0 12px 0 10px; display: flex; align-items: center; gap: 7px;
@@ -162,7 +162,6 @@
   .rec-btn[hidden] { display: none; }
   .rec-btn i { width: 10px; height: 10px; border-radius: 50%; background: #ff3b4e; }
   body.recording .rec-btn i { box-shadow: 0 0 8px #ff3b4e; animation: recBlink 1.2s steps(2, jump-none) infinite; }
-  body.noboard .rec-btn { top: calc(env(safe-area-inset-top, 0px) + 12px); right: auto; left: 50%; transform: translateX(-50%); }
   @keyframes recBlink { 50% { opacity: 0.35; } }
 
   #msg {
