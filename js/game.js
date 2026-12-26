@@ -15,7 +15,7 @@
   // with topspin: they leave the ground and drive it down hard and flat.
   // (Rahul, 2026-12-26: limited to those balls; no changing direction or
   // speeding up until they've landed and recovered.)
-  const JUMP_Z = 1.7;           // met at least this high (m), and below smash height
+  const JUMP_Z = 1.5;           // met at shoulder height or higher (m), and below smash height
   const JUMP_SLOW = 21;         // the ball arriving no faster than this (m/s)
   const JUMP_PACE = 0.8;        // the swipe's pace from which it's a jump
   const JUMP_RUN = 0.3;         // share of top speed they may still be moving at
