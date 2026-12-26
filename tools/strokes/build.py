@@ -6,7 +6,7 @@ Forehands, two-handed backhands and volleys are the mean of real strokes in
 weighted towards the players whose strokes are most like each character's:
 the Philosopher's after Tsitsipas (a big, high, sweeping forehand), the
 Octopus's after Medvedev (flat, the hand far back, wrapped round the neck).
-The set has no one-handed backhand, serve or smash: those are drawn here by
+The set has no one-handed backhand, slice, serve or smash: those are drawn here by
 hand (DRAWN, below) from coaching analyses and the biomechanics literature,
 in the same form.
 
@@ -181,7 +181,7 @@ def join_ready(c, a, b, start=T0, end=T1, keys_before=(), keys_after=()):
 # ---------------- drawn by hand ----------------
 # Key poses in the model's own frame and units (rx to his right, up, fw to
 # the net), from the point under his hips: positions of the racket hand (h),
-# the free hand (f) and elbows (e, fe; optional), where the racket points (d)
+# the free hand (f) and the racket arm's elbow (e; optional), where the racket points (d)
 # and the strings face (n); sy, hy: the shoulders' and hips' turn, degrees,
 # positive with the right side back; drop: the hips below the ready
 # position; air: feet off the court; lean (forwards), bend (to his right),
@@ -190,6 +190,22 @@ def join_ready(c, a, b, start=T0, end=T1, keys_before=(), keys_after=()):
 def shoulder(sy, i):
     """The model's shoulder i (0 right, 1 left) at turn sy (three.js radians)."""
     return rot_y(np.array([-SH_X if i == 0 else SH_X, 0.0, 0.0]), sy)
+
+
+def swivel(f):
+    """Which way a free arm's elbow points for a hand at f from its shoulder
+    (chest's frame, three.js; his left arm): out and down with the arm in
+    front of him, out and back hanging, out and forwards raised. The pointer
+    for an arm straight ahead, turned with the arm the short way round, so it
+    never flips as the arm moves (only an arm straight back has no answer)."""
+    a = unit(f)
+    p = np.array([0.55, -0.83, 0.0])
+    # (p turned by the turn that takes +z to a)
+    x, y, z = a[..., 0], a[..., 1], a[..., 2]
+    k = 1 / np.maximum(0.05, 1 + z)
+    return np.stack([p[0] * (1 - x * x * k) - p[1] * x * y * k,
+                     p[1] * (1 - y * y * k) - p[0] * x * y * k,
+                     -p[0] * x - p[1] * y], axis=-1)
 
 
 def drawn(keys):
@@ -212,13 +228,12 @@ def drawn(keys):
         r['e'] = tor(three(k['e']) - sh_at(0)) if 'e' in k else None
         f = three(k['f']) if 'f' in k else None
         r['f'] = tor(f - sh_at(1)) if f is not None else None
-        r['fe'] = tor(three(k['fe']) - sh_at(1)) if 'fe' in k else None
         rows.append((t, r))
     # (a missing elbow: the arm hangs naturally, the elbow down and out)
     for t, r in rows:
         if r['e'] is None: r['e'] = r['h'] * 0.5 + np.array([-0.12, -0.16, -0.08])
         if r['f'] is None: r['f'] = READY['f']
-        if r['fe'] is None: r['fe'] = r['f'] * 0.5 + np.array([0.12, -0.16, -0.08])
+        r['fe'] = r['f'] * 0.5   # (its elbow: below)
     ts = np.array([t for t, _ in rows])
     out = {}
     for n, size, _ in CH:
@@ -236,6 +251,7 @@ def drawn(keys):
         a = np.array(vals)
         out[n] = a[:, 0] if size == 1 else a
     out['d'] = unit(out['d']); out['n'] = ortho(out['n'], out['d'])
+    out['fe'] = out['f'] * 0.5 + swivel(out['f']) * 0.17
     return out
 
 
@@ -278,15 +294,19 @@ BH1 = [
 # shoulder for a moment and whips up to meet the ball at full stretch, on
 # his toes; he lands leaning in, the racket finishing by his left hip.
 # The game's toss is 0.54 s from leaving the hand to its peak, where it's hit.
+# Before the toss he stands side-on, the racket out in front with the free
+# hand (and the ball) at its throat, and the racket arm bent out to his side,
+# where the game's camera behind him sees it past his body.
+SET = dict(sy=50, hy=52, drop=0.03, grip=1,
+           h=[0.35, 1.03, 0.14], d=[-0.25, 0.42, 0.9], n=[-1, 0, 0.1], e=[0.42, 1.10, -0.13], f=[0.24, 1.14, 0.42])
 SERVE = [
     (-0.95, dict(R, grip=1)),
-    (-0.70, dict(sy=72, hy=60, drop=0.03, grip=1,
-                 h=[0.22, 1.02, 0.32], d=[-0.05, 0.4, 1.0], n=[-1, 0, 0.1], f=[0.05, 1.08, 0.55])),
+    (-0.70, SET),
     (-0.54, dict(sy=92, hy=68, drop=0.05, bend=0.12, lean=-0.04,
                  h=[0.42, 0.92, -0.05], d=[0.25, -0.45, -0.85], n=[1, 0, -0.3], f=[0.22, 1.30, 0.30])),
     (-0.34, dict(sy=105, hy=75, drop=0.12, bend=0.32, lean=-0.12,
                  h=[0.46, 1.66, -0.14], d=[0.2, 0.9, -0.35], n=[1, 0, 0.3], e=[0.52, 1.42, -0.02],
-                 f=[0.18, 2.02, 0.32], fe=[0.10, 1.75, 0.22])),
+                 f=[0.18, 2.02, 0.32])),
     (-0.16, dict(sy=95, hy=55, drop=0.08, bend=0.25, lean=-0.1,
                  h=[0.44, 1.70, -0.18], d=[0.25, 0.55, -0.8], n=[1, 0, 0.3], e=[0.50, 1.50, 0.0],
                  f=[0.12, 1.85, 0.30])),
@@ -309,10 +329,10 @@ SMASH = [
     (-0.95, dict(R, grip=1)),
     (-0.60, dict(sy=88, hy=65, drop=0.06, bend=0.22, lean=-0.06,
                  h=[0.44, 1.62, -0.08], d=[0.15, 0.95, -0.2], n=[1, 0, 0.3], e=[0.50, 1.40, 0.0],
-                 f=[0.10, 1.95, 0.42], fe=[0.08, 1.70, 0.28])),
+                 f=[0.10, 1.95, 0.42])),
     (-0.28, dict(sy=100, hy=70, drop=0.10, bend=0.28, lean=-0.1,
                  h=[0.46, 1.66, -0.12], d=[0.2, 0.9, -0.35], n=[1, 0, 0.3], e=[0.52, 1.44, -0.02],
-                 f=[0.12, 2.0, 0.40], fe=[0.08, 1.72, 0.26])),
+                 f=[0.12, 2.0, 0.40])),
     (-0.09, dict(sy=62, hy=25, drop=0.02, bend=0.12, lean=-0.04,
                  h=[0.38, 1.72, -0.15], d=[0.25, -0.72, -0.62], n=[0.95, 0.2, 0.2], e=[0.40, 1.80, 0.06],
                  f=[0.0, 1.45, 0.32])),
@@ -323,6 +343,74 @@ SMASH = [
                 h=[-0.04, 1.42, 0.60], d=[-0.35, -0.45, 0.82], n=[-0.9, 0.2, -0.2], f=[-0.30, 1.05, 0.15])),
     (0.28, dict(sy=-45, hy=-40, drop=0.08, lean=0.25,
                 h=[-0.38, 0.95, 0.26], d=[-0.6, -0.8, 0.1], n=[0.3, -0.1, 1], f=[-0.32, 1.02, 0.0])),
+    (0.80, dict(R, grip=1)),
+]
+
+# A toss that isn't hit: the racket comes down out of the trophy, the free
+# hand waits under the ball, catches it by his head (tau 0) and gives with
+# it, and he's back where a serve starts (SERVE at -0.70). The ball falls
+# where the game tosses it: 0.217 to his right, 0.304 in front of him.
+CATCH = [
+    (-0.95, dict(sy=95, hy=62, drop=0.08, bend=0.22, lean=-0.08,
+                 h=[0.44, 1.66, -0.16], d=[0.2, 0.75, -0.6], n=[1, 0, 0.3], e=[0.50, 1.46, 0.0], f=[0.16, 1.92, 0.32])),
+    (-0.42, dict(sy=88, hy=60, drop=0.07, bend=0.16, lean=-0.05,
+                 h=[0.46, 1.52, -0.12], d=[0.25, 0.85, -0.45], n=[1, 0, 0.3], e=[0.50, 1.30, -0.02], f=[0.19, 1.86, 0.33])),
+    (-0.18, dict(sy=72, hy=50, drop=0.06, bend=0.08,
+                 h=[0.48, 1.26, 0.0], d=[0.35, 0.92, 0.1], n=[1, -0.2, 0.2], f=[0.215, 1.66, 0.32])),
+    (0.0, dict(sy=62, hy=44, drop=0.06, bend=0.03, lean=0.02,
+               h=[0.46, 1.10, 0.08], d=[0.38, 0.85, 0.35], n=[0.8, -0.3, 0.2], f=[0.217, 1.36, 0.304])),
+    (0.12, dict(sy=58, hy=44, drop=0.10, lean=0.04,
+                h=[0.45, 1.02, 0.10], d=[0.36, 0.80, 0.45], n=[0.8, -0.3, 0.2], f=[0.225, 1.15, 0.33])),
+    (0.28, dict(sy=62, hy=50, drop=0.07, lean=0.02,
+                h=[0.40, 1.02, 0.18], d=[0.25, 0.68, 0.7], n=[0.5, -0.4, 0.2], f=[0.19, 1.12, 0.40])),
+    (0.62, SET),
+    (0.80, SET),
+]
+
+# The slices (both, one-handed on either side): the racket set high, above
+# the ball, its strings open to the sky; it comes down and through the ball
+# on a long, shallow slope, the forearm and racket kept in the shape of an L,
+# and carries on out towards the net at waist height, strings up, never over
+# the shoulder. On the backhand the shoulders stay side-on and the free arm,
+# which steadied the racket's throat, goes back to balance it.
+BH_SLICE = [
+    (-0.95, dict(R, grip=1)),
+    (-0.60, dict(sy=-72, hy=-48, drop=0.05, grip=1, bend=-0.04,
+                 h=[-0.20, 1.30, 0.30], d=[-0.15, 0.9, 0.1], n=[-0.75, 0.2, 0.6], e=[-0.02, 1.12, 0.26])),
+    (-0.36, dict(sy=-104, hy=-68, drop=0.08, grip=1, bend=-0.08, lean=0.06,
+                 h=[-0.28, 1.42, 0.02], d=[-0.05, 0.80, -0.6], n=[-0.3, 0.55, 0.78], e=[-0.10, 1.16, 0.20])),
+    (-0.18, dict(sy=-102, hy=-68, drop=0.10, grip=0.7, bend=-0.06, lean=0.1,
+                 h=[-0.34, 1.34, 0.02], d=[-0.25, 0.62, -0.74], n=[-0.2, 0.7, 0.7], e=[-0.14, 1.12, 0.20])),
+    (-0.08, dict(sy=-92, hy=-60, drop=0.10, lean=0.12,
+                 h=[-0.38, 1.16, 0.26], d=[-0.68, 0.45, -0.52], n=[-0.2, 0.55, 0.85], f=[-0.42, 1.10, -0.30])),
+    (0.0, dict(sy=-78, hy=-50, drop=0.09, lean=0.12,
+               h=[-0.26, 0.98, 0.52], d=[-0.96, 0.18, 0.08], n=[0.0, 0.38, 1], f=[-0.46, 1.08, -0.42])),
+    (0.10, dict(sy=-68, hy=-44, drop=0.08, lean=0.12,
+                h=[-0.06, 0.88, 0.72], d=[-0.72, 0.10, 0.62], n=[0.35, 0.8, 0.5], f=[-0.50, 1.10, -0.46])),
+    (0.24, dict(sy=-52, hy=-34, drop=0.06, lean=0.08,
+                h=[0.22, 0.97, 0.68], d=[-0.18, 0.26, 0.94], n=[0.2, 0.95, -0.2], f=[-0.50, 1.12, -0.42])),
+    (0.42, dict(sy=-40, hy=-26, drop=0.04, lean=0.04,
+                h=[0.32, 1.08, 0.55], d=[0.0, 0.42, 0.9], n=[0.1, 0.9, -0.4], f=[-0.48, 1.08, -0.30])),
+    (0.80, dict(R, grip=1)),
+]
+FH_SLICE = [
+    (-0.95, dict(R, grip=1)),
+    (-0.60, dict(sy=62, hy=42, drop=0.05,
+                 h=[0.40, 1.34, 0.22], d=[0.1, 0.95, 0.05], n=[0.5, 0.0, 0.85], f=[-0.02, 1.22, 0.52])),
+    (-0.36, dict(sy=84, hy=55, drop=0.08, bend=0.05,
+                 h=[0.50, 1.46, -0.06], d=[0.15, 0.85, -0.5], n=[0.1, 0.5, 0.85], e=[0.44, 1.20, -0.12], f=[0.02, 1.26, 0.52])),
+    (-0.18, dict(sy=76, hy=48, drop=0.10, bend=0.04, lean=0.05,
+                 h=[0.54, 1.38, -0.04], d=[0.35, 0.62, -0.70], n=[0.1, 0.72, 0.68], e=[0.46, 1.14, -0.10], f=[-0.10, 1.22, 0.48])),
+    (-0.08, dict(sy=52, hy=30, drop=0.10, lean=0.08,
+                 h=[0.50, 1.18, 0.20], d=[0.72, 0.42, -0.50], n=[0.1, 0.6, 0.8], f=[-0.26, 1.16, 0.38])),
+    (0.0, dict(sy=30, hy=16, drop=0.09, lean=0.10,
+               h=[0.36, 0.98, 0.46], d=[0.97, 0.16, 0.05], n=[0.0, 0.38, 1], f=[-0.36, 1.12, 0.26])),
+    (0.10, dict(sy=8, hy=4, drop=0.08, lean=0.10,
+                h=[0.25, 0.88, 0.64], d=[0.74, 0.08, 0.62], n=[-0.35, 0.8, 0.5], f=[-0.42, 1.10, 0.16])),
+    (0.24, dict(sy=-10, hy=-6, drop=0.06, lean=0.06,
+                h=[0.14, 0.96, 0.66], d=[0.42, 0.26, 0.88], n=[-0.2, 0.95, -0.2], f=[-0.44, 1.10, 0.12])),
+    (0.42, dict(sy=-14, hy=-8, drop=0.04, lean=0.03,
+                h=[0.10, 1.06, 0.58], d=[0.24, 0.45, 0.86], n=[-0.1, 0.9, -0.4], f=[-0.40, 1.10, 0.20])),
     (0.80, dict(R, grip=1)),
 ]
 
@@ -403,11 +491,14 @@ def main(root=None):
     S['bhv'] = captured(root, 'bhvb', STYLE['both']['bhvb'], cache)
     S['serve'] = drawn(SERVE)
     S['oh'] = drawn(SMASH)
+    S['catch'] = drawn(CATCH)
+    S['fhs'] = drawn(FH_SLICE)
+    S['bhs'] = drawn(BH_SLICE)
     lines = [
         '// The 3D players\' strokes, made by tools/strokes/build.py: do not edit by hand.',
         '// Forehands, two-handed backhand and volleys from motion capture of real',
         '// players (3DTennisDS, https://tennisdb.cs.pollub.pl, Lublin University of',
-        '// Technology); the one-handed backhand, serve and smash drawn after them.',
+        '// Technology); the one-handed backhand, slices, serve and smash drawn after them.',
         '// Each: a pose every STEP s of the stroke\'s clock from T0 (0: the ball is',
         '// struck), CH numbers a pose, each the stored integer / 100.',
         f'export const STEP = {STEP}, T0 = {T0}, N = {len(TAU)};',

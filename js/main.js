@@ -1648,6 +1648,7 @@
 
   // ---------------- input ----------------
   let touch = null;
+  const SWIPE_SEEN = 24;   // px: a finger that has moved this far is swiping
   // A touch sample, timed by when the finger was there (the event's own
   // time), not by when the page got round to it: a busy frame delays the
   // handler, and timing by the handler made a fast flick read slow (the lift
@@ -1659,6 +1660,7 @@
     if (p.t < last.t) p.t = last.t;   // (never backwards, whatever the browser does)
     touch.pts.push(p);
   }
+  const swipeOver = () => { if (game) game.players[me].swipeDown = game.players[me].swiping = false; };
   function onDown(e) {
     ensureAudio();
     if (audio && audio.state === 'suspended') audio.resume();
@@ -1678,6 +1680,13 @@
     // is handed: a fast phone samples touches at 240 Hz)
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const c of evs.length ? evs : [e]) addPoint(c);
+    // (what the 3D player can see coming, js/rig3d.js: a swipe on its way
+    // down is a slice, and any swipe under way will hit the toss)
+    if (game) {
+      const P = game.players[me], a = touch.pts[0];
+      P.swipeDown = e.clientY - a.y > SWIPE_SEEN;
+      P.swiping = Math.hypot(e.clientX - a.x, e.clientY - a.y) > SWIPE_SEEN;
+    }
     e.preventDefault();
   }
   function onUp(e) {
@@ -1685,6 +1694,7 @@
     addPoint(e);
     const pts = touch.pts;
     touch = null;
+    swipeOver();
     e.preventDefault();
     if (net && net.held) return;   // paused for lag
     const a = pts[0], b = pts[pts.length - 1];
@@ -2858,7 +2868,7 @@
     canvas.addEventListener('pointerdown', onDown, { passive: false });
     canvas.addEventListener('pointermove', onMove, { passive: false });
     canvas.addEventListener('pointerup', onUp, { passive: false });
-    canvas.addEventListener('pointercancel', () => { touch = null; });
+    canvas.addEventListener('pointercancel', () => { touch = null; swipeOver(); });
     window.addEventListener('resize', () => { if (game) layout(); });
     document.addEventListener('visibilitychange', () => {
       // (the CPU rally behind the menu isn't a match, so there's nothing to pause)

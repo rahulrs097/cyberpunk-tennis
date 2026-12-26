@@ -155,7 +155,7 @@ export function create3d(r, R) {
   setLamps(R.LAMPS, V);
   const lampShadows = new LampShadows(scene);   // (Settings > Shadows)
   const mirror = new PuddleMirror(scene);       // the 3D players in Rain 3D's puddles
-  const players = [0, 1].map((i) => buildPlayer(scene, R.LAMPS, lampShadows, i));
+  const players = [0, 1].map((i) => buildPlayer(scene, R.LAMPS, lampShadows, i)), palm = new THREE.Vector3();
   const ball = buildBall(scene);
 
   const cam = new THREE.PerspectiveCamera(50, 1, 0.3, 2400);
@@ -299,7 +299,7 @@ export function create3d(r, R) {
       FESTOON.on.value = f < 0 ? 1 : 0;
       board.update(r, f);
       for (const p of g.players) players[p.side].update(r, g, p, r.view === 'first' && p.side === human, cam, p.side !== human);
-      ball.update(r, g, cam);
+      ball.update(r, g, cam, players[g.server].holding(g, palm));
       makeWet(!!r.wet, now, r);
       storm.update(r, now, f, sky.stars, !!r.wet);
       if (r.wet && baked && r.quality > 0) mirror.render(gl, cam, players.map((p) => p.body), puddleAt, storm.flash());
@@ -1216,6 +1216,12 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
   return {
     card, tex,
     get body() { return model && model.root.visible ? model.root : null; },
+    // where the ball is (world) while he has it in his hand: before the
+    // toss, or one he let drop and caught (null: he hasn't, or no 3D model)
+    holding(g, out) {
+      if (!model || !model.root.visible || !(g.ball.active ? g.phase === 'toss' && model.caught : g.phase === 'preServe')) return null;
+      return model.root.localToWorld(out.copy(model.palm));
+    },
     refresh() { drawn = -1e9; },
     update(r, g, p, hidden, cam, across) {
       card.visible = shadow.visible = ring.visible = casts[0].pivot.visible = casts[1].pivot.visible = !hidden;
@@ -1356,19 +1362,34 @@ function buildBall(scene) {
   trail.frustumCulled = false;
   scene.add(ball, glow, shadow, trail);
   const cp = new THREE.Vector3(), a = new THREE.Vector3(), d = new THREE.Vector3(), side = new THREE.Vector3(), view = new THREE.Vector3();
+  const slip = new THREE.Vector3(), at = new THREE.Vector3();
+  let wasHeld = false, wasOn = false, slipT = 0, lastT = 0;
   return {
     mesh: ball, parts: [ball, glow, shadow, trail],
-    update(r, g, cam) {
-      const b = g.ball, on = !!b.active;
+    // held: where it is in a 3D server's hand, if it is (before the toss)
+    update(r, g, cam, held) {
+      const b = g.ball, on = !!b.active || !!held;
       const real = !!r.realBall;
       ball.visible = shadow.visible = trail.visible = on;
       glow.visible = on && !real;
       ball.material = real ? felt : neon;
-      if (!on) return;
+      const now = performance.now() / 1000, dt = Math.min(0.05, now - lastT);
+      lastT = now;
+      if (!on) { wasOn = wasHeld = false; return; }
+      if (held) trail.visible = false;
       const f = r.cam.f;
       cp.copy(cam.position);
       const was = ball.position.clone();
-      ball.position.copy(V(b.pos.x, b.pos.y, b.pos.z));
+      if (held) at.copy(held); else at.copy(V(b.pos.x, b.pos.y, b.pos.z));
+      // (out of the hand into the toss, or caught, it slides across the few
+      // centimetres between the hand and the game's own ball)
+      if (!!held !== wasHeld) {
+        slip.subVectors(was, at);
+        slipT = wasOn && (held || g.phase === 'toss') && slip.length() < 1 ? 1 : 0;
+      }
+      wasHeld = !!held; wasOn = true;
+      slipT = Math.max(0, slipT - dt / 0.12);
+      ball.position.copy(at).addScaledVector(slip, slipT * slipT);
       if (real) lightAt(ball.position, lit.dir.value, lit.col.value);
       // turn with its travel, as if rolling forward (topspin), so the seam moves
       d.copy(ball.position).sub(was);
@@ -1388,9 +1409,9 @@ function buildBall(scene) {
       glow.position.copy(ball.position);
       // the sprite is 1.5x as wide as the glow's radius (its texture fades early)
       glow.scale.setScalar(((sz.glow * dist) / f) * 1.5);
-      shadow.position.copy(V(b.pos.x, b.pos.y, 0.02));
+      shadow.position.set(ball.position.x, 0.02, ball.position.z);
       // the blob texture fades out before its edge, hence the 1.4
-      const sh = CT.ballShadow(b.pos.z, 0.09);
+      const sh = CT.ballShadow(ball.position.y, 0.09);
       shadow.scale.setScalar(2 * sh.rad * 1.4);
       shadow.material.opacity = sh.alpha;
       // a fast shot's trail burns longer and hotter (render.js trailHeat)

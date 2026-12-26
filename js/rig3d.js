@@ -39,8 +39,8 @@ const A0 = mk();
 // in the chest's turned frame), where the racket points and its strings
 // face, and the elbows. Forehands, the Octopus's two-handed backhand and the
 // volleys are real players' strokes (Philosopher's after Tsitsipas,
-// Octopus's after Medvedev); the one-handed backhand, serve and smash are
-// drawn after them (tools/strokes/build.py).
+// Octopus's after Medvedev); the one-handed backhand, slices, serve and
+// smash are drawn after them (tools/strokes/build.py).
 const SV = new Float32Array(W), VECS = ['h', 'd', 'n', 'e', 'f', 'fe'];
 const mkStroke = () => ({ hy: 0, sy: 0, drop: 0, air: 0, lean: 0, bend: 0, grip: 0,
   h: new THREE.Vector3(), d: new THREE.Vector3(), n: new THREE.Vector3(), e: new THREE.Vector3(), f: new THREE.Vector3(), fe: new THREE.Vector3() });
@@ -66,12 +66,19 @@ function strokeAt(tab, tau, out) {
 const KIND = {
   fh: { start: 0.95, end: 0.8, stance: 0.35 }, bh: { start: 0.95, end: 0.8, stance: 0.65 },
   fhv: { start: 0.6, end: 0.6, stance: 0.5 }, bhv: { start: 0.6, end: 0.6, stance: 0.6 },
+  fhs: { start: 0.95, end: 0.8, stance: 0.5 }, bhs: { start: 0.95, end: 0.8, stance: 0.65 },   // (slices)
   oh: { start: 0.95, end: 0.8, stance: 0.8 }, serve: { start: 0.95, end: 0.8, stance: 0.85 },
+  catch: { start: 1.3, end: 1.3, stance: 0.85 },   // (a toss that isn't hit; no ready position either side of it)
 };
 const SWING_T = 0.28;       // the game's swing: p.swing 0 to 1 in this many seconds after contact
 const SERVE_SET = -0.7;     // on the serve's clock: standing ready to toss
+const TROPHY = -0.17, HOLD = 0.03;   // where a player waits, barely moving, for a swipe to hit the toss with,
+const TOSS_LET = 0.1;       // until this long past its top (s), when he does: he catches it,
+const CATCH_Z = 1.6;        // at this height (m), beside his head,
+const CATCH_END = 0.62;     // and is back ready to toss this long after
+const SLICE_BY = -0.2;      // a backswing can still turn into a slice's until here on its clock
 const RL = 0.57;            // hand to the racket's sweet spot
-const CATCH = 0.08;         // an early or late swing catches up with its clock in this long
+const CATCH_UP = 0.08, CATCH_UP_SERVE = 0.05;   // an early or late swing catches up with its clock in this long
 const XF = 0.18;            // a change of stroke mid-way blends across in this long
 const HEAD_C = 0.5, KO_BACK = -0.12;   // the racket head's middle, along the shaft from the hand; behind the back: behind this
 const JUMP_H = 0.35;        // a jumping shot's leap (0.4 m)
@@ -125,8 +132,9 @@ class Motion {
     this.shY = shoulderY;
     this.S0 = shoulders;
     const tab = (k) => STROKES[`${style}.${k}`] || STROKES[k];
-    this.tabs = { fh: tab('fh'), bh: tab('bh'), fhv: tab('fhv'), bhv: tab('bhv'), oh: tab('oh'), serve: tab('serve') };
-    this.grip = 0; this.shiftS = new THREE.Vector3();
+    this.tabs = { fh: tab('fh'), bh: tab('bh'), fhv: tab('fhv'), bhv: tab('bhv'), oh: tab('oh'), serve: tab('serve'),
+      fhs: tab('fhs'), bhs: tab('bhs'), catch: tab('catch') };
+    this.grip = 0; this.shiftS = new THREE.Vector3(); this.lowS = 0;
     this.feet = [0, 1].map(() => ({ w: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), air: false, t: 0, dur: 0.2, h: 0.08 }));
     this.ready = false;
     this.lastHitter = null; this.split = 0;
@@ -251,6 +259,13 @@ class Motion {
     q.premultiply(QF.setFromAxisAngle(UPV, dir * hi));
   }
 
+  // will his next ground stroke be a slice, as far as can be told yet?
+  slicing(g, p, plan) {
+    if (p.pending && p.pending.input) return p.pending.input.spinDir < 0;
+    if (g.control && g.control[p.side] !== 'cpu') return !!p.swipeDown;
+    return !!plan && (plan.z < 0.42 || plan.slack < 0.05);   // (as cpuChooseShot, js/game.js)
+  }
+
   // blend across from the pose now, over xt seconds (a stroke cut short, or changed)
   cut(xt = XF) { if (this.o.ok) { copyPose(this.from, this.o); this.xf = 1; this.xt = xt; } }
   step(pose, root, info, armLen) {
@@ -325,44 +340,95 @@ class Motion {
     let stk = this.stk, tau = 0;
     const tabOf = (kind) => this.tabs[kind];
     if (swinging) {
-      const kind = pose.wing === 'serve' ? 'serve' : pose.wing === 'oh' ? 'oh'
-        : (pose.wing === 'bh' ? 'bh' : 'fh') + (stk && stk.phase === 'pre' && stk.kind.endsWith('v') ? 'v' : '');
       if (!this.wasSwing || !stk || stk.phase === 'post') {
         // struck now: the clock jumps to contact, quickly if the swing was early or late
-        let hit = stk && stk.phase === 'pre' ? stk.tau : -0.12;
-        const prepared = stk && stk.phase === 'pre' && stk.kind === kind && this.fitOn;
-        if (!stk || stk.kind !== kind) { this.cut(); hit = Math.max(hit, -0.12); }
+        const pre = stk && stk.phase === 'pre' ? stk.kind : '';
+        let kind = pose.wing;
+        if (kind !== 'serve' && kind !== 'oh') {
+          kind = kind === 'bh' ? 'bh' : 'fh';
+          // (a slice is known for sure by the ball's backspin; a swing that
+          // missed goes on as it was getting ready to)
+          const hitIt = b && b.lastHitter === p.side;
+          if (pre.endsWith('v')) kind += 'v';
+          else if (hitIt ? b.spin < 0 : pre === kind + 's') kind += 's';
+        }
+        let hit = pre ? stk.tau : -0.12;
+        const prepared = pre === kind && this.fitOn;
+        // (a drive's backswing, struck as a slice, or the other way round:
+        // the same ball, met by the other stroke, which takes over at once)
+        const turned = !prepared && this.fitOn && pre.slice(0, 2) === kind.slice(0, 2);
+        if (pre !== kind) { this.cut(turned ? 0.1 : XF); hit = Math.max(hit, -0.12); }
         stk = this.stk = { kind, tab: tabOf(kind), phase: 'swing', tau: hit, hit, k: 0 };
+        if (turned) {
+          strokeAt(stk.tab, 0, this.P0);
+          this.fitTo(this.pcF.copy(this.pc), false, 0.83 - this.P0.drop + this.P0.air, this.shiftS);
+          this.fitHS.copy(this.fitH); this.fitQS.copy(this.fitQ);
+        }
         // (and the racket meets the ball where it really is: as it was
         // getting ready for, or if it wasn't, where the ball is now)
-        if (!prepared && haveBall && Math.hypot(bl.x, bl.z) < 2) {
+        if (!prepared && !turned && haveBall && Math.hypot(bl.x, bl.z) < 2) {
           strokeAt(stk.tab, 0, this.P0);
           this.fitTo(this.pcF.copy(bl), kind === 'serve' || kind === 'oh', 0.87 - 0.04 - this.P0.drop + this.P0.air, this.shiftS);
         }
       }
       const s28 = pose.swing * SWING_T;
-      tau = s28 + Math.min(0, stk.hit) * Math.max(0, 1 - s28 / CATCH);
+      tau = s28 + Math.min(0, stk.hit) * Math.max(0, 1 - s28 / (stk.kind === 'serve' ? CATCH_UP_SERVE : CATCH_UP));
       stk.tau = tau;
     } else {
       // what the ball (or the serve) wants now
       let kind = null, t = 0;
       if (serving) {
         kind = 'serve';
-        // the toss is struck at its top: the clock runs to it
-        t = pose.toss && haveBall ? Math.min(-0.005, -Math.max(0, bv.y) / gl) : SERVE_SET;
+        const cpu = g.control && g.control[p.side] === 'cpu';
+        if (pose.toss && haveBall) {
+          // the toss is struck at its top: the clock runs to it. (A person
+          // may yet let it go: he waits in the trophy until the finger is on
+          // its way, then catches up)
+          const x = -bv.y / gl;
+          t = Math.min(-0.005, x);
+          if (!cpu && x > TROPHY) {
+            const was = stk && stk.kind === 'serve' && stk.tau >= TROPHY - 0.05 ? stk.tau : t;
+            if (p.pending || p.swiping) t = Math.min(t, was + dt * 2.5);
+            else t = Math.min(t, Math.max(was, TROPHY + HOLD * clamp01((x - TROPHY) / (TOSS_LET - TROPHY))));
+          }
+          // one that has dropped past there is caught
+          if (stk && stk.kind === 'catch' && stk.tau >= 0) { kind = 'catch'; t = stk.tau + dt; }
+          else if (x > (cpu ? 0.3 : TOSS_LET)) {
+            kind = 'catch';
+            t = Math.min(0, -(bv.y + Math.sqrt(Math.max(0, bv.y * bv.y + 2 * gl * (bl.y - CATCH_Z / scale)))) / gl);
+          }
+        } else if (stk && stk.kind === 'catch' && stk.tau < CATCH_END) {
+          // (caught: down with the ball, and back to where he tosses from)
+          kind = 'catch'; t = Math.max(0, stk.tau + dt);
+        } else t = SERVE_SET;
       } else if (incoming && this.wing != null) {
         kind = this.over ? 'oh' : (this.wing > 0 ? 'fh' : 'bh') + (this.vol ? 'v' : '');
         if (tta >= KIND[kind].start) kind = null;
+        else if (!this.over && !this.vol) {
+          // a slice, as far as anyone can tell before it's struck (a swipe
+          // already made, or on its way, down the screen; a ball the CPU can
+          // only slice), while there's time to take the racket up for it
+          const was = stk && stk.phase === 'pre' && stk.kind.slice(0, 2) === kind ? stk : null;
+          if (was && was.tau > SLICE_BY ? was.kind.endsWith('s') : this.slicing(g, p, plan)) kind += 's';
+        }
       }
       if (kind && !(stk && stk.phase === 'pre' && stk.kind === kind)) {
         // a new stroke (or a change of side or kind): starting late, its
         // backswing is cut short to reach the ball in time
-        if (stk || this.xf > 0) this.cut();
-        const T = KIND[kind].start, t0 = kind === 'serve' ? T : tta;
+        if (stk || this.xf > 0) this.cut(kind === 'catch' ? 0.25 : XF);
+        const T = KIND[kind].start, t0 = kind === 'serve' || kind === 'catch' ? T : tta;
         stk = this.stk = { kind, tab: tabOf(kind), phase: 'pre', tau: -T, hit: 0, k: t0 < T ? (T - t0) / (t0 * t0) : 0, fresh: true };
       }
       if (kind === 'serve') {
-        if (Math.abs(t - stk.tau) > 0.08 + dt) this.cut(0.07);   // (the toss: from standing ready to the ball leaving the hand, quickly)
+        // (the toss: from standing ready to the ball leaving the hand, quickly;
+        // that hand lets go of the racket at once, and isn't dragged along by it)
+        if (Math.abs(t - stk.tau) > 0.08 + dt) {
+          this.cut(0.13);
+          this.from.off.lerp(this.tw.copy(this.from.h).add(this.tw2.set(0, 0.3, 0).applyQuaternion(this.from.q)), this.grip);
+          this.from.grip = this.grip = 0;
+        }
+        tau = stk.tau = t;
+      } else if (kind === 'catch') {
         tau = stk.tau = t;
       } else if (kind) {
         const x = Math.max(0, tta), want = Math.min(-0.005, -x - stk.k * x * x);
@@ -388,16 +454,20 @@ class Motion {
     }
     this.wasSwing = swinging;
     const kind = stk ? stk.kind : null, K = kind ? KIND[kind] : null;
+    // (letting a toss drop, or with it back in his hand: nothing to reach for)
+    const letGo = kind === 'catch';
+    out.caught = letGo && tau >= 0;
+    if (letGo) this.fitOn = false;
     // the side the racket is on (for the lunge's foot)
     const s = kind ? (kind[0] === 'b' ? -1 : 1) : this.wing != null ? this.wing : 1;
 
     // a CPU that means to jump at this ball (its plan) gets off the ground
     // before contact and meets it in the air (one who swipes jumps as he hits)
-    const planJump = !!(stk && stk.phase === 'pre' && (kind === 'fh' || kind === 'bh') && p.plan && p.plan.jump &&
+    const planJump = !!(stk && stk.phase === 'pre' && (kind === 'fh' || kind === 'bh' || kind === 'fhs' || kind === 'bhs') && p.plan && p.plan.jump &&
       (!g.control || g.control[p.side] === 'cpu'));
 
     // ---- the fit to the ball, before contact ----
-    if (stk && stk.phase === 'pre' && kind !== 'serve' && incoming && tta < 1.2) {
+    if (stk && stk.phase === 'pre' && kind !== 'serve' && !letGo && incoming && tta < 1.2) {
       strokeAt(stk.tab, 0, this.P0);
       this.fitTo(this.pc, kind === 'oh', 0.83 - this.P0.drop + this.P0.air + (planJump ? JUMP_PRE : 0), this.shiftS);
     } else if (stk && stk.phase === 'pre' && kind === 'serve' && pose.toss && haveBall) {
@@ -444,16 +514,17 @@ class Motion {
 
     // ---- the lunge: a ball beyond reach pulls the body (and that foot) towards it ----
     out.shift.set(0, 0, 0);
-    let lungeTo = null, crouch = lerp(cur.crouch, this.from.crouch, xu);
-    const tauNear = stk && tau > -0.5 && tau < 0.15 && kind !== 'serve';
+    const sunk = lerp(cur.crouch, this.from.crouch, xu);   // (the stroke's own crouch)
+    let lungeTo = null, low = 0;
+    const tauNear = stk && tau > -0.5 && tau < 0.15 && kind !== 'serve' && !letGo;
     if (tauNear) {
       const px = stk.phase === 'pre' ? this.pc.x : bl.x, pz = stk.phase === 'pre' ? this.pc.z : bl.z, dd = Math.hypot(px, pz);
       // (and bending lower for a low one)
-      crouch += Math.max(0, Math.min(0.07, (0.7 - (stk.phase === 'pre' ? this.pc.y : bl.y)) * 0.2));
+      low = Math.max(0, Math.min(0.07, (0.7 - (stk.phase === 'pre' ? this.pc.y : bl.y)) * 0.2));
       if (dd > 0.8 && dd < 2.6 && kind !== 'oh') {
         const k = Math.min(0.32, dd - 0.8) / dd;
         out.shift.set(px * k, 0, pz * k * 0.5);
-        crouch += Math.min(0.12, (dd - 0.8) * 0.12);
+        low += Math.min(0.12, (dd - 0.8) * 0.12);
         lungeTo = this.lungeTo;
         lungeTo.x = px * Math.min(1, 0.85 / dd); lungeTo.z = pz * Math.min(1, 0.85 / dd);
       }
@@ -461,6 +532,8 @@ class Motion {
     // (eased, so the body leans into a lunge instead of jumping there)
     this.shiftS.lerp(out.shift, dt <= 0 ? 1 : 1 - Math.exp(-dt * 10));
     out.shift.copy(this.shiftS);
+    this.lowS += (low - this.lowS) * (dt <= 0 ? 1 : 1 - Math.exp(-dt * 14));
+    let crouch = sunk + this.lowS;
 
     // ---- a jump (a jumping shot: in the air from contact, then landing) ----
     // (0.4 m up, as the flat players hop; a planned one loads the legs, then
@@ -510,9 +583,9 @@ class Motion {
     }
     const o = blendPose(this.o, cur, this.from, xu);
     o.ok = true;
-    this.koSide = kind === 'serve' || kind === 'oh' ? 0 : kind ? s : this.wing || 1;
+    this.koSide = kind === 'serve' || kind === 'oh' || letGo ? 0 : kind ? s : this.wing || 1;
     if (this.koSide) this.keepOut(o.h, o.q, o.ty, this.out.shift.x, this.out.shift.z, this.koSide);
-    o.ty = ty; o.crouch = crouch; o.air = air - jump; o.lean = lean; o.bend = bend;
+    o.ty = ty; o.crouch = sunk; o.air = air - jump; o.lean = lean; o.bend = bend;
     out.hand.copy(o.h);
     out.q.copy(o.q);
     out.shaft.set(0, 1, 0).applyQuaternion(o.q);
@@ -666,6 +739,8 @@ export class OctopusRig {
     this.mo = new Motion(1.37, 'octopus', [L(0.24, 0.34, 0.02), L(-0.24, 0.34, 0.02)]);
     this.mo.koTop = 2.0; this.mo.koHalf = 0.66;
     this.shaft = new THREE.Vector3();
+    this.palm = new THREE.Vector3();   // his free hand (the ball in it before a serve)
+    this.caught = false;   // (a toss he let go is back in it)
     this.sh = [new THREE.Vector3(), new THREE.Vector3()];
   }
 
@@ -675,6 +750,7 @@ export class OctopusRig {
     // the stroke, the racket meeting the real ball and the turn come from
     // Motion (above), as for the Philosopher; his tentacles keep their own walk
     const M = this.mo.step(pose, this.root, info || STILL, REACH);
+    this.caught = M.caught;
     const t = pose.t, spd = pose.speed || 0, st = pose.stride != null ? pose.stride : t * 9;
     const crouch = M.crouch;
     this.grip = M.grip;   // how far his free tentacle holds the racket too
@@ -730,6 +806,7 @@ export class OctopusRig {
     if (M.grip > 0.001) off.lerp(v.copy(R).addScaledVector(shaft, 0.3), M.grip);
     tentacleArm(this.arms[0].pts, sh[0], R, OUT_R);
     tentacleArm(this.arms[1].pts, sh[1], off, OUT_L);
+    this.palm.copy(off);
     racket.position.copy(R).addScaledVector(shaft, -0.04);
   }
 }
@@ -761,6 +838,8 @@ export class PhilosopherRig {
     const V3 = () => new THREE.Vector3();
     this.legs = [1, -1].map((s) => ({ s, hip: V3(), knee: V3(), foot: V3(), hint: V3(), yaw: 0, lift: 0 }));
     this.arms = [1, -1].map((s) => ({ s, shoulder: V3(), elbow: V3(), hand: V3(), hint: V3() }));
+    this.palm = this.arms[1].hand;   // his free hand (the ball in it before a serve)
+    this.caught = false;   // (a toss he let go is back in it)
     // (Tsitsipas's strokes: a big, high forehand, a one-handed backhand)
     this.mo = new Motion(SHOULDER_PH, 'philosopher', this.S0);
   }
@@ -769,6 +848,7 @@ export class PhilosopherRig {
     const { body, legs, arms } = this, t = pose.t;
     // (with no match to read, e.g. a menu: standing still, no ball)
     const M = this.M = this.mo.step(pose, this.root, info || STILL, ARM);
+    this.caught = M.caught;
     const spd = M.spd;
     body.position.set(M.shift.x + Math.sin(t * 1.6) * 0.008 * (1 - spd), M.hipY, M.shift.z);
     body.rotation.set(M.pitch, M.torsoYaw, M.roll, 'YXZ');
@@ -800,10 +880,10 @@ export class PhilosopherRig {
     O.hand.copy(M.off);
     if (M.grip > 0.001) O.hand.lerp(v.copy(R.hand).addScaledVector(M.shaft, 0.3), M.grip);
     v.subVectors(O.hand, O.shoulder);
-    O.hand.copy(O.shoulder).addScaledVector(v, Math.min(1, ARM / (v.length() || 1)));
+    O.hand.copy(O.shoulder).addScaledVector(v, Math.min(1, FREE / (v.length() || 1)));
     R.hint.copy(M.eh); O.hint.copy(M.feh);
     for (const h of arms) joint3(h.elbow, h.shoulder, h.hand, UARM, FARM, h.hint);
     return M;
   }
 }
-const ARM = 0.575, UARM = 0.3, FARM = 0.29, THIGH = 0.44, SHIN = 0.42, ANKLE = 0.075;
+const ARM = 0.575, FREE = 0.655 /* (to the open hand's palm: past the wrist, so the arm can be straight) */, UARM = 0.3, FARM = 0.29, THIGH = 0.44, SHIN = 0.42, ANKLE = 0.075;
