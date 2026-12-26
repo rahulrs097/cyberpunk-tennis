@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.10.3";
+  CT.VERSION = "1.10.4";
   CT.NEWS = [
+    {
+      "v": "1.10.4",
+      "date": "2026-12-26",
+      "notes": [
+        "Fast swipes read as fast even when the game is busy drawing, so full pace and overhits are easier to reach."
+      ]
+    },
     {
       "v": "1.10.3",
       "date": "2026-12-25",

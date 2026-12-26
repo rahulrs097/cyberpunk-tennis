@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.10.4 - 2026-12-26
+
+- Fast swipes read as fast even when the game is busy drawing, so full pace and overhits are easier to reach.
+
 ## 1.10.3 - 2026-12-25
 
 - Recorded clips save as normal video files, so the gallery shows their length and YouTube takes them.
