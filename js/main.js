@@ -336,6 +336,10 @@
     hintForState();
   }
 
+  // A rep missed from where no swipe would have made it: out of reach, or
+  // stretched, jammed or on the run (the shot's note says which). The
+  // finger isn't brought back for those, as if the swipe had been wrong.
+  const unmakeable = (d) => !d.ok && (!!d.outOfReach || !!(d.shot && d.shot.note));
   // What to do after a rep that didn't pass: the big words say what to do
   // next time, the small ones what happened.
   const TIMING_MS = 60;   // further off than this, the advice is about timing
@@ -343,10 +347,15 @@
     if (d.ok) return [L.fix || 'Again', L.not || 'It went in, but not the shot this lesson wants'];
     const s = d.shot;
     if (d.text === 'Fault' || (d.text === 'Net' && L.serve)) {
-      return s && Math.abs(s.errMs) > TIMING_MS ? [s.errMs > 0 ? 'Swipe earlier' : 'Swipe later', 'The serve missed the box. Swipe as the ball tops out']
-        : [d.text === 'Net' ? 'Swipe longer' : 'Swipe shorter', d.text === 'Net' ? 'The serve hit the net' : 'The serve landed past the box'];
+      if (s && Math.abs(s.errMs) > TIMING_MS) return [s.errMs > 0 ? 'Swipe earlier' : 'Swipe later', 'The serve missed the box. Swipe as the ball tops out'];
+      if (d.text === 'Net') return ['Swipe longer', 'The serve hit the net'];
+      // (a slanted swipe takes a serve out past the sideline)
+      if (d.x != null && Math.abs(d.x) > CT.COURT.SW) return ['Swipe straighter', 'The serve went wide of the box'];
+      return s && s.overhit ? ['Swipe slower', 'Too fast a flick flies long'] : ['Swipe shorter', 'The serve landed past the box'];
     }
     if ((!s || d.text === 'Missed') && L.miss) return L.miss;
+    // (out of position: it wasn't the swipe that missed)
+    if (unmakeable(d)) return d.outOfReach ? ['Get there sooner', 'It went by out of reach'] : ['Get there sooner', s.note + ', so a hard ball to make'];
     if (!s || d.text === 'Missed') return ['Swipe as the ring closes', 'You didn\'t hit the ball'];
     if (Math.abs(s.errMs) > TIMING_MS) return [s.errMs > 0 ? 'Swipe earlier' : 'Swipe later', (s.errMs > 0 ? 'Late' : 'Early') + ' by ' + Math.abs(s.errMs) + ' ms, so it missed'];
     if (s.overhit) return ['Swipe slower', 'Too fast a flick flies long'];
@@ -366,7 +375,7 @@
       const score = `${tut.made} of ${tut.tried}`;
       if (good) showMsg(tut.streak >= 3 ? tut.streak + ' in a row' : 'Nice', score, 'good');
       else { const [big, sub] = advice(L, d); showMsg(big, sub + ' · ' + score, 'warn'); }
-      showSwipe(L, !good);
+      if (good || L.swipe === 'move' || !unmakeable(d)) showSwipe(L, !good);
       updateHud();
       return;
     }
@@ -376,7 +385,7 @@
     if (tut.done < L.need) {
       if (good) showMsg('Nice', (L.need - tut.done) + ' more', 'good');
       else { const [big, sub] = advice(L, d); showMsg(big, sub, 'warn'); }
-      showSwipe(L, !good);
+      if (good || L.swipe === 'move' || !unmakeable(d)) showSwipe(L, !good);
       return;
     }
     if (tut.i + 1 < LESSONS.length) {
@@ -1210,10 +1219,28 @@
   // reads it: from the player towards where the shot should go (a swipe
   // aims from the ball along its direction on screen). A slice is swiped
   // the other way (down and mirrored), so it runs back from that target.
+  // A serve aims at the middle of its box when swiped straight up, and a
+  // slant takes it towards a sideline, so its finger goes straight up
+  // (pointed at the box on screen, it served wide of it).
   const GHOST_GO = {
     up: [0, 0.8], left: [-0.75, 0.85], right: [0.75, 0.85], down: [0, 0.8],
     short: [0, 0.35], lob: [0, 0.85], smash: [0, 0.8],
   };
+  // How long the finger's swipe is, in screens (the short side), and how
+  // fast it goes: the length is the depth the game reads from a swipe (40%
+  // of the screen or more is to the baseline, CT.Input), and the flick
+  // takes 13% of the finger's loop (index.html ghostFlick), so it's a drive
+  // at a bit over half pace, not a lob; a smash, on a shorter loop, a
+  // harder flick still. The lob alone is slow and long.
+  const GHOST_LEN = { short: 0.12, lob: 0.32 }, GHOST_FLICK = 0.44;
+  // Where the ball coming to you will be met (worked out once a shot), or null.
+  let meet = { g: null, t: -1, at: null };
+  function ghostMeet() {
+    const b = game.ball;
+    if (!b.active || b.lastHitter === me || b.lastHitter < 0) return null;
+    if (meet.g !== game || meet.t !== game.lastHitT) meet = { g: game, t: game.lastHitT, at: CT.predictCross(game, game.players[me], 3) };
+    return meet.at;
+  }
   function placeGhost() {
     const el = $('ghost');
     if (el.hidden || !ghostKind || ghostKind === 'tap' || !game || !renderer.cam) return;
@@ -1226,30 +1253,36 @@
       el.style.cssText = Q && !Q.behind ? `left:${Q.x.toFixed(1)}px;top:${(Q.y - 32).toFixed(1)}px;bottom:auto;margin-left:-22px` : 'display:none';
       return;
     }
+    const dim = Math.min(innerWidth, innerHeight);
+    const len = Math.round(dim * (GHOST_LEN[ghostKind] || GHOST_FLICK));
     // where it should land: a share of the half width, and of the way from
-    // the net to the far baseline (a serve: the middle of its box)
-    let tx, ty;
-    if (ghostKind === 'serve') {
-      const box = game.serveBox;
-      tx = box ? box.sign * C.SW / 2 : 0; ty = p.fwd * C.SL / 2;
-    } else {
-      const go = GHOST_GO[ghostKind] || GHOST_GO.up;
-      tx = go[0] * C.SW; ty = p.fwd * go[1] * C.HL;
-    }
+    // the net to the far baseline
+    const go = GHOST_GO[ghostKind] || GHOST_GO.up;
+    const tx = go[0] * C.SW, ty = p.fwd * go[1] * C.HL;
     const A = CT.project(renderer, p.x, p.y, 0), B = CT.project(renderer, tx, ty, 0);
-    if (A.behind || B.behind) { el.removeAttribute('style'); return; }
-    let dx = B.x - A.x, dy = B.y - A.y;
+    // (aimed from where the ball will be met, as the swipe is: from the
+    // player's feet, a forehand's finger pointed straight went to the sideline)
+    const c = ghostMeet(), M = c ? CT.project(renderer, c.x, c.y, 0) : A;
+    let dx, dy;
+    if (ghostKind === 'serve') { dx = 0; dy = -1; }
+    else if (M.behind || B.behind) {
+      // (first person: the player's feet are below the screen, and the game
+      // reads a swipe's angle there: straight up is the middle, AIM_FULL off
+      // it the sideline, as computeShot takes it)
+      const a = CT.AIM_FULL * CT.clamp(p.fwd * tx / (C.SW - 0.45), -1, 1);
+      dx = Math.sin(a); dy = -Math.cos(a);
+    } else { dx = B.x - M.x; dy = B.y - M.y; }
     const n = Math.hypot(dx, dy) || 1;
     dx /= n; dy /= n;
     if (ghostKind === 'down') { dx = -dx; dy = -dy; }
-    const dim = Math.min(innerWidth, innerHeight);
-    const len = Math.round(dim * (ghostKind === 'short' ? 0.12 : ghostKind === 'lob' ? 0.32 : 0.26));
+    const rot = (Math.atan2(dx, -dy) * 180 / Math.PI).toFixed(1);
+    // (first person: where it sits by default, low on the right)
+    if (A.behind) { el.style.cssText = `--len:${len}px;--rot:${rot}deg`; return; }
     // start beside the player, a little to the side, clear of the ball
     let sx = A.x + dim * 0.16, sy = A.y - dim * 0.04;
     // (a slice comes down onto the player's level, clear of the hint below)
     if (ghostKind === 'down') { sx -= dx * len; sy -= dy * len; }
-    const rot = Math.atan2(dx, -dy) * 180 / Math.PI;
-    el.style.cssText = `left:${sx.toFixed(1)}px;top:${(sy - len - 14).toFixed(1)}px;bottom:auto;margin-left:-22px;--len:${len}px;--rot:${rot.toFixed(1)}deg`;
+    el.style.cssText = `left:${sx.toFixed(1)}px;top:${(sy - len - 14).toFixed(1)}px;bottom:auto;margin-left:-22px;--len:${len}px;--rot:${rot}deg`;
   }
   // In a lesson the finger shows its swipe until a good rep, and again after
   // each miss.
