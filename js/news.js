@@ -8,8 +8,10 @@
       "v": "1.12.2",
       "date": "2026-12-26",
       "notes": [
-        "The record button is a clear red \"Record\" button, and Settings can hide it.",
-        "The 1P/3P camera button stays on screen with the scoreboard off."
+        "The record button is a clear red \"Record\" button.",
+        "1P/3P and Record sit in a row under the scoreboard, top left, and the scoreboard gets the room it needs for a three-set score.",
+        "Settings has tabs: Play, HUD, Display, Sound and More.",
+        "HUD settings: the camera button, the record button and the position ring at the players' feet each get their own switch (the position ring used to go with the timing circle). Zen turns them all off, so only pause is left."
       ]
     },
     {

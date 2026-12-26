@@ -1225,7 +1225,7 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
     refresh() { drawn = -1e9; },
     update(r, g, p, hidden, cam, across) {
       card.visible = shadow.visible = ring.visible = casts[0].pivot.visible = casts[1].pivot.visible = !hidden;
-      ring.visible = !hidden && !r.noRing;   // (the glow ring at the feet goes with Settings > Timing circle)
+      ring.visible = !hidden && !r.noFeet;   // (the glow ring at the feet goes with Settings > Position ring)
       // The light ones at Smooth and Balanced, and across the net at Sharp; while a change loads, whichever
       // is here, and the drawn card until one is.
       const want = across ? isLightAcross(r) : isLight(r), id = p.ch.id;

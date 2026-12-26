@@ -1519,7 +1519,7 @@
 
   // The Timing circle setting: { ring: false } hides the rings round the
   // ball and the toss, and the glow rings at the players' feet. (main.js leaves out the landing X when hints are off.)
-  function setGuides(r, o) { r.noRing = !o.ring; }
+  function setGuides(r, o) { r.noRing = !o.ring; r.noFeet = !o.feet; }
 
   // Online lag for the billboard: { ms, red, held }, or null to hide it.
   function showPing(r, p) {
@@ -1804,8 +1804,8 @@
     const pos = proj(r, p.x, p.y, 0);
     if (pos.behind) return;
     drawShadow(ctx, r, p.x, p.y, 0.55, 0.45);
-    // the glow ring at the feet (gone with Settings > Timing circle off)
-    if (!r.noRing) {
+    // the glow ring at the feet (gone with Settings > Position ring off)
+    if (!r.noFeet) {
       ctx.save();
       ctx.strokeStyle = p.ch.colors.glow;
       ctx.globalAlpha = 0.5;

@@ -87,9 +87,13 @@ test('a broken pixel never reaches the glow', () => {
 test('Record a clip films the court and the whole mix, and saves when the match is left', () => {
   const html = read('index.html'), js = read('js/main.js');
   assert.match(html, /<button class="rec-btn" id="recBtn" aria-label="Record a clip" hidden><i><\/i><span>Record<\/span><\/button>/);
-  assert.match(html, /<button data-recbtn aria-pressed="true">Record button/, 'it can be hidden in Settings');
-  assert.match(js, /recShow = localStorage\.getItem\('ct\.recbtn'\) !== '0'/);
+  assert.match(html, /<button data-show="recbtn" aria-pressed="true">Record button/, 'it can be hidden in Settings');
+  assert.match(html, /<button data-show="cambtn" aria-pressed="true">Camera button/, 'so can 1P/3P');
+  assert.match(html, /<div class="hud-row">\s*<button class="hud-btn" id="camBtn"[^>]*>1P<\/button>\s*<button class="rec-btn" id="recBtn"/, '1P/3P and Record sit in a row under the scoreboard');
+  assert.match(js, /zen: \{[^}]*cambtn: false, recbtn: false \}/, 'Zen leaves only pause on screen');
+  assert.match(js, /feet: !hidden\('feet'\)/, 'the position ring has its own switch');
   assert.ok(!/body\.noboard[^{]*#camBtn/.test(html), 'Scoreboard off keeps the 1P/3P button');
+  for (const t of ['play', 'hud', 'display', 'sound', 'more']) assert.match(html, new RegExp('data-stab="' + t + '"[\\s\\S]*data-spage="' + t + '"'), 'Settings tab ' + t);
   assert.match(js, /copy\.captureStream\(0\)/);
   assert.match(js, /cx\.drawImage\(d3 \? renderer\.three\.canvas : \$\('court'\)/, 'the 3D themes are filmed from the 3D view');
   assert.match(js, /Math\.floor\(cw \* fit \/ 16\) \* 16/, 'a size phone video encoders take');
