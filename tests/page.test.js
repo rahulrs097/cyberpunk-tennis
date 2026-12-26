@@ -87,7 +87,8 @@ test('a broken pixel never reaches the glow', () => {
 test('Record a clip films the court and the whole mix, and saves when the match is left', () => {
   const html = read('index.html'), js = read('js/main.js');
   assert.match(html, /<button class="rec-btn" id="recBtn" aria-label="Record a clip" hidden><i><\/i><span>Record<\/span><\/button>/);
-  assert.match(html, /<button data-show="recbtn" aria-pressed="true">Record button/, 'it can be hidden in Settings');
+  assert.match(html, /<button data-show="recbtn" aria-pressed="false">Record button/, 'it can be shown in Settings');
+  assert.match(js, /cyberpunk: \{[^}]*recbtn: false \}/, 'Record is off by default, in the Cyberpunk preset too');
   assert.match(html, /<button data-show="cambtn" aria-pressed="true">Camera button/, 'so can 1P/3P');
   assert.match(html, /<div class="hud-row">\s*<button class="hud-btn" id="camBtn"[^>]*>1P<\/button>\s*<button class="rec-btn" id="recBtn"/, '1P/3P and Record sit in a row under the scoreboard');
   assert.match(js, /zen: \{[^}]*cambtn: false, recbtn: false \}/, 'Zen leaves only pause on screen');

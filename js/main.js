@@ -69,13 +69,14 @@
   // Record buttons under the scoreboard (Rahul 2026-12-26: each its own
   // switch; the scoreboard no longer takes 1P/3P with it). The Style row's
   // Cyberpunk and Zen set all of these and the music at once (Zen: zen
-  // music, all off, so only pause is left on screen).
-  const shown = { hints: !oldZen, board: !oldZen, ring: !oldZen, feet: !oldZen, cambtn: !oldZen, recbtn: !oldZen };
+  // music, all off, so only pause is left on screen). Record is off by
+  // default and in both presets (Rahul 2026-12-26): turned on, Style shows Custom.
+  const shown = { hints: !oldZen, board: !oldZen, ring: !oldZen, feet: !oldZen, cambtn: !oldZen, recbtn: false };
   try {
     for (const k in shown) { const v = localStorage.getItem('ct.' + k); if (v !== null) shown[k] = v === '1'; }
   } catch (e) { /* storage is optional */ }
   const STYLES = {
-    cyberpunk: { music: 'cyber', hints: true, board: true, ring: true, feet: true, cambtn: true, recbtn: true },
+    cyberpunk: { music: 'cyber', hints: true, board: true, ring: true, feet: true, cambtn: true, recbtn: false },
     zen: { music: 'zen', hints: false, board: false, ring: false, feet: false, cambtn: false, recbtn: false },
   };
   let view = 'chase';  // camera: 'chase' (behind and above) or 'first' (your eyes)
