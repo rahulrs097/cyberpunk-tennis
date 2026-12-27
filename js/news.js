@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.12.6";
+  CT.VERSION = "1.13.0";
   CT.NEWS = [
+    {
+      "v": "1.13.0",
+      "date": "2026-12-27",
+      "notes": [
+        "Tiebreak trophies can be won in any set's tiebreak, and one-set trophies in each set of a best of 3."
+      ]
+    },
     {
       "v": "1.12.6",
       "date": "2026-12-27",

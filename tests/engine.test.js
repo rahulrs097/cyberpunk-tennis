@@ -163,7 +163,9 @@ test('best of 3: its own versions of the match achievements', () => {
   let r = playBo3(games([0, 12]));
   assert.ok(r.over.won);
   for (const id of ['matchBo3', 'proChampionBo3', 'clinicalBo3', 'machineBo3', 'noLoveBo3', 'goldenMatch']) assert.ok(r.earned.includes(id), id);
-  for (const id of ['match', 'proChampion', 'clinical', 'machine', 'demolition', 'noLove', 'bakery', 'breadstick', 'comebackBo3', 'demolitionBo3', 'goldenTb']) assert.ok(!r.earned.includes(id), id);
+  for (const id of ['match', 'proChampion', 'demolition', 'bakery', 'breadstick', 'comeback', 'comebackBo3', 'demolitionBo3', 'goldenTb']) assert.ok(!r.earned.includes(id), id);
+  // each set is a one-set Clinical, Machine and No Love of its own
+  for (const id of ['clinical', 'machine', 'noLove']) assert.equal(r.earned.filter((x) => x === id).length, 2, id);
   assert.equal(r.earned.filter((id) => id === 'bagel').length, 2);
   // a golden set for each set
   assert.equal(r.earned.filter((id) => id === 'goldenSet').length, 2);
@@ -185,6 +187,80 @@ test('best of 3: its own versions of the match achievements', () => {
   // not on Club
   r = playBo3(games([0, 12]), 'club');
   assert.ok(r.earned.includes('matchBo3') && !r.earned.includes('bagel') && !r.earned.includes('proChampionBo3'));
+});
+
+// Plays points through real scoring in `format`, feeding side 0's tracker.
+// pts: who wins each (0/1, by a winner) or { w, text }. Returns every id
+// earned and the match.
+function playPts(format, pts, mode = 'pro') {
+  const CT = loadEngine();
+  const t = CT.createAchievementTracker(0, mode);
+  const m = CT.createMatch(0, format);
+  const earned = [];
+  for (const p of pts) {
+    if (m.over) break;
+    const w = typeof p === 'object' ? p.w : p, text = typeof p === 'object' ? p.text : 'Winner';
+    const server = CT.currentServer(m), tiebreak = m.tiebreak;
+    const result = CT.awardPoint(m, w);
+    earned.push(...t.point({ winner: w, text, server, shots: 3, tiebreak, result, games: m.games.slice(), points: m.points.slice(),
+      matchPoint: [false, false], format, setLog: m.setLog.map((x) => x.slice()) }).earned);
+  }
+  return { earned, m };
+}
+// trade love games to 6-6
+const toSixAll = () => { const a = []; for (let i = 0; i < 6; i++) a.push(0, 0, 0, 0, 1, 1, 1, 1); return a; };
+const count = (r, id) => r.earned.filter((x) => x === id).length;
+
+test('a tiebreak inside a set earns the tiebreak versions, judged on that tiebreak alone', () => {
+  // one set, tiebreak won 7-0 with winners: golden, clinical, machine
+  let r = playPts('set', [...toSixAll(), ...Array(7).fill(0)]);
+  for (const id of ['goldenTb', 'clinicalTb', 'machineTb', 'demolitionTb', 'tiebreak', 'match']) assert.equal(count(r, id), 1, id);
+  for (const id of ['matchTb', 'proChampionTb', 'limitTb']) assert.equal(count(r, id), 0, id);
+  // 7-5 in the tiebreak is still clinical (only 7 points won), 8-6 isn't
+  const er = { w: 0, text: 'Winner' };
+  r = playPts('set', [...toSixAll(), 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0]);
+  assert.deepEqual(plain(r.m.setLog[0]), [7, 6, 7, 5]);
+  assert.equal(count(r, 'clinicalTb'), 1);
+  assert.equal(count(r, 'goldenTb'), 0);
+  r = playPts('set', [...toSixAll(), 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 1, 0, 0]);
+  assert.deepEqual(plain(r.m.setLog[0]), [7, 6, 8, 6]);
+  assert.equal(count(r, 'clinicalTb'), 0);
+  // an unforced error in the set before the tiebreak doesn't stop a tiebreak Machine
+  const pre = toSixAll(); pre[4] = { w: 1, text: 'Out' };
+  r = playPts('set', [...pre, ...Array(7).fill(0)]);
+  assert.equal(count(r, 'machineTb'), 1);
+  // no winners or aces in the tiebreak (its points won on their errors): Pushed to the Limit
+  const theirErr = { w: 0, text: 'Net' };
+  r = playPts('set', [...toSixAll(), ...Array(7).fill(theirErr)]);
+  assert.equal(count(r, 'limitTb'), 1);
+  assert.equal(count(r, 'demolitionTb'), 0);
+  // a tiebreak lost: nothing for it, though seven winners still make a Demolition
+  r = playPts('set', [...toSixAll(), er, er, er, er, er, er, 1, 1, 1, 1, 1, 1, er, 1, 1, 1]);
+  assert.equal(r.m.winner, 1);
+  for (const id of ['goldenTb', 'clinicalTb', 'machineTb', 'limitTb']) assert.equal(count(r, id), 0, id);
+  assert.equal(count(r, 'demolitionTb'), 1);
+  // not on Club for the Pro ones; Clinical counts at any level
+  r = playPts('set', [...toSixAll(), ...Array(7).fill(0)], 'club');
+  assert.equal(count(r, 'clinicalTb'), 1);
+  assert.equal(count(r, 'goldenTb') + count(r, 'machineTb'), 0);
+});
+
+test('each set of a best of 3 earns the one-set versions, judged on that set alone', () => {
+  // first set lost, second 6-3 from 0-3 down, third lost: a set Comeback, no match ones
+  const love = (w, n) => Array(n * 4).fill(w);
+  let r = playPts('bo3', [...love(1, 6), ...love(1, 3), ...love(0, 6), ...love(1, 6)]);
+  assert.equal(r.m.winner, 1);
+  assert.equal(count(r, 'comeback'), 1);
+  // 3 love games lost in that set: no No Love for it, but 24 points won is a set Clinical
+  assert.equal(count(r, 'noLove'), 0);
+  assert.equal(count(r, 'clinical'), 1);
+  assert.equal(count(r, 'matchBo3') + count(r, 'match'), 0);
+  // a set tiebreak in a best of 3 counts too
+  r = playPts('bo3', [...toSixAll(), ...Array(7).fill(0)]);
+  assert.equal(count(r, 'goldenTb'), 1);
+  // that set had 31 winners: a set Demolition (at 25), not the 50 for the match
+  assert.equal(count(r, 'demolition'), 1);
+  assert.equal(count(r, 'demolitionBo3'), 0);
 });
 
 test('6-6 goes to a first-to-7, win-by-2 tiebreak with the serve alternating every two points', () => {

@@ -5,7 +5,9 @@
   const CT = (window.CT = window.CT || {});
 
   // `fmt`: one of the match format's own versions ('tb', 'set' or 'bo3'; the
-  // plain id is the one-set one, as before formats). `pro`: only counts against the Pro CPU. `char`: only counts playing that
+  // plain id is the one-set one, as before formats). `any`: a tiebreak one also
+  // counts for a tiebreak inside a set, and a set one for each set of a best
+  // of 3, judged on that tiebreak or set alone. `pro`: only counts against the Pro CPU. `char`: only counts playing that
   // character. `common` ones only go up on the billboard the first time.
   const ACHIEVEMENTS = [
     { id: 'ace', name: 'Ace', desc: 'Serve an ace', common: true },
@@ -18,9 +20,9 @@
     { id: 'matchTb', name: 'Match Won', desc: 'Win a tiebreak match', fmt: 'tb' },
     { id: 'matchBo3', name: 'Match Won', desc: 'Win a best-of-3 match', fmt: 'bo3' },
     { id: 'tiebreak', name: 'Ice Cold', desc: 'Win a match in the tiebreak' },
-    { id: 'comeback', name: 'Comeback', desc: 'Win a one-set match after trailing by three games', fmt: 'set' },
+    { id: 'comeback', name: 'Comeback', desc: 'Win a set after trailing by three games in it', fmt: 'set', any: true },
     { id: 'comebackBo3', name: 'Comeback', desc: 'Win a best-of-3 match after losing the first set', fmt: 'bo3' },
-    { id: 'noLove', name: 'No Love', desc: 'Win a one-set match and score in every game', fmt: 'set' },
+    { id: 'noLove', name: 'No Love', desc: 'Win a set and score in every game of it', fmt: 'set', any: true },
     { id: 'noLoveBo3', name: 'No Love', desc: 'Win a best-of-3 match and score in every game', fmt: 'bo3' },
     { id: 'tetraAce', name: 'Tetra Ace', desc: 'Serve four aces in one game', pro: true },
     { id: 'pentaAce', name: 'Penta Ace', desc: 'Serve five aces in one game', pro: true },
@@ -33,23 +35,23 @@
     { id: 'paint', name: 'Painting the Lines', desc: 'Hit a winner or an ace that lands on the line' },
     { id: 'saveMP', name: 'Escape Artist', desc: 'Save a match point and go on to win the match' },
     { id: 'parking', name: 'Parallel Parking', desc: 'Make your opponent run past the yellow line into the parking bays' },
-    { id: 'clinical', name: 'Clinical', desc: 'Win a one-set match with only 24 points won', fmt: 'set' },
-    { id: 'clinicalTb', name: 'Clinical', desc: 'Win a tiebreak match with only 7 points won', fmt: 'tb' },
+    { id: 'clinical', name: 'Clinical', desc: 'Win a set with only 24 points won in it', fmt: 'set', any: true },
+    { id: 'clinicalTb', name: 'Clinical', desc: 'Win a tiebreak with only 7 points won in it', fmt: 'tb', any: true },
     { id: 'clinicalBo3', name: 'Clinical', desc: 'Win a best-of-3 match with only 48 points won', fmt: 'bo3' },
     { id: 'tentacle', name: 'The Tentacle', desc: 'Hit a winner from outside the court, past the sideline', char: 'octopus' },
     { id: 'thought', name: 'The Thought', desc: 'Hit a forehand, a backhand, a volley and a smash in one rally, and win it with a winner', char: 'philosopher' },
     { id: 'lobBack', name: 'I Lob You Too', desc: 'Lob a lob back for a winner' },
-    { id: 'demolition', name: 'Demolition', desc: 'Hit 25 winners in a one-set match', pro: true, fmt: 'set' },
-    { id: 'demolitionTb', name: 'Demolition', desc: 'Hit 7 winners in a tiebreak match', pro: true, fmt: 'tb' },
+    { id: 'demolition', name: 'Demolition', desc: 'Hit 25 winners in one set', pro: true, fmt: 'set', any: true },
+    { id: 'demolitionTb', name: 'Demolition', desc: 'Hit 7 winners in one tiebreak', pro: true, fmt: 'tb', any: true },
     { id: 'demolitionBo3', name: 'Demolition', desc: 'Hit 50 winners in a best-of-3 match', pro: true, fmt: 'bo3' },
-    { id: 'machine', name: 'The Machine', desc: 'Win a one-set match without an unforced error', pro: true, fmt: 'set' },
-    { id: 'machineTb', name: 'The Machine', desc: 'Win a tiebreak match without an unforced error', pro: true, fmt: 'tb' },
+    { id: 'machine', name: 'The Machine', desc: 'Win a set without an unforced error in it', pro: true, fmt: 'set', any: true },
+    { id: 'machineTb', name: 'The Machine', desc: 'Win a tiebreak without an unforced error in it', pro: true, fmt: 'tb', any: true },
     { id: 'machineBo3', name: 'The Machine', desc: 'Win a best-of-3 match without an unforced error', pro: true, fmt: 'bo3' },
     { id: 'servebot', name: 'Servebot', desc: 'Win a match with more than half your serves unreturned', pro: true },
-    { id: 'limit', name: 'Pushed to the Limit', desc: 'Win a one-set match without a single winner or ace', pro: true, fmt: 'set' },
-    { id: 'limitTb', name: 'Pushed to the Limit', desc: 'Win a tiebreak match without a single winner or ace', pro: true, fmt: 'tb' },
+    { id: 'limit', name: 'Pushed to the Limit', desc: 'Win a set without a single winner or ace in it', pro: true, fmt: 'set', any: true },
+    { id: 'limitTb', name: 'Pushed to the Limit', desc: 'Win a tiebreak without a single winner or ace in it', pro: true, fmt: 'tb', any: true },
     { id: 'limitBo3', name: 'Pushed to the Limit', desc: 'Win a best-of-3 match without a single winner or ace', pro: true, fmt: 'bo3' },
-    { id: 'goldenTb', name: 'Golden Tiebreak', desc: 'Win a tiebreak match 7–0', pro: true, fmt: 'tb' },
+    { id: 'goldenTb', name: 'Golden Tiebreak', desc: 'Win a tiebreak 7–0', pro: true, fmt: 'tb', any: true },
     { id: 'goldenSet', name: 'Golden Set', desc: 'Win a set without losing a single point', pro: true },
     { id: 'goldenMatch', name: 'Golden Match', desc: 'Win a best-of-3 match without losing a single point', pro: true, fmt: 'bo3' },
   ];
@@ -107,6 +109,9 @@
     let servePts = 0, unreturned = 0;
     // this match's own stats (the saved record only keeps running totals)
     let totals = blankTotals();
+    // the tiebreak (inside a set) and the set (of a best of 3) being played,
+    // for their own versions of the tiebreak and one-set achievements
+    let tb = blankSeg(), set = blankSeg();
     if (saved) {
       ({ aces, won, everyGame, lostPoint, maxBehind } = saved);
       // (a save from before this was kept: only a match without a lost point counts)
@@ -115,8 +120,10 @@
       if (Array.isArray(saved.baked)) baked = [!!saved.baked[0], !!saved.baked[1]];
       servePts = saved.servePts || 0; unreturned = saved.unreturned || 0;
       if (saved.totals) for (const k in totals) if (typeof saved.totals[k] === 'number') totals[k] = saved.totals[k];
+      // (a save from before these were kept starts them afresh)
+      tb = loadSeg(saved.tb); set = loadSeg(saved.set);
     }
-    const state = () => ({ aces, won: won.slice(), everyGame, lostPoint, lostInSet, maxBehind, savedMP, baked: baked.slice(), servePts, unreturned, totals: { ...totals } });
+    const state = () => ({ aces, won: won.slice(), everyGame, lostPoint, lostInSet, maxBehind, savedMP, baked: baked.slice(), servePts, unreturned, totals: { ...totals }, tb: { ...tb }, set: { ...set } });
     function out(got, stats, best, over) {
       for (const k in stats) if (k in totals) totals[k] += stats[k];
       for (const k in best) if (k in totals) totals[k] = Math.max(totals[k], best[k]);
@@ -156,6 +163,17 @@
       // (a missed serve is a fault; the second one counts as a double fault)
       if (!mine && (d.text === 'Out' || d.text === 'Net') && lastRally && !pressed) stats.unforcedErrors = 1;
       if (mine && d.shots >= RALLY) got.add('marathon');
+      // this tiebreak's and this set's own counts (a tiebreak match's
+      // tiebreak is the match, and a one-set match's set is the match)
+      const inTb = !!d.tiebreak && fmt !== 'tb', inSet = fmt === 'bo3';
+      if (!d.tiebreak) tb = blankSeg();
+      for (const [seg, on] of [[tb, inTb], [set, inSet]]) {
+        if (!on) continue;
+        for (const k of SEG_KEYS) seg[k] += stats[k] || 0;
+        if (!mine) seg.lost = true;
+      }
+      if (inTb && stats.winners && tb.winners === DEMOLITION.tb) got.add('demolitionTb');
+      if (inSet && stats.winners && set.winners === DEMOLITION.set) got.add('demolition');
       if (mine && d.text === 'Winner') {
         if (wideShot) got.add('tentacle');
         if (kinds.size === 4) got.add('thought');
@@ -172,7 +190,7 @@
       const tbOnly = d.format === 'tb';
       // (a tiebreak match's tiebreak isn't a game)
       if (!tbOnly && (d.result === 'game' || d.result === 'set' || end)) {
-        if (won[side] === 0) everyGame = false;
+        if (won[side] === 0) { everyGame = false; set.blank = true; }
         if (mine) { stats.games = 1; got.add('game'); }
         // (a tiebreak isn't a service game)
         if (mine && !d.tiebreak) {
@@ -185,6 +203,15 @@
       // a set just won 6–0 or 6–1 (not in a tiebreak match): the set's
       // score is the last in setLog (an old event without one: the games)
       if (!tbOnly && (d.result === 'set' || end)) {
+        // a tiebreak inside the set, or a set of a best of 3, won: judged
+        // on its own (the match's own versions come below)
+        if (mine && inTb) segWon(got, tb, 'Tb', 7);
+        if (mine && inSet) {
+          segWon(got, set, '', 24);
+          if (!set.blank) got.add('noLove');
+          if (set.behind >= 3) got.add('comeback');
+        }
+        tb = blankSeg(); set = blankSeg();
         const last = d.setLog && d.setLog.length ? d.setLog[d.setLog.length - 1] : d.games || [0, 0];
         if (last[side] === 6 && last[opp] <= 1) {
           const k = last[opp];
@@ -196,7 +223,10 @@
         }
         lostInSet = false;
       }
-      if (d.games) maxBehind = Math.max(maxBehind, d.games[opp] - d.games[side]);
+      if (d.games) {
+        maxBehind = Math.max(maxBehind, d.games[opp] - d.games[side]);
+        if (inSet) set.behind = Math.max(set.behind, d.games[opp] - d.games[side]);
+      }
       let over = null;
       if (end) {
         const g = d.games || [0, 0], p = d.points || [0, 0];
@@ -230,6 +260,14 @@
         }
       }
       return out(got, stats, best, over);
+    }
+    // a tiebreak or set (`seg`) just won: Clinical (`fewest` points won),
+    // The Machine, Pushed to the Limit and, for a tiebreak, Golden Tiebreak
+    function segWon(got, seg, sfx, fewest) {
+      if (seg.points === fewest) got.add('clinical' + sfx);
+      if (!seg.unforcedErrors) got.add('machine' + sfx);
+      if (!seg.winners && !seg.aces) got.add('limit' + sfx);
+      if (sfx === 'Tb' && !seg.lost) got.add('goldenTb');
     }
     function hit(d) {
       const got = new Set(), best = {};
@@ -266,6 +304,16 @@
   // one match's stats: points won (and played), aces and so on
   const TOTAL_KEYS = ['points', 'played', 'aces', 'doubleFaults', 'winners', 'unforcedErrors', 'longestRally', 'fastestServe', 'distance'];
   function blankTotals() { return Object.fromEntries(TOTAL_KEYS.map((k) => [k, 0])); }
+  // one tiebreak's or set's counts: points won, winners, aces and unforced
+  // errors, whether a point was lost, a game was lost without scoring, and
+  // the most games behind
+  const SEG_KEYS = ['points', 'winners', 'aces', 'unforcedErrors'];
+  function blankSeg() { return { points: 0, winners: 0, aces: 0, unforcedErrors: 0, lost: false, blank: false, behind: 0 }; }
+  function loadSeg(v) {
+    const seg = blankSeg();
+    if (v && typeof v === 'object') for (const k in seg) if (typeof v[k] === typeof seg[k]) seg[k] = v[k];
+    return seg;
+  }
 
   // ---------------- saved record ----------------
   // { earned: { id: { n: times earned, at: first earned (ms since 1970) } },
