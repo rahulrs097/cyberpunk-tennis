@@ -2811,7 +2811,7 @@
       else if (golden) li.className = 'golden';
       const nm = document.createElement('b'); nm.textContent = a.name;
       // (a match format's own version says which format)
-      const tag = [a.pro ? 'Pro' : '', a.char ? CT.CHARACTERS[a.char].name : '', a.fmt ? FORMAT_NAMES[a.fmt] : ''].filter(Boolean).join(' · ');
+      const tag = [a.pro ? 'Pro' : '', a.char ? CT.CHARACTERS[a.char].name : '', a.fmt ? (a.any ? ANY_NAMES : FORMAT_NAMES)[a.fmt] : ''].filter(Boolean).join(' · ');
       if (tag) { const t = document.createElement('i'); t.textContent = tag; nm.append(' ', t); }
       const ds = document.createElement('span'); ds.textContent = a.desc;
       const n = document.createElement('em'); n.textContent = e ? '×' + e.n : 'Locked';
@@ -2835,6 +2835,8 @@
   const RETIRED = { me: 'You left', opp: 'Opponent left', lost: 'Connection lost', replaced: 'New match started' };
   const LESSON_TIME = 0.82;
   const FORMAT_NAMES = { tb: 'Tiebreak', set: 'One set', bo3: 'Best of 3' };
+  // (a version that counts in any tiebreak, or any set)
+  const ANY_NAMES = { tb: 'Any tiebreak', set: 'Any set' };
   // what Play starts, under its label
   const playWhat = () => FORMAT_NAMES[format] + ' · ' + MODE_NAMES[level];
   const MODE_NAMES = { chill: 'Chill', club: 'Club', pro: 'Pro', online: 'Online' };
