@@ -19,6 +19,7 @@
   const JUMP_SLOW = 21;         // the ball arriving no faster than this (m/s)
   const JUMP_PACE = 0.8;        // the swipe's pace from which it's a jump
   const JUMP_RUN = 0.3;         // share of top speed they may still be moving at
+  const JUMP_TILT = 0.5;        // share of the mistiming tilt: swinging down through a ball from above leaves less up and down to get wrong (like a smash)
   const JUMP_WINDOW = 1;        // share of the usual timing window it leaves (the same: its extra pace is what makes it harder)
   const JUMP_SPEED = 1.3, JUMP_MARGIN = 0.6;   // vs a normal drive: pace, and share of its margin inside the baseline
   const JUMP_COST = 3;          // stamina, on top of a power shot's
@@ -728,7 +729,7 @@
       // has little room between the net and the baseline, and topspin more.
       if (!isLob && kind !== 'overhead') {
         const v = sol.vel, flat = Math.hypot(v.x, v.y), spd1 = Math.hypot(flat, v.z) * (1 - (1 - powerF) * MISS_PACE);
-        const pass = clamp(1 - b.vel.z / SWING_RISE, 0.3, 2), share = dropped ? DROP_TILT : /volley/i.test(kind) ? lerp(VOLLEY_TILT, LOW_TILT, low) : input.float ? 1 : p.ch.missTilt;
+        const pass = clamp(1 - b.vel.z / SWING_RISE, 0.3, 2), share = dropped ? DROP_TILT : /volley/i.test(kind) ? lerp(VOLLEY_TILT, LOW_TILT, low) : input.float ? 1 : kind === 'jump' ? JUMP_TILT * p.ch.missTilt : p.ch.missTilt;
         const up = Math.atan2(v.z, flat) - e * Math.abs(e) * MISS_TILT * pass * share, turn = Math.atan2(v.x, v.y) + drift * MISS_DRIFT;
         const vel = { x: Math.sin(turn) * Math.cos(up) * spd1, y: Math.cos(turn) * Math.cos(up) * spd1, z: Math.sin(up) * spd1 };
         return { pos, vel, spin, side, kind, wing, err, e, powerF, lob: false, note, over };

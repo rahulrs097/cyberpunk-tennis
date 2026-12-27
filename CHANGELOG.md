@@ -25,7 +25,7 @@ makes a GitHub release from the same notes.
 
 ## 1.12.4 - 2026-12-27
 
-- A jumping shot gives you as much time to get the timing right as a normal shot. Its extra pace is still what makes it riskier.
+- Jumping shots are easier to land than a power shot off the same ball: they have the normal timing window, and a mistimed one goes less far off, since you swing down through the ball as in a smash.
 
 ## 1.12.3 - 2026-12-26
 
