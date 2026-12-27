@@ -1995,6 +1995,8 @@ test('a jumping shot is full power however tired, and one that costs more stamin
   // out of breath: no moving until a second after landing and recovering
   CT._applyShot(s.g, s.p, tired);
   assert.ok(s.g.lastShot.gassed);
+  // (the ball is taken out of play, so the point doesn't end: at the end of a point everyone pulls up)
+  Object.assign(s.g.ball, { active: false, inFlight: false });
   s.p.tx = 4; s.p.ty = -10;
   const step = (secs) => { for (let t = 0; t < secs; t += 1 / 120) CT.updateGame(s.g, 1 / 120 / s.g.timeScale); };
   step(CT.JUMP.air + CT.JUMP.recover + 0.95);
@@ -2005,4 +2007,34 @@ test('a jumping shot is full power however tired, and one that costs more stamin
   s = jumpSetup(CT, 'philosopher', 'fh');
   CT._applyShot(s.g, s.p, CT._computeShot(s.g, s.p, input, 0));
   assert.ok(!s.g.lastShot.gassed);
+});
+
+test('a player who reads a ball going well out pulls up where they are, rather than running back to their spot', () => {
+  const CT = loadEngine(1);
+  const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', control: ['human', 'cpu'], autoMove: [true, false], ...levelOpts(CT, 'club') });
+  const p = g.players[0];
+  // running hard to their left, with the ball sailing 3 m long
+  Object.assign(p, { x: 2, y: -13, tx: -3, ty: -13, v: 5, dirX: -1, dirY: 0, reactUntil: 0 });
+  Object.assign(g.ball, { pos: { x: 0, y: 8, z: 1.5 }, vel: { x: 0, y: -24, z: 4 }, spin: 0, side: 0, bounces: 0, active: true, inFlight: true, lastHitter: 1 });
+  g.phase = 'rally';
+  CT._cpuPlan(g, p);
+  assert.ok(p.braking, 'pulling up');
+  for (let t = 0; t < 1; t += 1 / 120) CT.updateGame(g, 1 / 120 / g.timeScale);
+  // slows to a stop on the line it was running (5 m/s at 8 m/s² is ~1.6 m)
+  assert.ok(!p.moving && p.x < 1 && p.x > -0.5, 'stopped at ' + p.x.toFixed(2));
+  assert.ok(Math.abs(p.y + 13) < 0.05, 'no turning back: ' + p.y.toFixed(2));
+});
+
+test('at the end of a point both players slow to a stop instead of heading home', () => {
+  const CT = loadEngine(1);
+  const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', control: ['human', 'cpu'], autoMove: [true, false], ...levelOpts(CT, 'club') });
+  const [a, c] = g.players;
+  Object.assign(a, { x: 3, y: -12, tx: 0, ty: -13, v: 4, dirX: -1, dirY: 0, reactUntil: 0 });
+  Object.assign(c, { x: -3, y: 12, tx: 0, ty: 13, v: 4, dirX: 1, dirY: 0, reactUntil: 0 });
+  // a ball bouncing well out ends the point
+  Object.assign(g.ball, { pos: { x: 6.5, y: 10, z: 0.2 }, vel: { x: 0, y: 2, z: -3 }, spin: 0, side: 0, bounces: 0, active: true, inFlight: true, lastHitter: 0 });
+  g.phase = 'rally'; g.shots = 3;
+  for (let t = 0; t < 1.2; t += 1 / 120) CT.updateGame(g, 1 / 120 / g.timeScale);
+  assert.equal(g.phase, 'pointOver');
+  for (const p of [a, c]) assert.ok(!p.moving && Math.abs(Math.abs(p.x) - 2) < 0.6, 'stopped at ' + p.x.toFixed(2));
 });

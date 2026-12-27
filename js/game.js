@@ -341,7 +341,7 @@
     }
     for (const p of g.players) {
       p.tx = p.x; p.ty = p.y; p.swing = -1; p.pending = null; p.plan = null;
-      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.jumpAt = -1; p.gassedUntil = 0;
+      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.braking = false; p.atNet = false; p.netSpot = null; p.jumpAt = -1; p.gassedUntil = 0;
       p.pattern = null; p.shotN = 0; p.lastTx = 0; p.seenAtNet = false; p.parked = false;
       if (!fresh) p.stamina = Math.min(p.cap, p.stamina + (p.cap - p.stamina) * (changeover ? STAMINA_CHANGEOVER : STAMINA_POINT));
     }
@@ -487,6 +487,7 @@
     const p = g.players[side];
     if (g.phase === 'matchOver') return;
     if ((g.phase === 'preServe' || g.phase === 'toss') && g.server === side) return;
+    p.braking = false;
     p.tx = clamp(x, -7.5, 7.5);
     const f = clamp(p.fwd * y, -15.6, -0.7);
     p.ty = p.fwd * f;
@@ -1067,7 +1068,7 @@
 
   function cpuRecover(g, c) {
     const opp = g.players[1 - c.side];
-    c.plan = null;
+    c.plan = null; c.braking = false;
     const cpu = g.control[c.side] === 'cpu';
     if (c.netSpot && !cpu) {
       // a spot the player tapped: keep heading there
@@ -1112,6 +1113,15 @@
     const hx = clamp(b.pos.x + (land.x - b.pos.x) * t, -COURT.DW - 1, COURT.DW + 1);
     const hy = Math.max(Math.abs(opp.y), 4);
     return clamp(-hx * (depth - REPLY_D) / (hy + REPLY_D), -2, 2);
+  }
+
+  // Pulling up: a player who sees the ball won't come back (it's going out,
+  // or the point is over) slows to a stop where they are, rather than
+  // turning round and running back to their spot (updatePlayers).
+  function pullUp(p) {
+    p.braking = p.v > 0.05;
+    p.plan = null;
+    if (!p.braking) { p.tx = p.x; p.ty = p.y; }
   }
 
   // A ball headed for the tape: the auto-moving players (CPU, and the human
@@ -1193,6 +1203,7 @@
   }
 
   function cpuPlan(g, c) {
+    c.braking = false;
     const b = CT.cloneBall(g.ball);
     const ch = c.ch, fwd = c.fwd, R = fwd;   // R: +x is the CPU's right when fwd = 1
     const speed = moveSpeed(c);
@@ -1212,7 +1223,7 @@
           const onMySide = fwd * b.pos.y < 0;
           const good = g.ball.isServe ? CT.inServiceBox(b.pos.x, b.pos.y, g.serveBox) : CT.inSingles(b.pos.x, b.pos.y);
           if (!onMySide || (!good && outBy(b.pos.x, b.pos.y, g.ball.isServe && g.serveBox) > CHASE_OUT)) {
-            cpuRecover(g, c); c.leaving = true; return;
+            pullUp(c); c.leaving = true; return;
           }
           // just out: it looks playable for a while, so run at it, then let it go
           if (!good) letGo = true;
@@ -1742,7 +1753,7 @@
     const res = CT.awardPoint(g.match, w);
     g.phase = 'pointOver';
     g.phaseWall = 0;
-    for (const p of g.players) p.pending = null;
+    for (const p of g.players) { p.pending = null; pullUp(p); }
     emit(g, 'point', { winner: w, text, detail, result: res, server: g.server, shots: g.shots, tiebreak, games: g.match.games.slice(), points: g.match.points.slice(),
       format: CT.matchFormat(g.match), setLog: (g.match.setLog || []).map((x) => x.slice()),
       matchPoint, lineM: g.lineM, parked: g.players.map((p) => !!p.parked), run: g.players.map((p) => p.run) });
@@ -1842,6 +1853,17 @@
         const step = p.v * dt;
         p.x += p.dirX * step; p.y += p.dirY * step;
         p.moving = p.v > 0.05;
+        continue;
+      }
+      if (p.braking) {
+        // pulling up: slowing on the line they were running, to a stop
+        p.v = Math.max(0, p.v - ACCEL * dt);
+        const step = p.v * dt;
+        p.x += p.dirX * step; p.y += p.dirY * step;
+        p.tx = p.x; p.ty = p.y;
+        p.moving = p.v > 0.05;
+        if (!p.moving) { p.braking = false; p.v = 0; }
+        if (g.phase === 'rally') { p.run += step; p.stamina = Math.max(0, p.stamina - step * p.ch.drain); }
         continue;
       }
       if (d > 0.02 && g.time >= p.reactUntil) {
