@@ -27,6 +27,7 @@ makes a GitHub release from the same notes.
 
 - Timing is judged by how far the ball is from your racket, not by milliseconds: slow balls are easier to time and fast ones rush you more.
 - Hitting hard now pays off a little more, because it rushes the other player.
+- There's no limit: the faster the serve, the harder it is to get back.
 
 ## 1.12.4 - 2026-12-27
 

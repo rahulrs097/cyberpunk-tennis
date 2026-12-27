@@ -46,9 +46,13 @@
   // not by the time: the same 50 ms off is a short way from a slow ball and
   // a long way from a fast one. So a rally ball's window is its character's
   // window (set for a ball at SPEED_REF) times SPEED_REF over the ball's
-  // speed, kept within SPEED_WIN. (Not the serve: its toss is timed to the top.)
+  // speed, with no limit: a rocket serve really is that hard to get back.
+  // (Not the serve itself: its toss is timed to the top.)
   const SPEED_REF = 12;         // m/s at contact: a typical rally ball, which keeps the window it had before
-  const SPEED_WIN = [0.6, 2];   // the least and most of the window a fast and a slow ball leave
+  // The CPU's own misses were already set for balls in this range (more
+  // against pace, fewer on easy balls: up to 24 m/s), so only past it does
+  // the rule add to them.
+  const CPU_SPEED_WIN = [0.5, 2];
   const GUESS_LEAD = 0.4;       // how long before the opponent hits a Pro CPU sets off on a guess (s)
   const GUESS_STEP = 1.6;       // and how far it leans that way (m)
   // Philosopher's drop volley (ch.dropVolley): a short backspin swipe (depth
@@ -489,7 +493,7 @@
   }
   // The share of the window a ball going at `v` m/s leaves (see SPEED_REF).
   function speedWindow(v) {
-    return Number.isFinite(v) ? clamp(SPEED_REF / Math.max(v, 0.1), SPEED_WIN[0], SPEED_WIN[1]) : 1;
+    return Number.isFinite(v) ? SPEED_REF / Math.max(v, 1) : 1;
   }
   // (along the ground: how fast it rises or drops through the hitting zone
   // already tilts a mistimed shot, see computeShot)
@@ -1645,9 +1649,8 @@
     const fast = clamp((v - 16) / 8, 0, 1);
     const err = g.cpuErrFast ? g.cpuErr + (g.cpuErrFast - g.cpuErr) * fast : g.cpuErr;
     // All of this is how far off the ball it is, in windows, so it's given in
-    // seconds for the ball's speed (see SPEED_REF): the CPU already misses
-    // more against pace and less on an easy ball.
-    return n * err * c.ch.tactics.err * windowFor(c, wing) * speedWindow(ballSpeed(g.ball));
+    // seconds for the ball's speed (see CPU_SPEED_WIN).
+    return n * err * c.ch.tactics.err * windowFor(c, wing) * clamp(speedWindow(ballSpeed(g.ball)), CPU_SPEED_WIN[0], CPU_SPEED_WIN[1]);
   }
 
   // Hit the CPU's chosen shot. A mistimed shot that would miss doesn't
@@ -1771,7 +1774,8 @@
     // give their swipe time to arrive before calling it.
     const rp = g.players[r];
     if (g.control[r] === 'remote' && rp.cross && rp.cross.t >= g.lastHitT) {
-      const Wout = outerWindow(rp, null, ballSpeed(rp.cross.ball));
+      // (at least as long as for a typical ball: this is waiting out the network, too)
+      const Wout = Math.max(outerWindow(rp, null), outerWindow(rp, null, ballSpeed(rp.cross.ball)));
       const until = rp.cross.t + Wout + LAG_ALLOW * g.timeScale;
       if (g.time < until) { g.held = { w: h, text: b.isServe ? 'Ace' : 'Winner', until }; return; }
     }
@@ -1972,7 +1976,7 @@
     if (online && g.phase === 'rally' && wallDt > 0) {
       const rp = g.players.find((p) => g.control[p.side] === 'remote' && incomingTo(g, p) && p.cross && p.cross.ball && p.cross.t >= g.lastHitT);
       const c = rp && rp.cross;
-      const Wout = rp && outerWindow(rp, null, ballSpeed(rp.cross.ball));
+      const Wout = rp && Math.max(outerWindow(rp, null), outerWindow(rp, null, ballSpeed(rp.cross.ball)));
       if (c && g.time < c.t + Wout + LAG_ALLOW * g.timeScale &&
         Math.abs(c.x - c.px) <= rp.ch.reach + 0.5 && c.z <= rp.ch.maxZ) {
         if (!v.hold || v.hold.t !== c.t) v.hold = { t: c.t, ball: CT.cloneBall(c.ball), acc: (g.time - c.t) * VIEW_SLOW };
