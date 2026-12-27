@@ -39,7 +39,7 @@
       // Takes the ball late and likes his backhand.
       tactics: {
         pace: [0.6, 0.8], safe: 0.75, slice: 0.08, weakWing: 0.35, openCourt: 0.4,
-        approach: 0, sneak: 0, serveVolley: 0, lob: 0.04, fhPref: -0.05, late: 0.05,
+        approach: 0.4, approachMin: 1.5, dropIn: 0.15, serveVolley: 0, lob: 0.04, fhPref: -0.05, late: 0.05,
         drop: 0.03, dropFrom: 11.5, angle: 0.08, pass: 1, feet: 0.6, read: 0.8, early: 0, serveWide: 0.25, cross: 0.85,
         patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, jumpGo: 0.85, err: 1.26, wall: [1.52, 1.33], wallShort: [0.3, 0.1], finish: 1,
       },
@@ -80,7 +80,7 @@
       // early to rush you (early). More winners, and more errors.
       tactics: {
         pace: [0.55, 0.9], safe: 0.85, slice: 0.12, weakWing: 0.3, openCourt: 0.6,
-        approach: 0.25, sneak: 0.1, serveVolley: 0.3, lob: 0.15, fhPref: 0.08, late: 0,
+        approach: 0.45, approachMin: 0, dropIn: 0.35, serveVolley: 0.3, lob: 0.15, fhPref: 0.08, late: 0,
         drop: 0.5, dropFrom: 13, angle: 0.45, pass: 0, feet: 0, read: 0, early: 0.3, serveWide: 0.5, cross: 0.75,
         patterns: ['heavy', 'heavy', 'mix', 'behind'], attack: 1.4, jumpGo: 0.85, err: 1.33, wall: null, finish: 0.85,
       },

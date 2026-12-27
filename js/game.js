@@ -89,6 +89,8 @@
   // A smart CPU only follows a ball in when it had this much more time (s) to set up for it.
   const BASELINER_ZONE = 8;     // how close in (m) a CPU that never approaches must be to stay at the net: drawn in by a drop shot, he stays to finish
   const APPROACH_SLACK = 0.3;
+  const MIDDLE = COURT.SW / 3;  // the middle third of the court (m from the centre line), as charters call it
+  const BACK_HALF = (COURT.SL + COURT.HL) / 2;   // where the back half of the backcourt starts (m from the net)
   const NET_COVER = 3.2;        // how far off the net (m) a player at the net stands
   const LOB_COVER = 1.3;        // how much further back (m) a smart CPU stands against someone who lobs it
   const NET_COMMIT = 10.5;      // a player coming in keeps coming from inside this far from the net
@@ -1079,7 +1081,7 @@
     // Lobbed back past COMMIT, it settles at the baseline instead.
     const fromNet = -c.fwd * c.y;
     // (a baseliner drawn in by a short ball stays: turning back halfway got him passed)
-    const zone = cpu && !c.ch.tactics.approach ? BASELINER_ZONE : NET_ZONE;
+    const zone = cpu && (!c.ch.tactics.approach || c.ch.tactics.approachMin) ? BASELINER_ZONE : NET_ZONE;
     if (c.netSpot || fromNet < zone || (c.atNet && fromNet < NET_COMMIT)) {
       c.netSpot = null;
       c.atNet = true;
@@ -1401,7 +1403,7 @@
     const netRate = sc.points > 4 ? sc.net / sc.points : 0;
     // a rally that drags on: it stops waiting for a miss and goes after it
     const drag = clamp((c.shotN - PATIENCE) / PATIENCE, 0, 1) * smart;
-    let tx, lob = false, depth = g.cpuDepth, touch = false, pass = false, feet = false;
+    let tx, lob = false, depth = g.cpuDepth, touch = false, pass = false, feet = false, dropped = false;
     if (oppAtNet) {
       // they're at the net: lob over them or pass them
       if (Math.random() < T.lob * (1 + 2 * smart * netRate)) { lob = true; tx = rand(-1.5, 1.5); }
@@ -1430,7 +1432,7 @@
       } else { tx = away * edge * rand(0.75, 1); pace = Math.max(pace, 0.7); }
     } else if (oppDeep && fromNet < T.dropFrom && dropRoom > fromNet + DROP_EDGE * smart && slack > 0.3 && b.pos.z > 0.6 && Math.random() < T.drop * (0.4 + smart) + 0.12 * drag) {
       // they're camped deep and this ball is close enough in: drop it short
-      touch = true; depth = 0.12; pace = 0.15; spinDir = -1; tx = away * rand(0.5, 2);
+      touch = dropped = true; depth = 0.12; pace = 0.15; spinDir = -1; tx = away * rand(0.5, 2);
     } else if (Math.abs(c.x) > 2.2 && slack > 0.25 && b.pos.z > 0.5 && Math.random() < T.angle * (0.4 + smart)) {
       // pulled wide: answer with a short cross-court angle
       touch = true; depth = 0.55; tx = -Math.sign(c.x) * edge;
@@ -1507,18 +1509,16 @@
     const float = T.wall && slack < FLOAT_SLACK && !lob && !touch && !pass && !oppAtNet && b.pos.z < c.ch.overheadZ;
     const best = clamp((smart - 0.55) / 0.45, 0, 1);       // above Club he digs them out better: steadier, and fewer sit up short
     if (float) { pace = Math.min(pace, 0.25); depth = Math.random() < lerp(T.wallShort[0], T.wallShort[1], best) ? 0.45 : 0.9; if (depth < 0.5) tx *= 0.4; }
-    // A short ball with time to spare: hit an approach and follow it in.
-    let approach = !jump && !lob && !touch && !pass && T.approach > 0 && fromNet < 11 && slack > 0.15 + APPROACH_SLACK * smart && b.pos.z > 0.6 &&
-      Math.random() < T.approach;
-    // Or sneak in from further back, when they're pinned deep or stretched
-    // and too busy with the ball to see it coming.
-    const oppFrom = -opp.fwd * opp.y;
-    const sneak = !jump && !approach && !lob && !touch && !pass && !oppAtNet && T.sneak > 0 && c.shotN > 0 && fromNet < 13.5 && slack > 0.2 && b.pos.z > 0.6 &&
-      (oppFrom > 13.5 || Math.abs(opp.x) > 2) && Math.random() < T.sneak;
+    // When to come in follows the pros (approachChance): mostly off a short
+    // ball, a slice, or the reply to a first serve, and when the ball comes
+    // to the middle after he has pulled them wide. Only with time to set up.
+    let approach = false;
+    const sneak = !jump && !lob && !touch && !pass && !oppAtNet && T.approach > 0 && fromNet < 13.5 && b.pos.z > 0.6 &&
+      slack > 0.15 + APPROACH_SLACK * smart && Math.random() < approachChance(g, c, T);
     if (sneak) {
       approach = true;
       pace = Math.max(pace, 0.75 * g.cpuPace); tx = (Math.abs(opp.x) > 2 ? away : weakSide) * edge * rand(0.75, 0.9); spinDir = 1; depth = 1;
-    } else if (approach) { pace = Math.max(pace, 0.75); tx = (Math.random() < 0.5 ? weakSide : away) * edge * 0.85; spinDir = 1; depth = 1; }
+    }
     // At the net with a ball out of the air: finish the point (T.finish)
     // instead of keeping it in play. Firm and right out wide: that beats
     // anyone off the middle, and drags someone in the middle wide enough for
@@ -1571,7 +1571,8 @@
     }
     c.shotN++;
     c.lastTx = tx;
-    if (approach) c.netSpot = true;   // where to, once the shot is struck: see netCover
+    // (pros follow about a third of their drop shots from the back in: T.dropIn)
+    if (approach || (dropped && Math.random() < T.dropIn)) c.netSpot = true;   // where to, once the shot is struck: see netCover
     return input;
   }
 
@@ -1617,12 +1618,42 @@
       pace = Math.max(0.2, pace - 0.1);
     }
     if (!input) input = { aim: 0, pace, over: 0, spinDir, curve };
-    if (first && Math.random() < T.serveVolley) c.netSpot = true;
+    // Serve and volley, shaped like the pros' (Match Charting, men 2015 on):
+    // they follow 5.9% of first serves in, most often the wide one, and 2.5%
+    // of seconds. T.serveVolley is his rate on first serves.
+    const sv = Math.abs(target) > COURT.SW / 2 ? (first ? 1.42 : 0.58) : (first ? 0.63 : 0.35);
+    if (Math.random() < T.serveVolley * sv) c.netSpot = true;
     // Timing on the toss, so some serves miss: a big first serve is mistimed
     // more often than a careful second one.
     const W = windowFor(c, 'fh');
     input.err = (Math.random() + Math.random() - 1) * W * (first ? 2.6 * pace : 1.1);
     return input;
+  }
+
+  // How likely (per shot) a CPU is to come in behind this one, from where
+  // pros do (Match Charting Project, men 2015 on, 2.2 million baseline
+  // shots: 4.9% of them are approaches). Each factor is how much likelier
+  // than average they come in, and T.approach is his own average:
+  // - the ball they sent him: short (inside the service line) 2.5, mid 0.9,
+  //   deep (back half of the backcourt) 0.25; a slice 3.4, else 0.7
+  // - they hit it from wide and it comes to the middle 1.7; from wide to a
+  //   side 0.55; from the middle to the middle 0.65, or to a side 0.15
+  // - his forehand 1.35, backhand 0.55
+  // - the reply to his own first serve 3, his second 0.95, later 0.65
+  // - a return: first serve 0.03, second 0.25 (nothing else counted)
+  // A baseliner (T.approachMin) only comes in when it all adds up to that much.
+  function approachChance(g, c, T) {
+    const land = g.predLand, ls = g.lastShot, b = g.ball;
+    if (!land || !ls) return 0;
+    // a return: pros come in behind 0.13% of first-serve returns, 1.2% of seconds
+    if (g.shots === 1) return T.approachMin ? 0 : Math.min(0.8, T.approach * (g.match.firstServe ? 0.03 : 0.25) * g.cpuSmart);
+    const deep = Math.abs(land.y), mid = Math.abs(land.x) < MIDDLE, wide = Math.abs(ls.x) >= MIDDLE;
+    const f = (deep < COURT.SL ? 2.5 : deep < BACK_HALF ? 0.9 : 0.25) * (b.spin < 0 ? 3.4 : 0.7) *
+      (wide ? (mid ? 1.7 : 0.55) : (mid ? 0.65 : 0.15)) *
+      ((b.pos.x - c.x) * c.fwd >= 0 ? 1.35 : 0.55) *
+      (g.shots === 2 && g.server === c.side ? (g.match.firstServe ? 3 : 0.95) : 0.65);
+    // (a weaker CPU picks its moments worse, so it comes in less: cpuSmart)
+    return f < (T.approachMin || 0) ? 0 : Math.min(0.8, T.approach * f * g.cpuSmart);
   }
 
   // How easy the ball at the CPU's racket is to hit, 0..1: 1 is a slow ball
