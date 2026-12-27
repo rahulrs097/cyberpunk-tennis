@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.12.3";
+  CT.VERSION = "1.12.4";
   CT.NEWS = [
+    {
+      "v": "1.12.4",
+      "date": "2026-12-27",
+      "notes": [
+        "A jumping shot gives you as much time to get the timing right as a normal shot. Its extra pace is still what makes it riskier."
+      ]
+    },
     {
       "v": "1.12.3",
       "date": "2026-12-26",

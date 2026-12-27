@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.12.4 - 2026-12-27
+
+- A jumping shot gives you as much time to get the timing right as a normal shot. Its extra pace is still what makes it riskier.
+
 ## 1.12.3 - 2026-12-26
 
 - A jumping shot keeps its full power however tired you are.

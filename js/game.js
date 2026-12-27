@@ -19,7 +19,7 @@
   const JUMP_SLOW = 21;         // the ball arriving no faster than this (m/s)
   const JUMP_PACE = 0.8;        // the swipe's pace from which it's a jump
   const JUMP_RUN = 0.3;         // share of top speed they may still be moving at
-  const JUMP_WINDOW = 0.75;     // share of the usual timing window it leaves
+  const JUMP_WINDOW = 1;        // share of the usual timing window it leaves (the same: its extra pace is what makes it harder)
   const JUMP_SPEED = 1.3, JUMP_MARGIN = 0.6;   // vs a normal drive: pace, and share of its margin inside the baseline
   const JUMP_COST = 3;          // stamina, on top of a power shot's
   const JUMP_AIR = 0.3, JUMP_RECOVER = 0.3;    // seconds in the air after contact, then landing and recovering
