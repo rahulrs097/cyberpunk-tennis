@@ -23,10 +23,18 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.12.6 - 2026-12-27
+
+- Automove recovers to where real players stand after a shot.
+- Returners stand further in for second serves that have been coming in slower.
+- The CPU comes to the net when real players do: off short balls and slices, after a first serve, and behind some drop shots. The Octopus now comes in too, but rarely.
+- Players slow to a stop when the ball is going out or the point is over, instead of running back.
+
 ## 1.12.5 - 2026-12-27
 
-- Automove recovers to where real players stand after a shot: a step across from where your opponent will hit, further when you play deep.
-- Against a server whose second serves come in slower, returners stand up to a metre further in for them.
+- Timing is judged by how far the ball is from your racket, not by milliseconds: slow balls are easier to time and fast ones rush you more.
+- Hitting hard now pays off a little more, because it rushes the other player.
+- There's no limit: the faster the serve, the harder it is to get back.
 
 ## 1.12.4 - 2026-12-27
 

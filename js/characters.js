@@ -82,7 +82,7 @@
         pace: [0.55, 0.9], safe: 0.85, slice: 0.12, weakWing: 0.3, openCourt: 0.6,
         approach: 0.45, approachMin: 0, dropIn: 0.35, serveVolley: 0.3, lob: 0.15, fhPref: 0.08, late: 0,
         drop: 0.5, dropFrom: 13, angle: 0.45, pass: 0, feet: 0, read: 0, early: 0.3, serveWide: 0.5, cross: 0.75,
-        patterns: ['heavy', 'heavy', 'mix', 'behind'], attack: 1.4, jumpGo: 0.85, err: 1.33, wall: null, finish: 0.85,
+        patterns: ['heavy', 'heavy', 'mix', 'behind'], attack: 1.4, jumpGo: 0.85, err: 1.24, wall: null, finish: 0.85,
       },
       colors: { main: '#ece6ff', glow: '#ffc23d', dark: '#3a2f63', accent: '#3fd2ff' },
     },
