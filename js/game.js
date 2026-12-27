@@ -100,10 +100,25 @@
   // A smart CPU only follows a ball in when it had this much more time (s) to set up for it.
   const BASELINER_ZONE = 8;     // how close in (m) a CPU that never approaches must be to stay at the net: drawn in by a drop shot, he stays to finish
   const APPROACH_SLACK = 0.3;
+  const MIDDLE = COURT.SW / 3;  // the middle third of the court (m from the centre line), as charters call it
+  const BACK_HALF = (COURT.SL + COURT.HL) / 2;   // where the back half of the backcourt starts (m from the net)
   const NET_COVER = 3.2;        // how far off the net (m) a player at the net stands
   const LOB_COVER = 1.3;        // how much further back (m) a smart CPU stands against someone who lobs it
   const NET_COMMIT = 10.5;      // a player coming in keeps coming from inside this far from the net
-  const BISECT = 0.12;          // how far past the middle a player recovers, as a share of how wide their shot lands
+  const BISECT = 0.12;          // (a CPU) how far past the middle it recovers, as a share of how wide its shot lands
+  // Recovering, an auto-moving player stands on the bisector of the replies
+  // the opponent can make: the line from where they'll meet the ball through
+  // the middle of this court REPLY_D (m) from the net. (Pros on Hawk-Eye
+  // stand on that bisector, within about 0.9 m; this depth fits the spread
+  // of the game's own replies.)
+  const REPLY_D = 9;
+  // Returners stand up to SECOND_IN (m) further in for a second serve, the
+  // more so the slower this server's second serves have been than their
+  // first ones: all the way at SECOND_GAP (km/h) slower, the pros' usual gap
+  // (Hawk-Eye: they meet first serves about 1 m behind the baseline, seconds
+  // on it). Against a server who goes as big on the second, they stay back.
+  const SECOND_IN = 1;
+  const SECOND_GAP = 30;
   const SERVE_READ = 3;         // serves into a box before a CPU returner starts reading where they go
   const CPU_EARLY = 0.5;        // share of the CPU's mistimed shots that are early rather than late
   // Auto-moving players still run at a ball landing this far (m) out, and let it go.
@@ -310,7 +325,7 @@
     const rs = deuce ? 1 : -1;                    // + = server's right
     S.x = S.fwd * rs * 0.7; S.y = -S.fwd * (COURT.HL + 0.3);
     const boxSign = deuce ? Rp.fwd : -Rp.fwd;     // receiver's deuce box is on their right
-    Rp.x = boxSign * Rp.ch.returnX; Rp.y = -Rp.fwd * Rp.ch.returnDepth;
+    Rp.x = boxSign * Rp.ch.returnX; Rp.y = -Rp.fwd * (Rp.ch.returnDepth - (m.firstServe ? 0 : secondIn(g, server)));
     // A thinking CPU stands where this server has been serving to this box:
     // further out against a wide server, nearer the middle against the T.
     if (g.control[recv] === 'cpu') {
@@ -337,7 +352,7 @@
     }
     for (const p of g.players) {
       p.tx = p.x; p.ty = p.y; p.swing = -1; p.pending = null; p.plan = null;
-      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.jumpAt = -1; p.gassedUntil = 0;
+      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.braking = false; p.atNet = false; p.netSpot = null; p.jumpAt = -1; p.gassedUntil = 0;
       p.pattern = null; p.shotN = 0; p.lastTx = 0; p.seenAtNet = false; p.parked = false;
       if (!fresh) p.stamina = Math.min(p.cap, p.stamina + (p.cap - p.stamina) * (changeover ? STAMINA_CHANGEOVER : STAMINA_POINT));
     }
@@ -354,6 +369,12 @@
     g.lineM = null;
     if (!keepClock) g.serveWait = 0;
     emit(g, 'serveReady', { server, first: m.firstServe });
+  }
+
+  // How much further in (m) to stand for this server's second serve.
+  function secondIn(g, server) {
+    const sp = g.scout[server].pace;
+    return sp && sp.fn && sp.sn ? SECOND_IN * clamp((sp.f - sp.s) / SECOND_GAP, 0, 1) : 0;
   }
 
   // A tutorial rep: the player serves, or waits on the baseline for a feed.
@@ -477,6 +498,7 @@
     const p = g.players[side];
     if (g.phase === 'matchOver') return;
     if ((g.phase === 'preServe' || g.phase === 'toss') && g.server === side) return;
+    p.braking = false;
     p.tx = clamp(x, -7.5, 7.5);
     const f = clamp(p.fwd * y, -15.6, -0.7);
     p.ty = p.fwd * f;
@@ -819,6 +841,13 @@
     g.lastHitT = g.time;
     for (const q of g.players) { q.prevRel = null; q.cross = null; q.pending = null; }
     const kmh = Math.round(Math.hypot(b.vel.x, b.vel.y, b.vel.z) * 3.6);
+    // (for the returner's scouting) how hard their first and second serves come, recent ones counting most
+    if (shot.kind === 'serve' && !g.drill) {
+      const sc = g.scout[p.side], k = g.match.firstServe ? 'f' : 's';
+      const sp = sc.pace || (sc.pace = { f: 0, fn: 0, s: 0, sn: 0 });
+      sp[k] = sp[k + 'n'] ? sp[k] + (kmh - sp[k]) * 0.35 : kmh;
+      sp[k + 'n']++;
+    }
     const info = {
       side: p.side, kind: shot.kind, wing: shot.wing, kmh,
       // where the racket met it (for 3D sound)
@@ -1067,7 +1096,7 @@
 
   function cpuRecover(g, c) {
     const opp = g.players[1 - c.side];
-    c.plan = null;
+    c.plan = null; c.braking = false;
     const cpu = g.control[c.side] === 'cpu';
     if (c.netSpot && !cpu) {
       // a spot the player tapped: keep heading there
@@ -1081,7 +1110,7 @@
     // Lobbed back past COMMIT, it settles at the baseline instead.
     const fromNet = -c.fwd * c.y;
     // (a baseliner drawn in by a short ball stays: turning back halfway got him passed)
-    const zone = cpu && !c.ch.tactics.approach ? BASELINER_ZONE : NET_ZONE;
+    const zone = cpu && (!c.ch.tactics.approach || c.ch.tactics.approachMin) ? BASELINER_ZONE : NET_ZONE;
     if (c.netSpot || fromNet < zone || (c.atNet && fromNet < NET_COMMIT)) {
       c.netSpot = null;
       c.atNet = true;
@@ -1092,13 +1121,35 @@
     c.atNet = false;
     const cover = g.control[c.side] === 'cpu' ? g.cpuCover : 0.15;
     // After its own shot it covers the replies from where that shot is
-    // sending the opponent: a step to the far side of the middle from where
-    // the ball will land, which splits the line and the cross-court angle.
+    // sending the opponent. Automove stands on their bisector (REPLY_D); a
+    // CPU takes a step to the far side of the middle from where the ball
+    // will land (on the bisector, it loses more points).
     // Otherwise it shades towards where the opponent is standing.
     const b = g.ball, land = g.predLand;
     const mine = b.active && b.lastHitter === c.side && b.bounces === 0 && land && c.fwd * land.y > 0;
-    c.tx = mine ? clamp(-land.x * BISECT, -1, 1) : clamp(opp.x * cover, -2.2, 2.2);
     c.ty = -c.fwd * c.ch.home;
+    c.tx = !mine ? clamp(opp.x * cover, -2.2, 2.2)
+      : cpu ? clamp(-land.x * BISECT, -1, 1)
+      : bisector(b, land, opp, c.ch.home);
+  }
+
+  // Where on the bisector of the opponent's replies to stand, `depth` (m)
+  // from the net, for ball b (just hit) bouncing at land: it's met where its
+  // line carries on to the opponent's depth.
+  function bisector(b, land, opp, depth) {
+    const t = (opp.y - b.pos.y) / (land.y - b.pos.y || 1e-6);
+    const hx = clamp(b.pos.x + (land.x - b.pos.x) * t, -COURT.DW - 1, COURT.DW + 1);
+    const hy = Math.max(Math.abs(opp.y), 4);
+    return clamp(-hx * (depth - REPLY_D) / (hy + REPLY_D), -2, 2);
+  }
+
+  // Pulling up: a player who sees the ball won't come back (it's going out,
+  // or the point is over) slows to a stop where they are, rather than
+  // turning round and running back to their spot (updatePlayers).
+  function pullUp(p) {
+    p.braking = p.v > 0.05;
+    p.plan = null;
+    if (!p.braking) { p.tx = p.x; p.ty = p.y; }
   }
 
   // A ball headed for the tape: the auto-moving players (CPU, and the human
@@ -1180,6 +1231,7 @@
   }
 
   function cpuPlan(g, c) {
+    c.braking = false;
     const b = CT.cloneBall(g.ball);
     const ch = c.ch, fwd = c.fwd, R = fwd;   // R: +x is the CPU's right when fwd = 1
     const speed = moveSpeed(c);
@@ -1199,7 +1251,7 @@
           const onMySide = fwd * b.pos.y < 0;
           const good = g.ball.isServe ? CT.inServiceBox(b.pos.x, b.pos.y, g.serveBox) : CT.inSingles(b.pos.x, b.pos.y);
           if (!onMySide || (!good && outBy(b.pos.x, b.pos.y, g.ball.isServe && g.serveBox) > CHASE_OUT)) {
-            cpuRecover(g, c); c.leaving = true; return;
+            pullUp(c); c.leaving = true; return;
           }
           // just out: it looks playable for a while, so run at it, then let it go
           if (!good) letGo = true;
@@ -1390,7 +1442,7 @@
     const netRate = sc.points > 4 ? sc.net / sc.points : 0;
     // a rally that drags on: it stops waiting for a miss and goes after it
     const drag = clamp((c.shotN - PATIENCE) / PATIENCE, 0, 1) * smart;
-    let tx, lob = false, depth = g.cpuDepth, touch = false, pass = false, feet = false;
+    let tx, lob = false, depth = g.cpuDepth, touch = false, pass = false, feet = false, dropped = false;
     if (oppAtNet) {
       // they're at the net: lob over them or pass them
       if (Math.random() < T.lob * (1 + 2 * smart * netRate)) { lob = true; tx = rand(-1.5, 1.5); }
@@ -1419,7 +1471,7 @@
       } else { tx = away * edge * rand(0.75, 1); pace = Math.max(pace, 0.7); }
     } else if (oppDeep && fromNet < T.dropFrom && dropRoom > fromNet + DROP_EDGE * smart && slack > 0.3 && b.pos.z > 0.6 && Math.random() < T.drop * (0.4 + smart) + 0.12 * drag) {
       // they're camped deep and this ball is close enough in: drop it short
-      touch = true; depth = 0.12; pace = 0.15; spinDir = -1; tx = away * rand(0.5, 2);
+      touch = dropped = true; depth = 0.12; pace = 0.15; spinDir = -1; tx = away * rand(0.5, 2);
     } else if (Math.abs(c.x) > 2.2 && slack > 0.25 && b.pos.z > 0.5 && Math.random() < T.angle * (0.4 + smart)) {
       // pulled wide: answer with a short cross-court angle
       touch = true; depth = 0.55; tx = -Math.sign(c.x) * edge;
@@ -1496,18 +1548,16 @@
     const float = T.wall && slack < FLOAT_SLACK && !lob && !touch && !pass && !oppAtNet && b.pos.z < c.ch.overheadZ;
     const best = clamp((smart - 0.55) / 0.45, 0, 1);       // above Club he digs them out better: steadier, and fewer sit up short
     if (float) { pace = Math.min(pace, 0.25); depth = Math.random() < lerp(T.wallShort[0], T.wallShort[1], best) ? 0.45 : 0.9; if (depth < 0.5) tx *= 0.4; }
-    // A short ball with time to spare: hit an approach and follow it in.
-    let approach = !jump && !lob && !touch && !pass && T.approach > 0 && fromNet < 11 && slack > 0.15 + APPROACH_SLACK * smart && b.pos.z > 0.6 &&
-      Math.random() < T.approach;
-    // Or sneak in from further back, when they're pinned deep or stretched
-    // and too busy with the ball to see it coming.
-    const oppFrom = -opp.fwd * opp.y;
-    const sneak = !jump && !approach && !lob && !touch && !pass && !oppAtNet && T.sneak > 0 && c.shotN > 0 && fromNet < 13.5 && slack > 0.2 && b.pos.z > 0.6 &&
-      (oppFrom > 13.5 || Math.abs(opp.x) > 2) && Math.random() < T.sneak;
+    // When to come in follows the pros (approachChance): mostly off a short
+    // ball, a slice, or the reply to a first serve, and when the ball comes
+    // to the middle after he has pulled them wide. Only with time to set up.
+    let approach = false;
+    const sneak = !jump && !lob && !touch && !pass && !oppAtNet && T.approach > 0 && fromNet < 13.5 && b.pos.z > 0.6 &&
+      slack > 0.15 + APPROACH_SLACK * smart && Math.random() < approachChance(g, c, T);
     if (sneak) {
       approach = true;
       pace = Math.max(pace, 0.75 * g.cpuPace); tx = (Math.abs(opp.x) > 2 ? away : weakSide) * edge * rand(0.75, 0.9); spinDir = 1; depth = 1;
-    } else if (approach) { pace = Math.max(pace, 0.75); tx = (Math.random() < 0.5 ? weakSide : away) * edge * 0.85; spinDir = 1; depth = 1; }
+    }
     // At the net with a ball out of the air: finish the point (T.finish)
     // instead of keeping it in play. Firm and right out wide: that beats
     // anyone off the middle, and drags someone in the middle wide enough for
@@ -1560,7 +1610,8 @@
     }
     c.shotN++;
     c.lastTx = tx;
-    if (approach) c.netSpot = true;   // where to, once the shot is struck: see netCover
+    // (pros follow about a third of their drop shots from the back in: T.dropIn)
+    if (approach || (dropped && Math.random() < T.dropIn)) c.netSpot = true;   // where to, once the shot is struck: see netCover
     return input;
   }
 
@@ -1606,12 +1657,42 @@
       pace = Math.max(0.2, pace - 0.1);
     }
     if (!input) input = { aim: 0, pace, over: 0, spinDir, curve };
-    if (first && Math.random() < T.serveVolley) c.netSpot = true;
+    // Serve and volley, shaped like the pros' (Match Charting, men 2015 on):
+    // they follow 5.9% of first serves in, most often the wide one, and 2.5%
+    // of seconds. T.serveVolley is his rate on first serves.
+    const sv = Math.abs(target) > COURT.SW / 2 ? (first ? 1.42 : 0.58) : (first ? 0.63 : 0.35);
+    if (Math.random() < T.serveVolley * sv) c.netSpot = true;
     // Timing on the toss, so some serves miss: a big first serve is mistimed
     // more often than a careful second one.
     const W = windowFor(c, 'fh');
     input.err = (Math.random() + Math.random() - 1) * W * (first ? 2.6 * pace : 1.1);
     return input;
+  }
+
+  // How likely (per shot) a CPU is to come in behind this one, from where
+  // pros do (Match Charting Project, men 2015 on, 2.2 million baseline
+  // shots: 4.9% of them are approaches). Each factor is how much likelier
+  // than average they come in, and T.approach is his own average:
+  // - the ball they sent him: short (inside the service line) 2.5, mid 0.9,
+  //   deep (back half of the backcourt) 0.25; a slice 3.4, else 0.7
+  // - they hit it from wide and it comes to the middle 1.7; from wide to a
+  //   side 0.55; from the middle to the middle 0.65, or to a side 0.15
+  // - his forehand 1.35, backhand 0.55
+  // - the reply to his own first serve 3, his second 0.95, later 0.65
+  // - a return: first serve 0.03, second 0.25 (nothing else counted)
+  // A baseliner (T.approachMin) only comes in when it all adds up to that much.
+  function approachChance(g, c, T) {
+    const land = g.predLand, ls = g.lastShot, b = g.ball;
+    if (!land || !ls) return 0;
+    // a return: pros come in behind 0.13% of first-serve returns, 1.2% of seconds
+    if (g.shots === 1) return T.approachMin ? 0 : Math.min(0.8, T.approach * (g.match.firstServe ? 0.03 : 0.25) * g.cpuSmart);
+    const deep = Math.abs(land.y), mid = Math.abs(land.x) < MIDDLE, wide = Math.abs(ls.x) >= MIDDLE;
+    const f = (deep < COURT.SL ? 2.5 : deep < BACK_HALF ? 0.9 : 0.25) * (b.spin < 0 ? 3.4 : 0.7) *
+      (wide ? (mid ? 1.7 : 0.55) : (mid ? 0.65 : 0.15)) *
+      ((b.pos.x - c.x) * c.fwd >= 0 ? 1.35 : 0.55) *
+      (g.shots === 2 && g.server === c.side ? (g.match.firstServe ? 3 : 0.95) : 0.65);
+    // (a weaker CPU picks its moments worse, so it comes in less: cpuSmart)
+    return f < (T.approachMin || 0) ? 0 : Math.min(0.8, T.approach * f * g.cpuSmart);
   }
 
   // How easy the ball at the CPU's racket is to hit, 0..1: 1 is a slow ball
@@ -1702,7 +1783,7 @@
     const res = CT.awardPoint(g.match, w);
     g.phase = 'pointOver';
     g.phaseWall = 0;
-    for (const p of g.players) p.pending = null;
+    for (const p of g.players) { p.pending = null; pullUp(p); }
     emit(g, 'point', { winner: w, text, detail, result: res, server: g.server, shots: g.shots, tiebreak, games: g.match.games.slice(), points: g.match.points.slice(),
       format: CT.matchFormat(g.match), setLog: (g.match.setLog || []).map((x) => x.slice()),
       matchPoint, lineM: g.lineM, parked: g.players.map((p) => !!p.parked), run: g.players.map((p) => p.run) });
@@ -1803,6 +1884,17 @@
         const step = p.v * dt;
         p.x += p.dirX * step; p.y += p.dirY * step;
         p.moving = p.v > 0.05;
+        continue;
+      }
+      if (p.braking) {
+        // pulling up: slowing on the line they were running, to a stop
+        p.v = Math.max(0, p.v - ACCEL * dt);
+        const step = p.v * dt;
+        p.x += p.dirX * step; p.y += p.dirY * step;
+        p.tx = p.x; p.ty = p.y;
+        p.moving = p.v > 0.05;
+        if (!p.moving) { p.braking = false; p.v = 0; }
+        if (g.phase === 'rally') { p.run += step; p.stamina = Math.max(0, p.stamina - step * p.ch.drain); }
         continue;
       }
       if (d > 0.02 && g.time >= p.reactUntil) {
@@ -1948,9 +2040,9 @@
       fault(g, 'Serve clock');
     }
     if (g.phase === 'fault' && g.phaseWall > 1.1) {
-      const m = g.match;
+      // (second serve: the returner may step in for it, see secondIn)
+      g.match.firstServe = false;
       startPoint(g, true);
-      m.firstServe = false;
     }
     if (g.phase === 'feed' && g.phaseWall > 0.9) feedBall(g);
     if (g.drill && g.server === 1 && g.phase === 'preServe' && g.phaseWall > 1.1) requestToss(g, 1);
