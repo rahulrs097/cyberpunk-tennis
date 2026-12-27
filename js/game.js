@@ -92,7 +92,13 @@
   const NET_COVER = 3.2;        // how far off the net (m) a player at the net stands
   const LOB_COVER = 1.3;        // how much further back (m) a smart CPU stands against someone who lobs it
   const NET_COMMIT = 10.5;      // a player coming in keeps coming from inside this far from the net
-  const BISECT = 0.12;          // how far past the middle a player recovers, as a share of how wide their shot lands
+  const BISECT = 0.12;          // (a CPU) how far past the middle it recovers, as a share of how wide its shot lands
+  // Recovering, an auto-moving player stands on the bisector of the replies
+  // the opponent can make: the line from where they'll meet the ball through
+  // the middle of this court REPLY_D (m) from the net. (Pros on Hawk-Eye
+  // stand on that bisector, within about 0.9 m; this depth fits the spread
+  // of the game's own replies.)
+  const REPLY_D = 9;
   const SERVE_READ = 3;         // serves into a box before a CPU returner starts reading where they go
   const CPU_EARLY = 0.5;        // share of the CPU's mistimed shots that are early rather than late
   // Auto-moving players still run at a ball landing this far (m) out, and let it go.
@@ -1064,13 +1070,26 @@
     c.atNet = false;
     const cover = g.control[c.side] === 'cpu' ? g.cpuCover : 0.15;
     // After its own shot it covers the replies from where that shot is
-    // sending the opponent: a step to the far side of the middle from where
-    // the ball will land, which splits the line and the cross-court angle.
+    // sending the opponent. Automove stands on their bisector (REPLY_D); a
+    // CPU takes a step to the far side of the middle from where the ball
+    // will land (on the bisector, it loses more points).
     // Otherwise it shades towards where the opponent is standing.
     const b = g.ball, land = g.predLand;
     const mine = b.active && b.lastHitter === c.side && b.bounces === 0 && land && c.fwd * land.y > 0;
-    c.tx = mine ? clamp(-land.x * BISECT, -1, 1) : clamp(opp.x * cover, -2.2, 2.2);
     c.ty = -c.fwd * c.ch.home;
+    c.tx = !mine ? clamp(opp.x * cover, -2.2, 2.2)
+      : cpu ? clamp(-land.x * BISECT, -1, 1)
+      : bisector(b, land, opp, c.ch.home);
+  }
+
+  // Where on the bisector of the opponent's replies to stand, `depth` (m)
+  // from the net, for ball b (just hit) bouncing at land: it's met where its
+  // line carries on to the opponent's depth.
+  function bisector(b, land, opp, depth) {
+    const t = (opp.y - b.pos.y) / (land.y - b.pos.y || 1e-6);
+    const hx = clamp(b.pos.x + (land.x - b.pos.x) * t, -COURT.DW - 1, COURT.DW + 1);
+    const hy = Math.max(Math.abs(opp.y), 4);
+    return clamp(-hx * (depth - REPLY_D) / (hy + REPLY_D), -2, 2);
   }
 
   // A ball headed for the tape: the auto-moving players (CPU, and the human

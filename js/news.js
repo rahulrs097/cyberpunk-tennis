@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.12.4";
+  CT.VERSION = "1.12.5";
   CT.NEWS = [
+    {
+      "v": "1.12.5",
+      "date": "2026-12-27",
+      "notes": [
+        "Automove recovers to where real players stand after a shot: a step across from where your opponent will hit, further when you play deep."
+      ]
+    },
     {
       "v": "1.12.4",
       "date": "2026-12-27",

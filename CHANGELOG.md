@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.12.5 - 2026-12-27
+
+- Automove recovers to where real players stand after a shot: a step across from where your opponent will hit, further when you play deep.
+
 ## 1.12.4 - 2026-12-27
 
 - Jumping shots are easier to land than a power shot off the same ball: they have the normal timing window, and a mistimed one goes less far off, since you swing down through the ball as in a smash.
