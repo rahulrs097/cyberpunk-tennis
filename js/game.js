@@ -42,6 +42,13 @@
   const MISS_DRIFT = 0.5;       // share of a serve's or a lob's sideways drift
   const MISS_PACE = 0.2;        // share of their loss of pace
   const OUTER = 2.5;            // a swipe more than this many windows off whiffs
+  // Mistiming is judged by how far the ball is from where it should be met,
+  // not by the time: the same 50 ms off is a short way from a slow ball and
+  // a long way from a fast one. So a rally ball's window is its character's
+  // window (set for a ball at SPEED_REF) times SPEED_REF over the ball's
+  // speed, kept within SPEED_WIN. (Not the serve: its toss is timed to the top.)
+  const SPEED_REF = 12;         // m/s at contact: a typical rally ball, which keeps the window it had before
+  const SPEED_WIN = [0.6, 2];   // the least and most of the window a fast and a slow ball leave
   const GUESS_LEAD = 0.4;       // how long before the opponent hits a Pro CPU sets off on a guess (s)
   const GUESS_STEP = 1.6;       // and how far it leans that way (m)
   // Philosopher's drop volley (ch.dropVolley): a short backspin swipe (depth
@@ -480,14 +487,24 @@
   function windowFor(p, wing) {
     return p.ch.window[wing] * (0.55 + 0.45 * staminaF(p));
   }
+  // The share of the window a ball going at `v` m/s leaves (see SPEED_REF).
+  function speedWindow(v) {
+    return Number.isFinite(v) ? clamp(SPEED_REF / Math.max(v, 0.1), SPEED_WIN[0], SPEED_WIN[1]) : 1;
+  }
+  // (along the ground: how fast it rises or drops through the hitting zone
+  // already tilts a mistimed shot, see computeShot)
+  function ballSpeed(b) {
+    return b ? Math.hypot(b.vel.x, b.vel.y) : NaN;
+  }
 
   // How much earlier than the finger lifted a swipe's timing counts from.
   function swingLead(input) {
     return input && input.lob && Number.isFinite(input.lead) ? clamp(input.lead, 0, LOB_LEAD) : 0;
   }
-  // The widest timing window p has for this swipe (more for a lob).
-  function outerWindow(p, input) {
-    return OUTER * Math.max(windowFor(p, 'fh'), windowFor(p, 'bh')) * (input && input.lob ? LOB_EASE : 1);
+  // The widest timing window p has for this swipe (more for a lob), for a
+  // ball going at `v` m/s where it's met (unknown: as for a typical one).
+  function outerWindow(p, input, v) {
+    return OUTER * Math.max(windowFor(p, 'fh'), windowFor(p, 'bh')) * (input && input.lob ? LOB_EASE : 1) * speedWindow(v);
   }
 
   function canReach(g, p) {
@@ -530,7 +547,7 @@
       const rel = p.fwd * b.pos.y - plane;
       if (prev > 0 && rel <= 0) {
         if (g.ball.isServe && bounces === 0) return null;
-        return { t, x: b.pos.x, y: b.pos.y, z: b.pos.z, bounced: bounces > 0 };
+        return { t, x: b.pos.x, y: b.pos.y, z: b.pos.z, v: ballSpeed(b), bounced: bounces > 0 };
       }
       prev = rel;
     }
@@ -586,7 +603,8 @@
     const easeLob = isLob && (!!g.drill || -opp.fwd * opp.y < NET_ZONE);
     // (low, 0..1: a shoelace volley, which leaves less time to get it right)
     const low = kind === 'volley' ? comingIn(p) * clamp((0.8 - pos.z) / 0.4, 0, 1) : 0;
-    const W = windowFor(p, wing) * (easeLob ? LOB_EASE : 1) * lerp(1, LOW_WINDOW, low) * (kind === 'jump' ? JUMP_WINDOW : 1);
+    const W = windowFor(p, wing) * (easeLob ? LOB_EASE : 1) * lerp(1, LOW_WINDOW, low) * (kind === 'jump' ? JUMP_WINDOW : 1) *
+      (isServe ? 1 : speedWindow(ballSpeed(b)));
     // Where you are matters as well as when you swing: a ball jammed into
     // your body, one at full stretch, or one hit on the run is harder to
     // strike cleanly, so it counts as extra mistiming.
@@ -899,23 +917,27 @@
       return;
     }
     if (!swingable(g, p)) return;
-    const Wout = outerWindow(p, input), lead = swingLead(input) * g.timeScale;
+    const lead = swingLead(input) * g.timeScale;
+    // (the ball as it reaches them, or as it will: how fast it is there sets the window)
+    const crossed = p.cross && p.cross.t >= g.lastHitT;
+    const ahead = crossed ? null : predictCross(g, p, 3);
+    const Wout = outerWindow(p, input, crossed ? ballSpeed(p.cross.ball) : ahead && ahead.v);
     if (given) {
       errOverride -= lead;
       if (errOverride > Wout) { swingMiss(g, p, 'Too late', p.cross); return; }
-      if (errOverride < -Wout) { swingMiss(g, p, 'Too early', predictCross(g, p, 3)); return; }
+      if (errOverride < -Wout) { swingMiss(g, p, 'Too early', ahead); return; }
       // the ball may already have reached them here while the swipe was in flight
       if (p.cross && p.cross.t >= g.lastHitT) hitAsSeen(g, p, input, errOverride);
       else p.pending = { t: g.time, input, err: errOverride };
       return;
     }
-    if (p.cross && p.cross.t >= g.lastHitT) {
+    if (crossed) {
       const err = g.time - p.cross.t - lead;
       if (err <= Wout) { tryHit(g, p, input, err, p.cross); return; }
       swingMiss(g, p, 'Too late', p.cross);
       return;
     }
-    const c = predictCross(g, p, 3);
+    const c = ahead;
     if (!c) { emit(g, 'whiff', { side, reason: 'Nothing to hit' }); return; }
     if (c.t + lead > Wout) { swingMiss(g, p, 'Too early', c); return; }
     // (timed from `lead` before now, so the lateness worked out at contact counts from then)
@@ -988,7 +1010,9 @@
       return;
     }
     if (!swingable(g, p)) return;
-    const Wout = outerWindow(p, input);
+    const crossed = p.cross && p.cross.t >= g.lastHitT;
+    const ahead = crossed ? null : predictCross(g, p, 3);
+    const Wout = outerWindow(p, input, crossed ? ballSpeed(p.cross.ball) : ahead && ahead.v);
     err -= swingLead(input) * g.timeScale;
     if (Math.abs(err) > Wout) return;
     if (p.cross && p.cross.t >= g.lastHitT) predictHit(g, p, input, err);
@@ -1620,7 +1644,10 @@
     // net, so without this hitting every ball hard would beat every level.
     const fast = clamp((v - 16) / 8, 0, 1);
     const err = g.cpuErrFast ? g.cpuErr + (g.cpuErrFast - g.cpuErr) * fast : g.cpuErr;
-    return n * err * c.ch.tactics.err * windowFor(c, wing);
+    // All of this is how far off the ball it is, in windows, so it's given in
+    // seconds for the ball's speed (see SPEED_REF): the CPU already misses
+    // more against pace and less on an easy ball.
+    return n * err * c.ch.tactics.err * windowFor(c, wing) * speedWindow(ballSpeed(g.ball));
   }
 
   // Hit the CPU's chosen shot. A mistimed shot that would miss doesn't
@@ -1744,7 +1771,7 @@
     // give their swipe time to arrive before calling it.
     const rp = g.players[r];
     if (g.control[r] === 'remote' && rp.cross && rp.cross.t >= g.lastHitT) {
-      const Wout = OUTER * Math.max(windowFor(rp, 'fh'), windowFor(rp, 'bh'));
+      const Wout = outerWindow(rp, null, ballSpeed(rp.cross.ball));
       const until = rp.cross.t + Wout + LAG_ALLOW * g.timeScale;
       if (g.time < until) { g.held = { w: h, text: b.isServe ? 'Ace' : 'Winner', until }; return; }
     }
@@ -1945,7 +1972,7 @@
     if (online && g.phase === 'rally' && wallDt > 0) {
       const rp = g.players.find((p) => g.control[p.side] === 'remote' && incomingTo(g, p) && p.cross && p.cross.ball && p.cross.t >= g.lastHitT);
       const c = rp && rp.cross;
-      const Wout = rp && OUTER * Math.max(windowFor(rp, 'fh'), windowFor(rp, 'bh'));
+      const Wout = rp && outerWindow(rp, null, ballSpeed(rp.cross.ball));
       if (c && g.time < c.t + Wout + LAG_ALLOW * g.timeScale &&
         Math.abs(c.x - c.px) <= rp.ch.reach + 0.5 && c.z <= rp.ch.maxZ) {
         if (!v.hold || v.hold.t !== c.t) v.hold = { t: c.t, ball: CT.cloneBall(c.ball), acc: (g.time - c.t) * VIEW_SLOW };
@@ -2114,7 +2141,7 @@
     hit: (d) => (isSide(d.side) ? Object.assign({
       side: d.side, kind: oneOf(d.kind, ['serve', 'overhead', 'powerVolley', 'volley', 'power', 'jump'], 'ground'), wing: oneOf(d.wing, ['bh'], 'fh'),
       kmh: num(d.kmh, 0, 400) || 0, spin: oneOf(d.spin, ['Lob', 'Topspin', 'Slice'], 'Flat'), curve: oneOf(d.curve, ['curls right', 'curls left'], ''),
-      errMs: num(d.errMs, -1000, 1000) || 0, note: oneOf(d.note, ['Jammed', 'Stretched', 'On the run', 'At your feet'], ''),
+      errMs: num(d.errMs, -2000, 2000) || 0, note: oneOf(d.note, ['Jammed', 'Stretched', 'On the run', 'At your feet'], ''),
       perfect: d.perfect === true, overhit: d.overhit === true, stretched: d.stretched === true, wide: d.wide === true, gassed: d.gassed === true, vsNet: d.vsNet === true, unreachable: d.unreachable === true,
     }, solid(d)) : null),
     point: (d) => (isSide(d.winner) ? {

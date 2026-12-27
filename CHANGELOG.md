@@ -23,6 +23,11 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.12.5 - 2026-12-27
+
+- Timing is judged by how far the ball is from your racket, not by milliseconds: slow balls are easier to time and fast ones rush you more.
+- Hitting hard now pays off a little more, because it rushes the other player.
+
 ## 1.12.4 - 2026-12-27
 
 - Jumping shots are easier to land than a power shot off the same ball: they have the normal timing window, and a mistimed one goes less far off, since you swing down through the ball as in a smash.

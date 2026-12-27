@@ -2,8 +2,16 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.12.4";
+  CT.VERSION = "1.12.5";
   CT.NEWS = [
+    {
+      "v": "1.12.5",
+      "date": "2026-12-27",
+      "notes": [
+        "Timing is judged by how far the ball is from your racket, not by milliseconds: slow balls are easier to time and fast ones rush you more.",
+        "Hitting hard now pays off a little more, because it rushes the other player."
+      ]
+    },
     {
       "v": "1.12.4",
       "date": "2026-12-27",
