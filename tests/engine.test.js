@@ -222,7 +222,7 @@ function atContact(CT, ch, x, y, z) {
   const p = g.players[0];
   g.phase = 'rally';
   p.x = x - 0.8; p.y = y - 0.35; p.moving = false;
-  g.ball = Object.assign(CT.makeBall(), { pos: { x, y, z }, vel: { x: 0, y: -15, z: -1 }, active: true, inFlight: true, bounces: 1, lastHitter: 1 });
+  g.ball = Object.assign(CT.makeBall(), { pos: { x, y, z }, vel: { x: 0, y: -12, z: -1 }, active: true, inFlight: true, bounces: 1, lastHitter: 1 });   // (12 m/s along the ground: a typical rally ball, so the windows are as set)
   return { g, p };
 }
 
@@ -539,6 +539,21 @@ test("Octopus's flat swing loses less height to mistiming than Philosopher's", (
     return Math.abs(mistimed(CT, e, one).up[0] - mistimed(CT, 0, one).up[0]);
   };
   for (const e of [-1.2, 1.2]) assert.ok(tilt('octopus', e) < tilt('philosopher', e) * 0.85, `${tilt('octopus', e)} v ${tilt('philosopher', e)}`);
+});
+
+test('the same mistiming costs more against a fast ball than a slow one', () => {
+  const CT = loadEngine();
+  // (how far the shot tilts, 60 ms late, against a ball going `v` m/s along the ground)
+  const tilt = (v) => {
+    const up = (err) => {
+      const { g, p } = atContact(CT, 'philosopher', 0, -12.5, 1);
+      g.ball.vel.y = -v;
+      const shot = CT._computeShot(g, p, { aim: 0, landX: 0, pace: 1, spinDir: 1, curve: 0, depth: 1 }, err);
+      return Math.atan2(shot.vel.z, Math.hypot(shot.vel.x, shot.vel.y));
+    };
+    return up(0) - up(0.06);
+  };
+  assert.ok(tilt(20) > tilt(12) * 1.5 && tilt(12) > tilt(7) * 1.5, [tilt(7), tilt(12), tilt(20)].join(' '));
 });
 
 test('a falling ball makes mistiming worse and a rising one milder', () => {
