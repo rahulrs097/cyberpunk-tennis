@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.12.4 - 2026-12-27
+
+- Jumping shots are easier to land than a power shot off the same ball: they have the normal timing window, and a mistimed one goes less far off, since you swing down through the ball as in a smash.
+
 ## 1.12.3 - 2026-12-26
 
 - A jumping shot keeps its full power however tired you are.

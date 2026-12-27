@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.12.3";
+  CT.VERSION = "1.12.4";
   CT.NEWS = [
+    {
+      "v": "1.12.4",
+      "date": "2026-12-27",
+      "notes": [
+        "Jumping shots are easier to land than a power shot off the same ball: they have the normal timing window, and a mistimed one goes less far off, since you swing down through the ball as in a smash."
+      ]
+    },
     {
       "v": "1.12.3",
       "date": "2026-12-26",
