@@ -26,6 +26,7 @@ makes a GitHub release from the same notes.
 ## 1.12.5 - 2026-12-27
 
 - Automove recovers to where real players stand after a shot: a step across from where your opponent will hit, further when you play deep.
+- Against a server whose second serves come in slower, returners stand up to a metre further in for them.
 
 ## 1.12.4 - 2026-12-27
 

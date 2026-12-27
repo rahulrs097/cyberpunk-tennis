@@ -99,6 +99,13 @@
   // stand on that bisector, within about 0.9 m; this depth fits the spread
   // of the game's own replies.)
   const REPLY_D = 9;
+  // Returners stand up to SECOND_IN (m) further in for a second serve, the
+  // more so the slower this server's second serves have been than their
+  // first ones: all the way at SECOND_GAP (km/h) slower, the pros' usual gap
+  // (Hawk-Eye: they meet first serves about 1 m behind the baseline, seconds
+  // on it). Against a server who goes as big on the second, they stay back.
+  const SECOND_IN = 1;
+  const SECOND_GAP = 30;
   const SERVE_READ = 3;         // serves into a box before a CPU returner starts reading where they go
   const CPU_EARLY = 0.5;        // share of the CPU's mistimed shots that are early rather than late
   // Auto-moving players still run at a ball landing this far (m) out, and let it go.
@@ -305,7 +312,7 @@
     const rs = deuce ? 1 : -1;                    // + = server's right
     S.x = S.fwd * rs * 0.7; S.y = -S.fwd * (COURT.HL + 0.3);
     const boxSign = deuce ? Rp.fwd : -Rp.fwd;     // receiver's deuce box is on their right
-    Rp.x = boxSign * Rp.ch.returnX; Rp.y = -Rp.fwd * Rp.ch.returnDepth;
+    Rp.x = boxSign * Rp.ch.returnX; Rp.y = -Rp.fwd * (Rp.ch.returnDepth - (m.firstServe ? 0 : secondIn(g, server)));
     // A thinking CPU stands where this server has been serving to this box:
     // further out against a wide server, nearer the middle against the T.
     if (g.control[recv] === 'cpu') {
@@ -349,6 +356,12 @@
     g.lineM = null;
     if (!keepClock) g.serveWait = 0;
     emit(g, 'serveReady', { server, first: m.firstServe });
+  }
+
+  // How much further in (m) to stand for this server's second serve.
+  function secondIn(g, server) {
+    const sp = g.scout[server].pace;
+    return sp && sp.fn && sp.sn ? SECOND_IN * clamp((sp.f - sp.s) / SECOND_GAP, 0, 1) : 0;
   }
 
   // A tutorial rep: the player serves, or waits on the baseline for a feed.
@@ -803,6 +816,13 @@
     g.lastHitT = g.time;
     for (const q of g.players) { q.prevRel = null; q.cross = null; q.pending = null; }
     const kmh = Math.round(Math.hypot(b.vel.x, b.vel.y, b.vel.z) * 3.6);
+    // (for the returner's scouting) how hard their first and second serves come, recent ones counting most
+    if (shot.kind === 'serve' && !g.drill) {
+      const sc = g.scout[p.side], k = g.match.firstServe ? 'f' : 's';
+      const sp = sc.pace || (sc.pace = { f: 0, fn: 0, s: 0, sn: 0 });
+      sp[k] = sp[k + 'n'] ? sp[k] + (kmh - sp[k]) * 0.35 : kmh;
+      sp[k + 'n']++;
+    }
     const info = {
       side: p.side, kind: shot.kind, wing: shot.wing, kmh,
       // where the racket met it (for 3D sound)
@@ -1936,9 +1956,9 @@
       fault(g, 'Serve clock');
     }
     if (g.phase === 'fault' && g.phaseWall > 1.1) {
-      const m = g.match;
+      // (second serve: the returner may step in for it, see secondIn)
+      g.match.firstServe = false;
       startPoint(g, true);
-      m.firstServe = false;
     }
     if (g.phase === 'feed' && g.phaseWall > 0.9) feedBall(g);
     if (g.drill && g.server === 1 && g.phase === 'preServe' && g.phaseWall > 1.1) requestToss(g, 1);

@@ -8,7 +8,8 @@
       "v": "1.12.5",
       "date": "2026-12-27",
       "notes": [
-        "Automove recovers to where real players stand after a shot: a step across from where your opponent will hit, further when you play deep."
+        "Automove recovers to where real players stand after a shot: a step across from where your opponent will hit, further when you play deep.",
+        "Against a server whose second serves come in slower, returners stand up to a metre further in for them."
       ]
     },
     {
