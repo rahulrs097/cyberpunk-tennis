@@ -170,7 +170,7 @@ class Motion {
       hand: new THREE.Vector3(), q: new THREE.Quaternion(), shaft: new THREE.Vector3(), off: new THREE.Vector3(), shift: new THREE.Vector3(), grip: 0,
       eh: new THREE.Vector3(), feh: new THREE.Vector3(), sh: [new THREE.Vector3(), new THREE.Vector3()],
     };
-    this.bl = new THREE.Vector3(); this.bv = new THREE.Vector3(); this.vl = new THREE.Vector3();
+    this.bl = new THREE.Vector3(); this.bv = new THREE.Vector3(); this.vl = new THREE.Vector3(); this.run = new THREE.Vector3();
     this.tw = new THREE.Vector3(); this.tw2 = new THREE.Vector3(); this.tw3 = new THREE.Vector3();
     // (the feet's scratch, so a frame makes no garbage)
     this.want0 = [new THREE.Vector3(), new THREE.Vector3()]; this.land = [new THREE.Vector3(), new THREE.Vector3()];
@@ -372,6 +372,10 @@ class Motion {
     const v = p.moving ? p.v : 0;
     this.vl.set(p.dirX * v, 0, -p.dirY * v).applyAxisAngle(UPV, -yaw).divideScalar(scale);
     const vl = this.vl, spdN = Math.min(1, v / p.ch.speed);
+    // (the same, as his body shows it: he sets off and pulls up over a few
+    // frames, though in the game he does it at once)
+    const run = this.run.lerp(this.tw.copy(vl).multiplyScalar(scale / (p.ch.speed || 1)), dt > 0 ? 1 - Math.exp(-dt * 13) : 1);
+    const spdE = Math.min(1, Math.hypot(run.x, run.z));
     // the ball, in the model's frame
     const bl = this.bl, bv = this.bv;
     let haveBall = false;
@@ -598,7 +602,7 @@ class Motion {
     this.runTurn += (want - this.runTurn) * (1 - Math.exp(-dt * 8));
     // the ready position (also running)
     const rdy = this.rdy;
-    readyAt(spdN, pose.t, pose.stride != null ? pose.stride : pose.t * 9, A0);
+    readyAt(spdE, pose.t, pose.stride != null ? pose.stride : pose.t * 9, A0);
     A0.h.y += 0.1;
     rdy.h.copy(A0.h); quatOf(rdy.q, A0.d, A0.n);
     rdy.ty = this.runTurn * 0.5; rdy.hy = this.runTurn * 0.75; rdy.crouch = 0; rdy.lean = 0; rdy.bend = 0; rdy.air = 0;
@@ -649,11 +653,11 @@ class Motion {
     const air = lerp(cur.air, this.from.air, xu) + leap.y;
 
     // ---- the body: hips, turn, lean; and the shoulders from them ----
-    const hipY = 0.87 - 0.04 * (1 - spdN) - crouch * 1.3 + air;
+    const hipY = 0.87 - 0.04 * (1 - spdE) - crouch * 1.3 + air;
     const lean = lerp(cur.lean, this.from.lean, xu), bend = lerp(cur.bend, this.from.bend, xu);
     // (leaping he leans in over the ball he's hitting, then towards where he'll land)
-    const pitch = 0.14 * spdN * (vl.z / (p.ch.speed / scale || 1)) + 0.08 * crouch + lean + (aloft ? 0.16 * swell(leap.v, 0.3, 0.7, 0.8, 1) : 0) + 0.12 * give;
-    const roll = 0.1 * spdN * (vl.x / (p.ch.speed / scale || 1)) + bend - (aloft ? leap.s * 0.12 * swell(leap.v, 0.25, 0.65, 0.75, 1) : 0);
+    const pitch = 0.14 * spdE * run.z + 0.08 * crouch + lean + (aloft ? 0.16 * swell(leap.v, 0.3, 0.7, 0.8, 1) : 0) + 0.12 * give;
+    const roll = 0.1 * spdE * run.x + bend - (aloft ? leap.s * 0.12 * swell(leap.v, 0.25, 0.65, 0.75, 1) : 0);
     const SR = this.shoulder(out.sh[0], 0, hipY, out.shift, ty, pitch, roll);
     const SL = this.shoulder(out.sh[1], 1, hipY, out.shift, ty, pitch, roll);
 
@@ -783,13 +787,13 @@ class Motion {
     // ---- the hips ----
     const stepAir = (F[0].air ? Math.sin(Math.PI * F[0].t) : 0) + (F[1].air ? Math.sin(Math.PI * F[1].t) : 0);
     const hop = this.split > 0 ? 0.05 * Math.sin(Math.PI * (1 - this.split / 0.3)) : 0;
-    out.hipY = hipY + stepAir * 0.025 * spdN + hop - 0.04 * fwdness * spdN;
+    out.hipY = hipY + stepAir * 0.025 * spdE + hop - 0.04 * clamp01(run.z);
     out.crouch = crouch;
     out.air = air;
     out.pitch = pitch; out.roll = roll;
-    out.spd = spdN;
-    out.runRx = -vl.x / (p.ch.speed / scale || 1);
-    out.runFw = vl.z / (p.ch.speed / scale || 1);
+    out.spd = spdE;
+    out.runRx = -run.x;
+    out.runFw = run.z;
     out.torsoYaw = this.torsoYaw; out.hipYaw = this.hipYaw; out.headYaw = this.headYaw;
     out.kneeYaw = (this.hipYaw + footYaw) / 2;
     return out;
@@ -836,8 +840,8 @@ export class OctopusRig {
     this.sh = [new THREE.Vector3(), new THREE.Vector3()];
   }
 
-  // pose: render.js playerPose; dir: running direction in the local frame (rx, fw)
-  step(pose, dirRx, dirFw, info) {
+  // pose: render.js playerPose
+  step(pose, info) {
     const { body, sh } = this;
     // the stroke, the racket meeting the real ball and the turn come from
     // Motion (above), as for the Philosopher; his tentacles keep their own walk
@@ -859,10 +863,10 @@ export class OctopusRig {
     body.scale.set(1 + sq, 1 - sq, 1 + sq);
     // (leaping, it leans well over towards where it'll land)
     const tip = up1 ? swell(v1, 0.2, 0.6, 0.7, 1) : 0;
-    body.rotation.set(0.16 * spd * dirFw + 0.05 * crouch + M.pitch * 0.5 + 0.08 * tip, M.torsoYaw * 0.7 + J.s * 0.25 * J.turn, -0.16 * spd * dirRx + M.roll * 0.5 - J.s * 0.1 * tip, 'YXZ');
+    body.rotation.set(0.16 * M.runFw + 0.05 * crouch + M.pitch * 0.5 + 0.08 * tip, M.torsoYaw * 0.7 + J.s * 0.25 * J.turn, -0.16 * M.runRx + M.roll * 0.5 - J.s * 0.1 * tip, 'YXZ');
     body.updateMatrix();
     // eyes look where he's heading, and blink
-    const look = Math.max(-0.18, Math.min(0.18, -dirRx * spd * 0.18 + Math.sin(t * 0.7) * 0.04));
+    const look = Math.max(-0.18, Math.min(0.18, -M.runRx * 0.18 + Math.sin(t * 0.7) * 0.04));
     this.look = look;
     this.blink = t % 4.3 < 0.12 ? 0.25 : 1;
 
@@ -871,7 +875,7 @@ export class OctopusRig {
       const { az, i } = L6;
       const ph = st + (i % 2) * Math.PI + az * 0.3;
       let lift = spd * 0.16 * Math.max(0, Math.sin(ph)) + M.air;
-      const swayK = spd * 0.26 * Math.cos(ph);
+      const swayK = 0.26 * Math.cos(ph);
       const wave = Math.sin(t * 2.4 + i * 1.1) * 0.04 * (1 - spd * 0.5);
       let ox = Math.sin(az), oz = Math.cos(az);
       // base on the mantle's rim (moves with it)
@@ -894,7 +898,7 @@ export class OctopusRig {
         lift += (lerp(0.02, 0.12, 1 - q) * h + Math.abs(kick) * (kick > 0 ? 0.9 : 0.75)) - Math.min(M.air, 0.1) * (1 - off1);
       }
       // feet trail and reach along the run (three.js x is the model's left)
-      d.set(ox * reach - dirRx * swayK + kx, lift, oz * reach + dirFw * swayK + kz + J.in);
+      d.set(ox * reach - M.runRx * swayK + kx, lift, oz * reach + M.runFw * swayK + kz + J.in);
       b.set(a.x + ox * 0.32 * slack, a.y - 0.08 - 0.2 * (1 - slack), a.z + oz * 0.32 * slack);
       cc.set(d.x + ox * 0.06 - kx * 0.3, 0.32 + lift * lerp(0.95, 0.5, slack), d.z + oz * 0.06 - kz * 0.3);
       const P = L6.pts, N = P.length;

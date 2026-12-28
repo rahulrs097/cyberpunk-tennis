@@ -267,7 +267,7 @@ function between(o, a, b, t) {
 // ---------------- shadows ----------------
 // Where the lamp at L throws the limb through pts (model space, W its half
 // width at each) on the ground: adds that strip
-const lampAt = V3(), cast = { far: 0 };
+const lampAt = V3();
 function shadow(pts, W, n = pts.length) {
   const A = [], B = [], L = lampAt;
   let ox = 0, oz = 0, area = 0;
@@ -390,7 +390,7 @@ class Person {
     if (this.dt) {
       va.subVectors(root.position, this.was).divideScalar(this.dt * root.scale.x).applyAxisAngle(UP, -root.rotation.y);
       this.acc.subVectors(va, this.vel).divideScalar(this.dt);
-      if (this.acc.lengthSq() > 160 * 160) this.acc.set(0, 0, 0);   // (put somewhere else)
+      if (this.acc.lengthSq() > 450 * 450) this.acc.set(0, 0, 0);   // (put somewhere else)
       this.vel.copy(va);
     }
     this.was.copy(root.position);
@@ -457,8 +457,8 @@ class Philosopher extends Person {
     this.head.set(0, 0.2, 0.03).applyQuaternion(QT.slerpQuaternions(body.quaternion, hq, 0.5)).add(this.neck);
     if (dt) {
       // what hangs swings back when he sets off, and on when he stops
-      this.lagV.addScaledVector(this.acc, -0.012 * Math.min(1, dt * 60)).addScaledVector(this.lag, -110 * dt).multiplyScalar(Math.exp(-7 * dt));
-      this.lag.addScaledVector(this.lagV, dt * 4);
+      this.lagV.addScaledVector(this.acc, -0.2 * dt).addScaledVector(this.lag, -240 * dt).multiplyScalar(Math.exp(-9 * dt));
+      this.lag.addScaledVector(this.lagV, dt);
       const l = this.lag.length(); if (l > 0.09) this.lag.multiplyScalar(0.09 / l);
       mq.slerp(hq, 1 - Math.exp(-10 * dt));
     } else mq.copy(hq);
@@ -876,6 +876,10 @@ const SPOTS = [[10, -1.1, 0.02], [9, 0.3, 0.024], [8, -2.4, 0.02], [9, 2.6, 0.02
 // the circuit down his back: runs of [ring, angle]
 const BACK = -Math.PI / 2, CIRCUIT = [[[12, 0], [11, 0], [10, 0], [9, 0], [8, 0], [7, 0], [6, 0], [5, 0], [4, 0], [3, 0], [2, 0], [1, 0]], [[9, 0], [8, 0.42], [7, 0.42], [6, 0.42], [5, 0.42]], [[8, 0], [7, -0.45], [6, -0.45], [5, -0.45], [4, -0.45], [3, -0.45]], [[5, 0], [4, 0.5], [3, 0.5], [2, 0.5]]];
 
+// (their shadows need only some of the points; far off, so do they)
+const LEG_CAST = [0, 3, 6, 9, 11], legCast = LEG_CAST.map((i) => legR[i]), ARM_CAST = [0, 4, 8, 11], armCast = ARM_CAST.map((i) => armR[i]), BAG_CAST = [0.2, 0.225, 0.28, 0.28, 0.16, 0.08];
+const half = (A) => A.filter((_, k) => k % 2 === 0 || k === A.length - 1);
+
 class Octopus extends Person {
   constructor() {
     super('octopus');
@@ -884,16 +888,15 @@ class Octopus extends Person {
     this.racket = new Racket(this.colors.glow, 'rgba(40,240,214,0.2)');
     this.legs = this.rig.legs.map((l) => ({ src: l, pts: Array.from({ length: LEGS }, () => V3()), A: null, z: 0, ox: Math.sin(l.az), oz: Math.cos(l.az) }));
     this.free = Array.from({ length: ARMS + 5 }, () => V3());
-    this.eq = new Quaternion();
   }
   move(pose, info) {
-    const { rig, dt, eq } = this, { p } = info, f = p.fwd || 1, run = p.moving ? 1 : 0;
-    rig.step(pose, run * (p.dirX || 0) * f, run * (p.dirY || 0) * f, info);
+    const { rig, dt } = this;
+    rig.step(pose, info);
     const { body } = rig;
     // the bag of his mantle swings after him
     if (dt) {
-      this.lagV.addScaledVector(this.acc, -0.011 * Math.min(1, dt * 60)).addScaledVector(this.lag, -115 * dt).multiplyScalar(Math.exp(-7 * dt));
-      this.lag.addScaledVector(this.lagV, dt * 5);
+      this.lagV.addScaledVector(this.acc, -0.32 * dt).addScaledVector(this.lag, -210 * dt).multiplyScalar(Math.exp(-7 * dt));
+      this.lag.addScaledVector(this.lagV, dt);
       const l = this.lag.length(); if (l > 0.14) this.lag.multiplyScalar(0.14 / l);
     }
     this.pump = 1 + 0.018 * Math.sin(pose.t * 1.9);   // (he breathes)
@@ -942,13 +945,16 @@ class Octopus extends Person {
     paintLayers();
   }
   cast() {
-    for (const l of this.legs) shadow(l.pts, legR, LEGS - 3);
-    shadow(this.rig.arms[0].pts, armR, ARMS); shadow(this.free, freeR, ARMS);
-    shadow([1, 3, 5, 7, 9, 11, 12].map((i) => this.bag[i].c), [0.2, 0.21, 0.25, 0.28, 0.28, 0.16, 0.08]);
+    const few = (A, I) => I.map((i) => A[i]);
+    for (const l of this.legs) shadow(few(l.pts, LEG_CAST), legCast);
+    shadow(few(this.rig.arms[0].pts, ARM_CAST), armCast); shadow(few(this.free, ARM_CAST), armCast);
+    shadow([1, 4, 7, 9, 11, 12].map((i) => this.bag[i].c), BAG_CAST);
   }
   // a tentacle: ink, colour, its shaded side, the pale underside where that
   // shows, with its cups, and lights along its back
   tentacle(A, W, pts, n, lights) {
+    const by = eye.fine ? 1 : 2;   // (every point, or every other)
+    if (by > 1) { A = half(A.slice(0, n)); W = half(Array.from(W).slice(0, n)); pts = half(pts.slice(0, n)); n = A.length; }
     ctx.beginPath(); tube(A, W, null, null, n, true); stroke(INK, 2 * eye.ink);
     dot(A[0], W[0] * A[0].s); fill(PURPLE);
     shade(A, W, PURPLE_DARK, n);
@@ -962,7 +968,7 @@ class Octopus extends Person {
       vb.subVectors(eye.at, pts[k]).normalize();
       const u = A[Math.max(0, k - 1)], v = A[Math.min(n - 1, k + 1)], l = Math.hypot(v.x - u.x, v.y - u.y) || 1, nx = -(v.y - u.y) / l, ny = (v.x - u.x) / l, m = eye.m;
       const sx = ((m[0] * vc.x + m[1] * vc.y + m[2] * vc.z) * nx - (m[4] * vc.x + m[5] * vc.y + m[6] * vc.z) * ny) / eye.k, th = Math.atan2(sx, vc.dot(vb));
-      const q = 0.72 * smooth(clamp01((k - 1.5) / 3));
+      const q = 0.72 * smooth(clamp01((k * by - 1.5) / 3));
       UA[k] = Math.sin(Math.max(-Math.PI / 2, Math.min(Math.PI / 2, th - q))); UB[k] = Math.sin(Math.max(-Math.PI / 2, Math.min(Math.PI / 2, th + q)));
       UN[k * 2] = nx; UN[k * 2 + 1] = ny;
       if (UB[k] - UA[k] > 0.25) any = true;
@@ -982,7 +988,7 @@ class Octopus extends Person {
     }
     if (lights) {
       ctx.beginPath();
-      for (let k = 2; k < n - 2; k += 2) {
+      for (let k = 2 / by; k < n - 2 / by; k += 2 / by) {
         // (along its back: opposite its underside)
         const th = Math.asin(Math.max(-1, Math.min(1, (UA[k] + UB[k]) / 2))), w = W[k] * A[k].s;
         const o = UB[k] - UA[k] > 0.2 ? (th > 0 ? -0.6 : 0.6) : 0;

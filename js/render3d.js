@@ -219,13 +219,13 @@ export function create3d(r, R) {
     u.boardOn.value = lite ? 0 : board.on() * 1.6;   // (brighter in the rain, as Rain's board is)
     u.boardSize.value.set(R.BOARD.w, R.BOARD.h);
     players.forEach((pl, i) => {
-      const c = pl.card;
+      const c = pl.card, at = pl.feet;
       u.cardOn.value[i] = c.visible && !lite ? 1 : 0;
       u['card' + i].value = pl.tex;
       // the card stood upright, turned to the camera only round the vertical:
       // a sprite tilted back with the camera would mirror leaning over
-      tmpQ.setFromAxisAngle(UP, Math.atan2(cam.position.x - c.position.x, cam.position.z - c.position.z));
-      u.cardInv.value[i].copy(tmpM.compose(c.position, tmpQ, ONE.clone().setScalar(c.scale.x))).invert();
+      tmpQ.setFromAxisAngle(UP, Math.atan2(cam.position.x - at.x, cam.position.z - at.z));
+      u.cardInv.value[i].copy(tmpM.compose(at, tmpQ, ONE.clone().setScalar(R.SPRITE_SCALE))).invert();
     });
     u.ballOn.value = ball.mesh.visible && !lite ? 1 : 0;
     u.ball.value.set(ball.mesh.position.x, ball.mesh.position.y, ball.mesh.position.z, ball.mesh.scale.x);
@@ -1171,10 +1171,10 @@ function buildBoard(scene, R) {
 }
 
 // ---------------- players ----------------
-// Each player is drawn by characters.js onto its own canvas, PPM pixels to
-// the metre, feet at (CW/2, FEET), and shown on a card standing at their
-// feet, turned to face the camera, like the flat view's sprite.
-const PPM = 80, CARD_W = 3.6, CARD_UP = 3.0, CARD_DOWN = 0.4;
+// Each player is drawn by people2d.js onto its own canvas, PPM pixels to
+// the metre, feet at (CARD_W/2, CARD_UP) from its top left, and shown on a
+// card that faces the camera, like the flat view.
+const PPM = 80, CARD_W = 3.6, CARD_UP = 3.0, CARD_DOWN = 1.0, CARD_NEAR = 1.55;
 function buildPlayer(scene, LAMPS, lampShadows, index) {
   const cv = document.createElement('canvas');
   cv.width = Math.round(CARD_W * PPM); cv.height = Math.round((CARD_UP + CARD_DOWN) * PPM);
@@ -1210,11 +1210,11 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.57, 0.63, 48), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6, depthWrite: false }));
   ring.rotation.x = -Math.PI / 2;
   scene.add(card, shadow, ring);
-  const q = new THREE.Quaternion();
+  const q = new THREE.Quaternion(), feet = new THREE.Vector3();   // (feet: where they stand, in three's space)
   let drawn = -1e9;
   let model = null;   // the 3D model (Settings > 3D players, r.chars3d; js/people3d.js)
   return {
-    card, tex,
+    card, tex, feet,
     get body() { return model && model.root.visible ? model.root : null; },
     // where the ball is (world) while he has it in his hand: before the
     // toss, or one he let drop and caught (null: he hasn't, or no 3D model)
@@ -1249,11 +1249,11 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
       const pose = R.playerPose(r, g, p, pos.behind ? { x: 0, y: 0, s: 1 } : pos);
       if (as3d) {
         card.visible = false;
-        const f = p.fwd || 1, run = p.moving ? 1 : 0;
+        const f = p.fwd || 1;
         model.root.position.copy(V(p.x, p.y, 0));
         model.root.rotation.y = f > 0 ? Math.PI : 0;
         model.root.scale.setScalar(R.SPRITE_SCALE);
-        model.update(pose, run * (p.dirX || 0) * f, run * (p.dirY || 0) * f, { g, p });
+        model.update(pose, { g, p });
         lampShadows.soft = !isLight(r);
         if (thrown) lampShadows.place(index, model.root.position);
       }
@@ -1266,8 +1266,14 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
         CT.drawCard2d(ctx, r, g, p, pose, cv.width / 2, CARD_UP * PPM, PPM);
         tex.needsUpdate = true;
       }
-      card.position.copy(V(p.x, p.y, 0));
-      card.scale.setScalar(R.SPRITE_SCALE);
+      // (as far in front of their feet as a tentacle or a foot reaches, or
+      // the ground would hide what's nearer than them; and that much
+      // smaller, so it looks just the same. Never through the net)
+      const c = r.cam, near = p.y > 0 ? Math.min(CARD_NEAR, Math.max(0, p.y - 0.3)) : CARD_NEAR;
+      const deep = (p.x - c.x) * c.F.x + (p.y - c.y) * c.F.y - c.z * c.F.z, k = Math.min(0.5, near / Math.max(0.1, deep));
+      feet.copy(V(p.x, p.y, 0));
+      card.position.copy(V(p.x + (c.x - p.x) * k, p.y + (c.y - p.y) * k, c.z * k));
+      card.scale.setScalar(R.SPRITE_SCALE * (1 - k));
       // stand up facing the camera, like a sprite drawn upright on the screen
       cam.getWorldQuaternion(q);
       card.quaternion.copy(q);

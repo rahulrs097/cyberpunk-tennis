@@ -161,7 +161,7 @@ function buildPhilosopher(kit, colors, light) {
   let last = 0;
   return {
     root, id: 'philosopher', palm: rig.palm, get caught() { return rig.caught; },
-    update(pose, dirRx, dirFw, info) {
+    update(pose, info) {
       const M = rig.step(pose, info), { body } = rig;
       const dt = Math.min(0.05, Math.max(0, pose.t - last)) || 0;
       last = pose.t;
@@ -344,8 +344,8 @@ function buildOctopus(kit, colors, light) {
   let last = 0;
   return {
     root, id: 'octopus', palm: rig.palm, get caught() { return rig.caught; },
-    update(pose, dirRx, dirFw, info) {
-      rig.step(pose, dirRx, dirFw, info);
+    update(pose, info) {
+      rig.step(pose, info);
       const { body } = rig, dt = Math.min(0.05, Math.max(0, pose.t - last)) || 0;
       last = pose.t;
       const { head, bag } = bone;

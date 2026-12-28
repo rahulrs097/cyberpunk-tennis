@@ -23,6 +23,13 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.16.0 - 2026-12-28
+
+- The Octopus and the Philosopher are redrawn on the Cyberpunk court, with the same look, footwork and strokes as the 3D players.
+- Their racket now meets the ball, they leap into jumping shots, and the lamps throw their shadows on the court.
+- On the menu, the player you pick rallies with a real ball.
+- Players in 2D and 3D ease in and out of a run instead of snapping upright.
+
 ## 1.15.0 - 2026-12-28
 
 - The tutorial has a new lesson for the jumping shot, and you can practise it too.
