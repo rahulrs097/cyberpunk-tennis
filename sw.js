@@ -29,6 +29,7 @@ const SHELL = [
   'js/input.js',
   'js/achievements.js',
   'js/render.js',
+  'js/scene2d.js',
   'js/music.js',
   'js/net.js',
   'js/rating.js',

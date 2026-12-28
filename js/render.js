@@ -1,7 +1,8 @@
 // Renderer with two views: a raised chase camera behind the bottom player that
 // follows them across the baseline and turns towards the ball, or a
-// first-person view from the player's eyes. Plus the rooftop parking lot,
-// court, net, players, ball and touch guides.
+// first-person view from the player's eyes. Plus the billboard, players, ball
+// and touch guides, and what is drawn in what order (the court and the
+// scenery are drawn by scene2d.js).
 (function () {
   const CT = (window.CT = window.CT || {});
   let CALM = false;
@@ -70,7 +71,7 @@
     r.glow = {};
     if (r.boardTex) r.boardTex.key = undefined;
     if (r.boardPhotoTex) r.boardPhotoTex.key = undefined;
-    if (r.W) buildSky(r);
+    if (r.W) CT.scene2d.buildSky(r);
     if (r.three && r.three.refresh) r.three.refresh();
   }
 
@@ -130,15 +131,10 @@
     return { x: c.x + d.x * t, y: c.y + d.y * t };
   }
 
-  // Clip a world polygon against the near plane and trace it as a path.
-  function tracePoly(ctx, r, pts) {
-    ctx.beginPath();
-    return addPoly(ctx, r, pts);
-  }
-
-  // Same, added to the current path (to fill many shapes in one go).
-  // The court's lines alone are a few hundred of these a frame, so the
-  // corners go through fixed scratch arrays rather than new objects.
+  // World polygons, clipped against the near plane and added to the current
+  // path (to fill many shapes in one go). The court's lines alone are a few
+  // hundred of these a frame, so the corners go through fixed scratch arrays
+  // rather than new objects.
   const polyX = [], polyY = [], polyZ = [], outX = [], outY = [];
   function camPoint(c, i, x, y, z) {
     const dx = x - c.x, dy = y - c.y, dz = z - c.z;
@@ -146,7 +142,8 @@
     polyY[i] = dx * c.U.x + dy * c.U.y + dz * c.U.z;
     polyZ[i] = dx * c.F.x + dy * c.F.y + dz * c.F.z;
   }
-  // clip the n scratch corners against the near plane and add them to the path
+  // clip the n scratch corners against the near plane and add them to the
+  // path; false when nothing of it is on the screen (then nothing is added)
   function clipToPath(ctx, c, n) {
     let m = 0;
     for (let i = 0; i < n; i++) {
@@ -161,25 +158,19 @@
       }
     }
     if (m < 3) return false;
+    let l = 0, rt = 0, t = 0, b = 0;
+    for (let i = 0; i < m; i++) { if (outX[i] < -8) l++; else if (outX[i] > c.W + 8) rt++; if (outY[i] < -8) t++; else if (outY[i] > c.H + 8) b++; }
+    if (l === m || rt === m || t === m || b === m) return false;
     ctx.moveTo(outX[0], outY[0]);
     for (let i = 1; i < m; i++) ctx.lineTo(outX[i], outY[i]);
     ctx.closePath();
     return true;
-  }
-  function addPoly(ctx, r, pts) {
-    const c = r.cam, n = pts.length;
-    for (let i = 0; i < n; i++) { const p = pts[i]; camPoint(c, i, p[0], p[1], p[2] || 0); }
-    return clipToPath(ctx, c, n);
   }
   // a four-cornered patch of ground, corners given as plain numbers
   function addGroundQuad(ctx, r, x0, y0, x1, y1, x2, y2, x3, y3) {
     const c = r.cam;
     camPoint(c, 0, x0, y0, 0); camPoint(c, 1, x1, y1, 0); camPoint(c, 2, x2, y2, 0); camPoint(c, 3, x3, y3, 0);
     return clipToPath(ctx, c, 4);
-  }
-
-  function fillPoly(ctx, r, pts, style) {
-    if (tracePoly(ctx, r, pts)) { ctx.fillStyle = style; ctx.fill(); }
   }
 
   // Clipped world line segment; returns screen endpoints or null.
@@ -193,12 +184,6 @@
       if (p.z < NEAR) p = m; else q = m;
     }
     return [fromCamToScreen(c, p), fromCamToScreen(c, q)];
-  }
-
-  // Add a clipped segment to the current path (stroke later, in one go).
-  function pathSeg(ctx, r, a, b) {
-    const s = segment(r, a, b);
-    if (s) { ctx.moveTo(s[0].x, s[0].y); ctx.lineTo(s[1].x, s[1].y); }
   }
 
   function strokeSeg(ctx, r, a, b) {
@@ -436,7 +421,8 @@
     c.cx = W / 2;
     c.cy = top + (H - top - bottom) * 0.5;
     c.ready = false;
-    buildSky(r);
+    c.W = W; c.H = H;
+    CT.scene2d.buildSky(r);
     if (r.three && r.three.ready) {
       r.three.resize(r);
       r.ov.width = r.canvas.width; r.ov.height = r.canvas.height;
@@ -484,8 +470,9 @@
   function autoSlot(r) {
     const s = window.screen || {}, a = s.width || 0, b = s.height || 0;
     // (3D models cost more than the flat cards, so each look is tested apart;
-    // +share: since the 3D levels draw a share of the screen's own pixels)
-    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? '+3ds' : '') + '+share' : 'flat'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
+    // +share: since the 3D levels draw a share of the screen's own pixels;
+    // flat2: since the flat court was redrawn, 1.16.0)
+    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? '+3ds' : '') + '+share' : 'flat2'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
   }
   // the remembered step, or -1
   function autoSaved(r) {
@@ -727,98 +714,6 @@
   function hexA(hex, a) {
     const n = parseInt(hex.slice(1), 16);
     return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-  }
-
-  function shade(hex, k) {
-    const n = parseInt(hex.slice(1), 16);
-    const f = (v) => Math.max(0, Math.min(255, Math.round(v + (k > 0 ? (255 - v) * k : v * k))));
-    return `rgb(${f((n >> 16) & 255)},${f((n >> 8) & 255)},${f(n & 255)})`;
-  }
-
-  // ---------------- sky and skyline ----------------
-  // Sky, stars, moon and skyline are painted once into a strip three screens
-  // wide; each frame just copies the visible slice as the camera turns.
-  function buildSky(r) {
-    const cv = r.sky;
-    const W = r.W, sw = Math.round(W * 3);
-    const c = r.cam;
-    // where the horizon sits for the camera's usual pitch
-    // (built tall enough for the first-person view, whose horizon sits lower)
-    const hz = Math.min(r.H, Math.max(c.cy - c.f * (CAM.height / (CAM.back + CAM.lookAhead)), c.cy + c.f * 0.3));
-    const stripH = Math.max(120, r.H * 0.3), base = stripH * 0.72;
-    const H = Math.round(hz + stripH - base);
-    cv.width = Math.round(sw * r.dpr); cv.height = Math.round(H * r.dpr);
-    const ctx = cv.getContext('2d');
-    ctx.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
-    const sky = ctx.createLinearGradient(0, hz - r.H * 0.6, 0, hz);
-    sky.addColorStop(0, '#02030a');
-    sky.addColorStop(0.6, '#0a0d26');
-    sky.addColorStop(0.9, '#2b1645');
-    sky.addColorStop(1, '#4a1d4f');
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, sw, H);
-    for (let i = 0; i < 800; i++) {
-      const x = hash(i * 1.7) * sw;
-      const y = hz - 12 - hash(i * 2.3 + 9) * Math.max(40, hz - 12);
-      if (y < 0) continue;
-      ctx.fillStyle = `rgba(230,235,255,${0.25 + hash(i * 5.1) * 0.7})`;
-      ctx.fillRect(x, y, hash(i * 7.7) > 0.93 ? 1.6 : 0.9, hash(i * 7.7) > 0.93 ? 1.6 : 0.9);
-    }
-    const mr = Math.max(8, Math.min(W, r.H) * 0.025);
-    const mx = W * 1.78;
-    const my = hz - Math.max(60, r.H * 0.17);
-    const halo = ctx.createRadialGradient(mx, my, mr * 0.5, mx, my, mr * 5);
-    halo.addColorStop(0, 'rgba(210,220,255,0.28)');
-    halo.addColorStop(1, 'rgba(210,220,255,0)');
-    ctx.fillStyle = halo;
-    ctx.beginPath(); ctx.arc(mx, my, mr * 5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#e8ecff';
-    ctx.beginPath(); ctx.arc(mx, my, mr, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(160,170,210,0.35)';
-    ctx.beginPath(); ctx.arc(mx - mr * 0.3, my - mr * 0.2, mr * 0.25, 0, Math.PI * 2); ctx.fill();
-    // the city, its base just below the horizon
-    ctx.translate(0, hz - base);
-    const haze = ctx.createLinearGradient(0, base - 30, 0, stripH);
-    haze.addColorStop(0, 'rgba(74,29,79,0)');
-    haze.addColorStop(1, 'rgba(74,29,79,0.9)');
-    ctx.fillStyle = haze;
-    ctx.fillRect(0, base - 30, sw, stripH - base + 30);
-    for (let layer = 0; layer < 2; layer++) {
-      const n = 60;
-      for (let i = 0; i < n; i++) {
-        const bw = (sw / n) * (1.1 + hash(i + layer * 50) * 1.3);
-        const bx = (i / n) * sw - bw * 0.3 + layer * 11;
-        const bh = base * (layer ? 0.18 + hash(i * 3 + 1) * 0.25 : 0.25 + hash(i * 3) * 0.55);
-        const top = base - bh;
-        ctx.fillStyle = layer ? '#120c26' : '#0b0819';
-        ctx.fillRect(bx, top, bw, stripH - top);
-        for (let wy = top + 5; wy < stripH - 3; wy += 6) {
-          for (let wx = bx + 3; wx < bx + bw - 3; wx += 5) {
-            const h = hash(wx * 0.37 + wy * 1.91 + layer);
-            if (h > 0.87) {
-              ctx.fillStyle = h > 0.975 ? 'rgba(255,63,180,0.8)' : h > 0.94 ? 'rgba(37,217,255,0.6)' : 'rgba(255,200,120,0.4)';
-              ctx.fillRect(wx, wy, 1.6, 2.4);
-            }
-          }
-        }
-        if (!layer && hash(i * 9.3) > 0.7) {
-          ctx.fillStyle = 'rgba(255,60,60,0.9)';
-          ctx.fillRect(bx + bw / 2 - 1, top - 4, 2, 2);
-        }
-      }
-    }
-    r.skyW = sw; r.skyH = H; r.skyHz = hz;
-  }
-
-  function drawSky(ctx, r) {
-    const c = r.cam;
-    const horizon = c.cy + c.f * Math.tan(c.pitch);   // screen y of the horizon
-    const oy = horizon - r.skyHz;
-    if (oy > 0) { ctx.fillStyle = '#02030a'; ctx.fillRect(0, 0, r.W, oy + 1); }
-    if (oy + r.skyH < r.H) { ctx.fillStyle = '#15161e'; ctx.fillRect(0, oy + r.skyH - 1, r.W, r.H); }
-    const sw = r.skyW, pan = -c.yaw * c.f + c.cx - r.W / 2;
-    let ox = ((pan - r.W) % sw + sw) % sw - sw;
-    for (; ox < r.W; ox += sw) ctx.drawImage(r.sky, ox, oy, sw, r.skyH);
   }
 
   // ---------------- sky billboard ----------------
@@ -1072,8 +967,8 @@
     // the court as it looks in the current theme: neon blue, or (Concrete
     // 3D) bare concrete with the worn blue paint and plain white lines
     const con = r.want3d;
-    ctx.fillStyle = con ? '#4b4744' : '#08152b'; ctx.fillRect(vx, vy, vw, vh);   // out
-    ctx.fillStyle = con ? '#4a5a70' : '#17487f'; rect(callArea(call.box));          // in
+    ctx.fillStyle = con ? '#4b4744' : '#0f3247'; ctx.fillRect(vx, vy, vw, vh);   // out
+    ctx.fillStyle = con ? '#4a5a70' : CT.scene2d.PAINT.in; rect(callArea(call.box));          // in
     ctx.fillStyle = con ? '#f2f5f8' : PAL.line;
     if (r.quality && !con) { ctx.shadowColor = PAL.line; ctx.shadowBlur = 14; }
     for (const q of courtLines()) rect(q);
@@ -1370,52 +1265,8 @@
 
   // The building next door, under the billboard: as wide as the sign plus
   // 8 m, 14 m deep, its roof NEXT_DROP below ours (the same block as in the
-  // 3D themes). A dark box with a few lit windows, only the sides facing us.
-  const NEXT_DROP = 2.2, NEXT_H = 60;
-  const NEXT_WIN = [];
-  for (let i = 0; i < 70; i++) NEXT_WIN.push([hash(i * 3.1 + 0.7), hash(i * 5.3 + 1.9), hash(i * 7.7 + 2.3)]);
-  function drawNextDoor(ctx, r, f, ca, sa) {
-    const B = BOARD, hw = (B.w + 8) / 2, hd = 7;
-    const cx = f * B.x, cy = f * B.y, top = -NEXT_DROP, bot = top - NEXT_H;
-    // a corner from (u across the sign, v away from the court)
-    const nx = -sa, ny = ca;
-    const P = (u, v, z) => proj(r, cx + u * ca + v * nx, cy + u * sa + v * ny, z);
-    const quad = (a, b, c, d) => {
-      if (a.behind || b.behind || c.behind || d.behind) return false;
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.closePath();
-      return true;
-    };
-    const cam = r.cam;
-    // the walls: [u0, v0, u1, v1, outward x, outward y]
-    const walls = [[-hw, -hd, hw, -hd, -nx, -ny], [hw, -hd, hw, hd, ca, sa], [hw, hd, -hw, hd, nx, ny], [-hw, hd, -hw, -hd, -ca, -sa]];
-    ctx.save();
-    ctx.lineJoin = 'round';
-    walls.forEach(([u0, v0, u1, v1, ox, oy], wi) => {
-      const mx = cx + (u0 + u1) / 2 * ca + (v0 + v1) / 2 * nx, my = cy + (u0 + u1) / 2 * sa + (v0 + v1) / 2 * ny;
-      if ((cam.x - mx) * ox + (cam.y - my) * oy <= 0) return;   // faces away
-      if (!quad(P(u0, v0, top), P(u1, v1, top), P(u1, v1, bot), P(u0, v0, bot))) return;
-      ctx.fillStyle = wi % 2 ? '#0f0e19' : '#13121f';
-      ctx.fill();
-      // a few lit windows in its top floors
-      const len = Math.hypot(u1 - u0, v1 - v0);
-      for (const [a, b, c] of NEXT_WIN) {
-        if (c > 0.22 || (a * 4 + wi) % 1 > 0.6) continue;
-        const t = a, z = top - 1.2 - Math.floor(b * 9) * 3;
-        const w0 = t - 0.9 / len, w1 = t + 0.9 / len;
-        const L = (q, zz) => P(u0 + (u1 - u0) * q, v0 + (v1 - v0) * q, zz);
-        if (!quad(L(w0, z), L(w1, z), L(w1, z - 1.3), L(w0, z - 1.3))) continue;
-        ctx.fillStyle = c < 0.06 ? 'rgba(159,200,255,0.55)' : 'rgba(255,207,138,0.5)';
-        ctx.fill();
-      }
-    });
-    // its roof, with a parapet edge
-    if (quad(P(-hw, -hd, top), P(hw, -hd, top), P(hw, hd, top), P(-hw, hd, top))) {
-      ctx.fillStyle = '#1e1d2c'; ctx.fill();
-      ctx.strokeStyle = '#3d3b55'; ctx.lineWidth = Math.max(1.5, (P(0, 0, top).s || 0) * 0.35); ctx.stroke();
-    }
-    ctx.restore();
-  }
-
+  // 3D themes).
+  const NEXT_DROP = 2.2;
   function drawBillboard(ctx, r) {
     const B = BOARD, z1 = B.z + B.h;
     // an online guest plays from the other end, so the sign stands over
@@ -1428,17 +1279,8 @@
     if (tl.behind || tr.behind) return;
     if (Math.max(tl.x, tr.x) < 0 || Math.min(tl.x, tr.x) > r.W) return;
     // it stands past our roof's edge, on the roof of the building next door
-    drawNextDoor(ctx, r, f, ca, sa);
-    // two legs down to that roof, with a brace between them
-    ctx.strokeStyle = '#2a2938'; ctx.lineCap = 'butt';
-    for (const u of [0.2, 0.8]) {
-      const pb = at(u, -NEXT_DROP), pt = at(u, B.z);
-      ctx.lineWidth = Math.max(1.5, (pt.s || 0) * 0.28);
-      ctx.beginPath(); ctx.moveTo(pb.x, pb.y); ctx.lineTo(pt.x, pt.y); ctx.stroke();
-    }
-    const b0 = at(0.2, B.z * 0.45), b1 = at(0.8, B.z * 0.45);
-    ctx.lineWidth = Math.max(1, (b0.s || 0) * 0.16);
-    ctx.beginPath(); ctx.moveTo(b0.x, b0.y); ctx.lineTo(b1.x, b1.y); ctx.stroke();
+    CT.scene2d.drawNextDoor(ctx, r, f, ca, sa);
+    CT.scene2d.drawBoardFrame(ctx, at);
     const { src, on } = boardSource(r);
     const W = BOARD_TEX.w, H = BOARD_TEX.h, N = 10, sw = W / N;
     const base = ctx.getTransform();
@@ -1454,6 +1296,7 @@
       ctx.drawImage(src, i * sw, 0, Math.min(sw + 1, W - i * sw), H, 0, 0, Math.min(sw + 1, W - i * sw), H);
     }
     ctx.restore();
+    CT.scene2d.drawBoardTube(ctx, at);
   }
 
   // What the sign shows this frame: its picture (a canvas BOARD_TEX in size,
@@ -1569,190 +1412,6 @@
     }
     return cars;
   })();
-
-  function drawLot(ctx, r) {
-    // asphalt deck
-    fillPoly(ctx, r, [[-45, LOT_EDGE], [45, LOT_EDGE], [45, LOT_BACK], [-45, LOT_BACK]], '#15161e');
-    // roof edges: a low parapet with strip lights at both ends
-    for (const y of [LOT_EDGE, LOT_BACK]) {
-      fillPoly(ctx, r, [[-45, y, 1], [45, y, 1], [45, y, 0], [-45, y, 0]], '#1c1b2a');
-      ctx.save();
-      ctx.strokeStyle = 'rgba(37,217,255,0.85)'; ctx.lineWidth = 1.5;
-      strokeSeg(ctx, r, [-45, y, 1], [45, y, 1]);
-      ctx.restore();
-    }
-    // oil stains
-    for (let i = 0; i < 14; i++) {
-      const x = (hash(i * 13.3) - 0.5) * 22, y = -16 + hash(i * 17.9) * 32;
-      if (groundEllipse(ctx, r, x, y, 0.7)) { ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fill(); }
-    }
-    // parking bays and lane lines
-    ctx.strokeStyle = 'rgba(232,230,214,0.5)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    for (const sx of [-1, 1]) {
-      for (let y = -19.5; y <= LOT_EDGE - 0.5; y += STALL_W) pathSeg(ctx, r, [sx * STALL_IN, y], [sx * STALL_OUT, y]);
-    }
-    ctx.stroke();
-    ctx.save();
-    ctx.strokeStyle = 'rgba(255,200,40,0.45)';
-    ctx.setLineDash([10, 10]);
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    for (const sx of [-1, 1]) pathSeg(ctx, r, [sx * COURT.PARK, LOT_BACK], [sx * COURT.PARK, LOT_EDGE]);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function drawCourt(ctx, r) {
-    const D = COURT.DW, L = COURT.HL, S = COURT.SW;
-    // opaque paint (pre-blended over the asphalt) is much cheaper to fill
-    fillPoly(ctx, r, [[-D - 1.2, -L - 2.5], [D + 1.2, -L - 2.5], [D + 1.2, L + 2.5], [-D - 1.2, L + 2.5]], '#17294a');
-    fillPoly(ctx, r, [[-S, -L], [S, -L], [S, L], [-S, L]], '#1b3a66');
-    const lines = [
-      [-D, -L, D, -L], [-D, L, D, L],
-      [-D, -L, -D, L], [D, -L, D, L],
-      [-S, -L, -S, L], [S, -L, S, L],
-      [-S, -COURT.SL, S, -COURT.SL], [-S, COURT.SL, S, COURT.SL],
-      [0, -COURT.SL, 0, COURT.SL],
-      [0, -L, 0, -L + 0.3], [0, L, 0, L - 0.3],
-    ];
-    // Glow pass, then the bright core. Each line is a strip painted flat on
-    // the court, so it narrows with distance like the court does and stays
-    // put as you move or turn. Far away a strip is kept at least a pixel or
-    // so wide; long lines are cut into short pieces so that width can change
-    // along them. All the pieces of a pass are filled in one go.
-    for (const pass of [0, 1]) {
-      const half = pass ? 0.04 : 0.15, minPx = pass ? 0.6 : 2;
-      const hw = (x, y) => Math.max(half, minPx / sizeAt(r, x, y, 0));
-      ctx.beginPath();
-      for (const [x1, y1, x2, y2] of lines) {
-        const len = Math.hypot(x2 - x1, y2 - y1);
-        const nx = -(y2 - y1) / len, ny = (x2 - x1) / len;
-        const n = Math.ceil(len / 1.5);
-        let ax = x1, ay = y1, aw = hw(ax, ay);
-        for (let i = 1; i <= n; i++) {
-          const bx = x1 + ((x2 - x1) * i) / n, by = y1 + ((y2 - y1) * i) / n, bw = hw(bx, by);
-          addGroundQuad(ctx, r, ax + nx * aw, ay + ny * aw, bx + nx * bw, by + ny * bw, bx - nx * bw, by - ny * bw, ax - nx * aw, ay - ny * aw);
-          ax = bx; ay = by; aw = bw;
-        }
-      }
-      ctx.fillStyle = pass ? PAL.line : PAL.lineGlow;
-      ctx.fill();
-    }
-    // pools of lamp light on the asphalt (big blended areas, so top quality only)
-    if (r.quality < 2) return;
-    ctx.save();
-    const cam = r.cam;
-    for (const [x, y, col] of LAMPS) {
-      const c = proj(r, x * 0.75, y, 0);
-      if (c.behind) continue;
-      const rad = 6.5 * sizeAt(r, x * 0.75, y, 0);
-      const squash = Math.max(0.15, cam.z / Math.hypot(x * 0.75 - cam.x, y - cam.y, cam.z));
-      ctx.drawImage(glowSprite(r, col, 0.3), c.x - rad, c.y - rad * squash, rad * 2, rad * 2 * squash);
-    }
-    ctx.restore();
-  }
-
-  function drawNet(ctx, r) {
-    const X = COURT.POST_X;
-    const pts = [];
-    for (let i = 0; i <= 24; i++) { const x = -X + (2 * X * i) / 24; pts.push([x, 0, CT.netHeight(x)]); }
-    fillPoly(ctx, r, [[-X, 0, 0], ...pts, [X, 0, 0]], 'rgba(255,63,180,0.09)');
-    ctx.strokeStyle = 'rgba(255,120,210,0.3)';
-    ctx.lineWidth = 0.7;
-    ctx.beginPath();
-    for (let i = 0; i <= 32; i++) {
-      const x = -X + (2 * X * i) / 32;
-      pathSeg(ctx, r, [x, 0, 0], [x, 0, CT.netHeight(x)]);
-    }
-    for (let k = 1; k < 5; k++) {
-      for (let i = 0; i < 24; i += 4) {
-        const a = pts[i], b = pts[Math.min(24, i + 4)];
-        pathSeg(ctx, r, [a[0], 0, (a[2] * k) / 5], [b[0], 0, (b[2] * k) / 5]);
-      }
-    }
-    ctx.stroke();
-    const w = Math.max(2, 0.07 * sizeAt(r, 0, 0, 1));
-    for (const pass of [0, 1]) {
-      ctx.strokeStyle = pass ? PAL.net : 'rgba(255,63,180,0.3)';
-      ctx.lineWidth = pass ? w : w * 4;
-      ctx.beginPath();
-      for (let i = 0; i < 24; i++) {
-        const sg = segment(r, pts[i], pts[i + 1]);
-        if (sg) { ctx.moveTo(sg[0].x, sg[0].y); ctx.lineTo(sg[1].x, sg[1].y); }
-      }
-      for (const x of [-X, X]) {
-        const sg = segment(r, [x, 0, 0], [x, 0, CT.netHeight(x) + 0.05]);
-        if (sg) { ctx.moveTo(sg[0].x, sg[0].y); ctx.lineTo(sg[1].x, sg[1].y); }
-      }
-      ctx.stroke();
-    }
-  }
-
-  // A parked car as a box, nose towards the court.
-  const CAR_PALETTE = ['#2a2f45', '#3b1f3f', '#1d3340', '#40342a', '#262626', '#18203a'];
-  for (const car of CARS) {
-    const body = CAR_PALETTE[Math.floor(hash(car.k * 3.7 + car.sx) * CAR_PALETTE.length)];
-    car.col = {
-      body, side: shade(body, -0.25), end: shade(body, -0.1), roof: shade(body, 0.12),
-      glow: hash(car.k * 5.1) > 0.5 ? 'rgba(255,63,180,0.16)' : 'rgba(37,217,255,0.14)',
-    };
-  }
-  // A car (with its glow on the ground) fits in a ball this big round its middle.
-  const CAR_R = 2.9;
-
-  function drawCar(ctx, r, car) {
-    const len = 4.3, wid = 1.8;
-    const x0 = car.x - len / 2, x1 = car.x + len / 2, y0 = car.y - wid / 2, y1 = car.y + wid / 2;
-    const c = r.cam, col = car.col;
-    // skip cars wholly behind you or off the sides of the screen
-    const v = toCam(c, car.x, car.y, 0.7);
-    if (v.z < -CAR_R) return;
-    if (v.z > CAR_R) {
-      const p = fromCamToScreen(c, v), rad = 1.3 * CAR_R * p.s;   // (with room for the stretch off to the sides)
-      if (p.x + rad < 0 || p.x - rad > r.W || p.y + rad < 0 || p.y - rad > r.H) return;
-    }
-    if (groundEllipse(ctx, r, car.x, car.y, len / 2 + 0.5)) {
-      ctx.fillStyle = col.glow;
-      ctx.fill();
-    }
-    const h1 = 0.75, h2 = 1.4;
-    const inner = car.sx > 0 ? x0 : x1;
-    const outer = car.sx > 0 ? x1 : x0;
-    // the two side faces and the end face that the camera can see
-    const nearY = c.y < car.y ? y0 : y1;
-    fillPoly(ctx, r, [[x0, nearY, 0.15], [x1, nearY, 0.15], [x1, nearY, h1], [x0, nearY, h1]], col.side);
-    const endX = Math.abs(c.x - inner) < Math.abs(c.x - outer) ? inner : outer;
-    fillPoly(ctx, r, [[endX, y0, 0.15], [endX, y1, 0.15], [endX, y1, h1], [endX, y0, h1]], col.end);
-    fillPoly(ctx, r, [[x0, y0, h1], [x1, y0, h1], [x1, y1, h1], [x0, y1, h1]], col.body);
-    const ci0 = car.sx > 0 ? x0 + 1.0 : x0 + 1.3, ci1 = car.sx > 0 ? x1 - 1.3 : x1 - 1.0;
-    fillPoly(ctx, r, [[ci0, y0 + 0.15, h1], [ci1, y0 + 0.15, h1], [ci1 - 0.3, y0 + 0.3, h2], [ci0 + 0.3, y0 + 0.3, h2]], 'rgba(120,160,220,0.3)');
-    fillPoly(ctx, r, [[ci0 + 0.3, y0 + 0.3, h2], [ci1 - 0.3, y0 + 0.3, h2], [ci1 - 0.3, y1 - 0.3, h2], [ci0 + 0.3, y1 - 0.3, h2]], col.roof);
-    ctx.save();
-    ctx.fillStyle = 'rgba(255,246,208,0.9)';
-    for (const yy of [y0 + 0.3, y1 - 0.3]) {
-      const l = proj(r, inner, yy, 0.55);
-      if (l.behind) continue;
-      ctx.beginPath(); ctx.arc(l.x, l.y, Math.max(1, 0.1 * l.s), 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  function drawLamp(ctx, r, lamp) {
-    const [x, y, col] = lamp;
-    const base = proj(r, x, y, 0);
-    ctx.strokeStyle = '#2a2a3a';
-    ctx.lineWidth = Math.max(1.5, 0.14 * (base.s || 10));
-    strokeSeg(ctx, r, [x, y, 0], [x, y, 7.5]);
-    strokeSeg(ctx, r, [x, y, 7.5], [x * 0.75, y, 7.5]);
-    const head = proj(r, x * 0.75, y, 7.5);
-    if (head.behind) return;
-    const gr = Math.max(10, 0.9 * head.s);
-    ctx.drawImage(glowSprite(r, col, 0.7), head.x - gr, head.y + 1 - gr * 0.6, gr * 2, gr * 1.2);
-    ctx.fillStyle = col;
-    ctx.beginPath(); ctx.ellipse(head.x, head.y + 1, Math.max(3, 0.35 * head.s), Math.max(1.5, 0.12 * head.s), 0, 0, Math.PI * 2); ctx.fill();
-  }
 
   // ---------------- players, ball, guides ----------------
   // The ball's shadow under the floodlights: tight and dark on the ground,
@@ -2148,7 +1807,7 @@
     ctx.restore();
   }
 
-  const CAR = 0, LAMP = 1, PLAYER = 2, NET = 3, BALL = 4;
+  const CAR = 0, LAMP = 1, PLAYER = 2, NET = 3, BALL = 4, PROP = 5;
   const scene = [];
   let sceneN = 0;
   function sceneItem(d, kind, o) {
@@ -2172,10 +1831,11 @@
   }
 
   function drawScene(ctx, r, g, human, info, land) {
-    drawSky(ctx, r);
+    const S = CT.scene2d;
+    S.drawSky(ctx, r);
     drawBillboard(ctx, r);
-    drawLot(ctx, r);
-    drawCourt(ctx, r);
+    S.drawLot(ctx, r);
+    S.drawCourt(ctx, r);
 
     for (const m of g.marks) {
       ctx.strokeStyle = `rgba(228,255,74,${(1 - m.age / 1.2) * 0.8})`;
@@ -2191,6 +1851,7 @@
     sceneN = 0;
     for (const car of CARS) sceneItem(depth(car.x, car.y), CAR, car);
     for (const lamp of LAMPS) sceneItem(depth(lamp[0], lamp[1]), LAMP, lamp);
+    for (const t of S.THINGS) sceneItem(depth(t.x, t.y), PROP, t);
     for (const p of g.players) {
       if (r.view === 'first' && p.side === human) continue;   // you are the camera
       sceneItem(depth(p.x, p.y), PLAYER, p);
@@ -2206,10 +1867,11 @@
     }
     for (let i = 0; i < sceneN; i++) {
       const it = scene[i], o = it.o;
-      if (it.kind === CAR) drawCar(ctx, r, o);
-      else if (it.kind === LAMP) drawLamp(ctx, r, o);
+      if (it.kind === CAR) S.drawCar(ctx, r, o);
+      else if (it.kind === LAMP) S.drawLamp(ctx, r, o);
+      else if (it.kind === PROP) S.drawProp(ctx, r, o);
       else if (it.kind === PLAYER) drawPlayer(ctx, r, g, o);
-      else if (it.kind === NET) drawNet(ctx, r);
+      else if (it.kind === NET) S.drawNet(ctx, r);
       else drawBall(ctx, r, g);
       it.o = null;
     }
@@ -2236,8 +1898,9 @@
   CT.ballCamOn = ballCamOn;
   CT.trailHeat = trailHeat;
   CT.trailWidth = trailWidth;
-  // for js/render3d.js
-  CT.R2D = { COURT, PAL, LAMPS, CARS, BOARD, BOARD_TEX, LOT_EDGE, LOT_BACK, STALL_IN, STALL_OUT, STALL_W, SPRITE_SCALE, hash, proj, sizeAt, playerPose, boardSource };
+  // for js/render3d.js, js/scene2d.js and js/people2d.js
+  CT.R2D = { COURT, PAL, LAMPS, CARS, BOARD, BOARD_TEX, NEXT_DROP, LOT_EDGE, LOT_BACK, STALL_IN, STALL_OUT, STALL_W, SPRITE_SCALE,
+    hash, hexA, proj, sizeAt, toCam, camPoint, clipToPath, addGroundQuad, segment, glowSprite, playerPose, boardSource };
   CT.showBillboard = showBillboard;
   CT.BOARD_ANIMS = Object.keys(BOARD_ANIMS);
   CT.drawBoardAnim = (id, ctx, r, age, data) => BOARD_ANIMS[id](ctx, r, age, data);
