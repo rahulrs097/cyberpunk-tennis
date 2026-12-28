@@ -94,6 +94,7 @@
   // A lob is a slow swipe: its timing is judged up to LOB_LEAD seconds before
   // the finger lifts (input.lead), and it forgives LOB_EASE times as much mistiming.
   const LOB_LEAD = 0.18;
+  const SENSOR_LAG = 0.35;      // the most a sensor swing's timing can be put back (s)
   const LOB_EASE = 1.5;
   const OVERHIT = 0.3;          // input.over from which the shot callout says Overhit
   const EASY = 0.6;             // share of the CPU's mistiming that an easy ball takes away
@@ -524,8 +525,12 @@
   }
 
   // How much earlier than the finger lifted a swipe's timing counts from.
+  // (`lag`, real seconds: a swing seen by a sensor, such as the camera,
+  // that reached the game this long after the racket arm was fastest)
   function swingLead(input) {
-    return input && input.lob && Number.isFinite(input.lead) ? clamp(input.lead, 0, LOB_LEAD) : 0;
+    if (!input) return 0;
+    const lob = input.lob && Number.isFinite(input.lead) ? clamp(input.lead, 0, LOB_LEAD) : 0;
+    return lob + (Number.isFinite(input.lag) ? clamp(input.lag, 0, SENSOR_LAG) : 0);
   }
   // The widest timing window p has for this swipe (more for a lob), for a
   // ball going at `v` m/s where it's met (unknown: as for a typical one).

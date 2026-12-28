@@ -17,7 +17,9 @@ test("each page runs its own scripts and nobody else's", () => {
   for (const f of ['index.html', 'privacy.html']) {
     const html = read(f), csp = policy(html);
     const hashes = inlineScripts(html).map((s) => `'sha256-${crypto.createHash('sha256').update(s).digest('base64')}'`);
-    assert.deepEqual(csp['script-src'].filter((s) => s !== "'self'").sort(), hashes.sort(), `${f}: an inline script changed, so the script-src in its Content-Security-Policy has to list these hashes`);
+    // ('wasm-unsafe-eval' lets WebAssembly compile, for the camera swing's
+    // body tracking; it doesn't allow eval() or any other script)
+    assert.deepEqual(csp['script-src'].filter((s) => s !== "'self'" && s !== "'wasm-unsafe-eval'").sort(), hashes.sort(), `${f}: an inline script changed, so the script-src in its Content-Security-Policy has to list these hashes`);
     assert.ok(html.indexOf('Content-Security-Policy') < html.indexOf('<script'), `${f}: the policy has to come before the first script`);
     assert.deepEqual(csp['base-uri'], ["'none'"]);
     assert.ok(!/\son[a-z]+\s*=\s*["']/i.test(html.replace(/<(script|style)[\s\S]*?<\/\1>/g, '')), `${f}: an inline handler like onclick="" would be blocked`);

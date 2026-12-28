@@ -248,6 +248,18 @@
   let practiceWing = 'fh';
   try { practiceWing = WING_NAMES[localStorage.getItem('ct.pwing')] ? localStorage.getItem('ct.pwing') : 'fh'; } catch (e) { /* storage is optional */ }
 
+  // Practice can be swung with the camera instead of swiped (a trial: see
+  // camswing.js). Then automove does the running and every "swipe" in the
+  // words on screen is a "swing".
+  let practiceCam = false;
+  try { practiceCam = localStorage.getItem('ct.pswing') === 'cam'; } catch (e) { /* storage is optional */ }
+  const camOn = () => !!(tut && tut.practice && tut.practice.cam);
+  const camWords = (t) => (camOn() && typeof t === 'string' ? t.replace(/\bswipe/g, 'swing').replace(/\bSwipe/g, 'Swing') : t);
+  function camSwung(input) {
+    if (!game || paused || !camOn() || game.control[me] !== 'human') return;
+    playShot(input);
+  }
+
   // the lesson being played: a tutorial step, or the shot being practised
   function lesson() { return tut.practice || LESSONS[tut.i]; }
 
@@ -257,12 +269,15 @@
     const wing = T.wing ? practiceWing : undefined;
     me = 0;
     tut = { i: 0, done: 0, made: 0, tried: 0, streak: 0, best: 0,
-      practice: { ...T, wing, title: T.title + (wing ? ' · ' + WING_NAMES[wing] : ''), need: Infinity, intro: T.hint } };
+      practice: { ...T, wing, title: T.title + (wing ? ' · ' + WING_NAMES[wing] : ''), need: Infinity, intro: T.hint, cam: practiceCam } };
+    if (practiceCam) Object.assign(tut.practice, { hint: camWords(T.hint), intro: camWords(T.hint), fix: camWords(T.fix), not: camWords(T.not) });
     $('practice').hidden = true;
     runLesson();
+    if (practiceCam) CT.CamSwing.start(camSwung, $('camView'));
   }
 
   function showPractice() {
+    document.querySelectorAll('[data-pswing]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.pswing === 'cam') === practiceCam)));
     document.querySelectorAll('[data-wing]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.wing === practiceWing)));
     $('practice').hidden = false;
     $('practice').scrollTop = 0;
@@ -333,10 +348,10 @@
     // the last lesson is a real point against the easiest CPU
     // (lessons and practice keep the old slow 75% clock, slower than Chill's)
     if (L.rally) beginMatch({ ...chars, control: ['human', 'cpu'], autoMove: [autoMove, false], ...CT.levelOpts('chill'), timeScale: LESSON_TIME });
-    else beginMatch({ ...chars, timeScale: LESSON_TIME, control: ['human', 'feeder'], autoMove: [autoMove && !L.move, false],
+    else beginMatch({ ...chars, timeScale: LESSON_TIME, control: ['human', 'feeder'], autoMove: [(autoMove || camOn()) && !L.move, false],
       drill: { serve: !!L.serve, wing: L.wing, feed: L.feed, far: !!L.far, reps: 0, vary: !!tut.practice } });
     showMsg(L.title, L.intro, 'neutral');
-    tut.ghost = !!L.swipe;
+    tut.ghost = !!L.swipe && !camOn();
     hintForState();
   }
 
@@ -378,8 +393,8 @@
       realSfx(good ? 'won' : 'lost', {});
       const score = `${tut.made} of ${tut.tried}`;
       if (good) showMsg(tut.streak >= 3 ? tut.streak + ' in a row' : 'Nice', score, 'good');
-      else { const [big, sub] = advice(L, d); showMsg(big, sub + ' · ' + score, 'warn'); }
-      if (good || L.swipe === 'move' || !unmakeable(d)) showSwipe(L, !good);
+      else { const [big, sub] = advice(L, d); showMsg(camWords(big), camWords(sub) + ' · ' + score, 'warn'); }
+      if (!camOn() && (good || L.swipe === 'move' || !unmakeable(d))) showSwipe(L, !good);
       updateHud();
       return;
     }
@@ -2195,6 +2210,7 @@
     if (typeof note !== 'string') note = '';
     stopRec();
     setDemo(false);
+    CT.CamSwing.stop();
     $('menuNote').textContent = note;
     $('menuNote').hidden = !note;
     requestAnimationFrame(drawPortraits);
@@ -3107,6 +3123,11 @@
       b.addEventListener('click', () => { ensureAudio(); startPractice(T.id); });
       $('practiceShots').appendChild(b);
     });
+    document.querySelectorAll('[data-pswing]').forEach((b) => b.addEventListener('click', () => {
+      practiceCam = b.dataset.pswing === 'cam';
+      try { localStorage.setItem('ct.pswing', practiceCam ? 'cam' : 'swipe'); } catch (e) { /* storage is optional */ }
+      document.querySelectorAll('[data-pswing]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    }));
     document.querySelectorAll('[data-wing]').forEach((b) => b.addEventListener('click', () => {
       practiceWing = b.dataset.wing;
       try { localStorage.setItem('ct.pwing', practiceWing); } catch (e) { /* storage is optional */ }

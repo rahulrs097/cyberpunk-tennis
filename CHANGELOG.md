@@ -23,6 +23,8 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+- Practice can be played by swinging your arm in front of the camera (a trial).
+
 ## 1.13.0 - 2026-12-27
 
 - Tiebreak trophies can be won in any set's tiebreak, and one-set trophies in each set of a best of 3.
