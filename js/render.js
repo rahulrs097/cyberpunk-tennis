@@ -803,7 +803,7 @@
   // all, so the sign could be drawn once in a plain system font and kept.
   let fontLoaded = 0;
   if (document.fonts && document.fonts.load) {
-    Promise.all(['900 20px Tektur', '700 20px Tektur', '600 20px "Chakra Petch"'].map((f) => document.fonts.load(f)))
+    Promise.all(['20px Bangers', '900 20px Tektur', '700 20px Tektur', '600 20px "Chakra Petch"'].map((f) => document.fonts.load(f)))
       .then(() => { fontLoaded = 1; }, () => { fontLoaded = 1; });
   } else fontLoaded = 1;
   function fontReady() { return fontLoaded; }
@@ -812,6 +812,50 @@
   // chip, which a phone can wipe while another app has the screen (the 3D
   // view sends them to the chip as textures anyway)
   const KEEP = { willReadFrequently: true };
+
+  // On the Cyberpunk court the sign is drawn like everything else there:
+  // comic lettering in flat colour, ink round it, a side as if cut from a
+  // board and a lighter top half, on a panel with rays behind the words.
+  // (The 3D themes keep their lit LED letters.)
+  const INK = '#0c0720';
+  const blend = (a, b, k) => {
+    const p = parseInt(a.slice(1), 16), q = parseInt(b.slice(1), 16);
+    return '#' + [16, 8, 0].map((i) => Math.round(((p >> i) & 255) * (1 - k) + ((q >> i) & 255) * k).toString(16).padStart(2, '0')).join('');
+  };
+  // x, y: its middle. It gets smaller rather than wider than maxW.
+  // Returns its width.
+  function inkWord(ctx, text, x, y, size, color, maxW) {
+    const font = (px) => { ctx.font = `${px}px Bangers, Tektur, sans-serif`; return ctx.measureText(text); };
+    let m = font(size);
+    // (room for the ink and the slant)
+    const room = maxW - size * 0.2;
+    if (m.width > room) { size *= room / m.width; m = font(size); }
+    const up = m.actualBoundingBoxAscent || size * 0.72, down = m.actualBoundingBoxDescent || 0;
+    const d = size * 0.07, by = y + (up - down) / 2 - d / 2;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = INK; ctx.lineWidth = Math.max(4, size * 0.15);
+    ctx.strokeText(text, x + d * 0.7, by + d); ctx.strokeText(text, x, by);
+    ctx.fillStyle = blend(color, '#3a1070', 0.55);
+    for (const k of [1, 0.66, 0.33]) ctx.fillText(text, x + d * 0.7 * k, by + d * k);
+    ctx.fillStyle = color; ctx.fillText(text, x, by);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x - maxW, by - up - 4, maxW * 2, up * 0.5 + 4); ctx.clip();
+    ctx.fillStyle = blend(color, '#ffffff', 0.55); ctx.fillText(text, x, by);
+    ctx.restore();
+    return m.width;
+  }
+  // the panel, its rays spreading from cx
+  function inkPanel(ctx, cx) {
+    const W = BOARD_TEX.w, H = BOARD_TEX.h, y = H / 2, R = W * 1.2;
+    ctx.fillStyle = '#231550'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#2f1d66';
+    ctx.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2, b = a + Math.PI / 16;
+      ctx.moveTo(cx, y); ctx.lineTo(cx + Math.cos(a) * R, y + Math.sin(a) * R); ctx.lineTo(cx + Math.cos(b) * R, y + Math.sin(b) * R); ctx.closePath();
+    }
+    ctx.fill();
+  }
 
   function boardTexture(r, text, color) {
     const t = r.boardTex || (r.boardTex = document.createElement('canvas'));
@@ -825,23 +869,22 @@
     const W = BOARD_TEX.w, H = BOARD_TEX.h;
     t.width = W; t.height = H;
     const ctx = t.getContext('2d', KEEP);
-    ctx.fillStyle = led ? '#050506' : 'rgba(8,6,22,0.82)';
-    ctx.fillRect(0, 0, W, H);
     if (!led) {
-      ctx.strokeStyle = '#ff3fb4'; ctx.lineWidth = 6;
-      ctx.shadowColor = '#ff3fb4'; ctx.shadowBlur = 14;
-      ctx.strokeRect(8, 8, W - 16, H - 16);
+      inkPanel(ctx, W / 2);
+      inkWord(ctx, text, W / 2, H / 2, 142, color, W - 50);
+      boardBorder(ctx);
+      return t;
     }
+    ctx.fillStyle = '#050506';
+    ctx.fillRect(0, 0, W, H);
     let size = 104;
     ctx.font = `900 ${size}px Tektur, sans-serif`;
     const fit = (W - 70) / ctx.measureText(text).width;
     if (fit < 1) { size = Math.floor(size * fit); ctx.font = `900 ${size}px Tektur, sans-serif`; }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.shadowColor = color; ctx.shadowBlur = led ? 0 : 22;
     ctx.fillStyle = color;
     ctx.fillText(text, W / 2, H / 2 + 4);
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = led ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.75)';   // hot core of the neon
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';   // hot core of the letters
     ctx.fillText(text, W / 2, H / 2 + 4);
     return t;
   }
@@ -864,9 +907,8 @@
     const W = BOARD_TEX.w, H = BOARD_TEX.h, m = 12, img = cur.photo;
     const led = !!r.want3d;   // (as boardTexture: a real LED sign in the 3D themes)
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = led ? '#050506' : 'rgba(8,6,22,0.88)';
-    ctx.fillRect(0, 0, W, H);
     const side = cur.score ? -m : H - 2 * m;
+    if (led) { ctx.fillStyle = '#050506'; ctx.fillRect(0, 0, W, H); } else inkPanel(ctx, (m + side + W) / 2);
     ctx.strokeStyle = led ? '#1c1d20' : '#ff3fb4'; ctx.lineWidth = 6;
     if (!led) ctx.strokeRect(8, 8, W - 16, H - 16);
     if (!cur.score) {
@@ -879,6 +921,16 @@
     }
     const cx = (m + side + W) / 2, tw = W - side - 60, pl = cur.ping;
     const y = pl ? H * 0.55 : cur.label ? H * 0.64 : H / 2 + 4;
+    const pingCol = pl && (pl.red ? PAL.warn : pl.slow ? '#e4ff4a' : '#25d9ff'), ping = pl && (pl.direct ? 'DIRECT PING ' : 'RELAY PING ') + pl.ms + ' MS';
+    if (!led) {
+      const big = pl ? 76 : cur.label ? 92 : 124, serve = cur.server === 0 || cur.server === 1;
+      if (cur.label) inkWord(ctx, cur.label, cx, H * (pl ? 0.2 : 0.23), 40, '#e8f6ff', tw);
+      if (pl) inkWord(ctx, ping, cx, H * 0.83, 30, pingCol, tw);
+      const half = inkWord(ctx, cur.text, cx, pl ? H * 0.52 : cur.label ? H * 0.62 : H / 2, big, cur.color, serve ? tw - 60 : tw) / 2;
+      // a ball by the score of whoever serves (yours on the left)
+      if (serve) inkBall(ctx, cur.server === 0 ? cx - half - 30 : cx + half + 30, pl ? H * 0.52 : H * 0.62, 11, { ...BALL_LOOK, neon: false, long: 0, flat: 0, roll: 0.6, ax: 0.6, ay: 0.8, az: 0 });
+      return;
+    }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     if (cur.label) {
       ctx.font = '700 32px Tektur, sans-serif';
@@ -888,8 +940,8 @@
     // the score's ping line, in the ping's colour
     if (pl) {
       ctx.font = '700 22px Tektur, sans-serif';
-      ctx.fillStyle = pl.red ? PAL.warn : pl.slow ? '#e4ff4a' : '#25d9ff';
-      ctx.fillText((pl.direct ? 'DIRECT PING ' : 'RELAY PING ') + pl.ms + ' MS', cx, H * 0.84, tw);
+      ctx.fillStyle = pingCol;
+      ctx.fillText(ping, cx, H * 0.84, tw);
     }
     ctx.font = `900 ${pl ? 60 : cur.score ? 76 : cur.label ? 64 : 80}px Tektur, sans-serif`;
     // a ball by the score of whoever serves (yours on the left)
@@ -900,10 +952,8 @@
       ctx.fillStyle = PAL.ball; ctx.fill();
     }
     ctx.fillStyle = cur.color;
-    if (r.quality && !led) { ctx.shadowColor = cur.color; ctx.shadowBlur = 18; }
     ctx.fillText(cur.text, cx, y, tw);
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = led ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.7)';
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
     ctx.fillText(cur.text, cx, y, tw);
   }
 
@@ -959,9 +1009,7 @@
       const a = PX(q[0]), b = PX(q[1]), c = PY(q[2]), d = PY(q[3]);
       ctx.fillRect(Math.min(a, b), Math.min(c, d), Math.abs(b - a), Math.abs(d - c));
     };
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = 'rgba(8,6,22,0.88)';
-    ctx.fillRect(0, 0, W, H);
+    boardFrame(ctx, r, (vx + vw + W) / 2);
     ctx.save();
     ctx.beginPath(); ctx.rect(vx, vy, vw, vh); ctx.clip();
     // the court as it looks in the current theme: charcoal, or (Concrete
@@ -993,6 +1041,11 @@
     const col = out ? PAL.warn : '#3fff9a', cx = (vx + vw + W) / 2, tw = W - vx - vw - 30;
     const mm = Math.max(1, Math.round(Math.abs(m) * 1000));
     const dist = mm < 10 ? mm + ' MM' : Math.round(mm / 10) + ' CM';
+    if (!con) {
+      inkWord(ctx, out ? 'OUT' : 'IN', cx, H * 0.36, 92, col, tw + 14);
+      inkWord(ctx, dist, cx, H * 0.75, 46, '#e8f6ff', tw + 14);
+      return;
+    }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.font = '900 60px Tektur, sans-serif';
     ctx.fillStyle = col;
@@ -1010,6 +1063,7 @@
   // frame from its age in seconds.
   const ease = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
   function neonText(ctx, r, text, x, y, size, color, maxW) {
+    if (!r.want3d) { inkWord(ctx, text, x, y - 2, size * 1.3, color, maxW + 20); return; }
     ctx.font = `900 ${size}px Tektur, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = color;
@@ -1019,9 +1073,10 @@
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
     ctx.fillText(text, x, y, maxW);
   }
-  function boardFrame(ctx) {
+  function boardFrame(ctx, r, cx = BOARD_TEX.w / 2) {
     const W = BOARD_TEX.w, H = BOARD_TEX.h;
     ctx.clearRect(0, 0, W, H);
+    if (!r.want3d) { inkPanel(ctx, cx); return; }
     ctx.fillStyle = 'rgba(8,6,22,0.88)';
     ctx.fillRect(0, 0, W, H);
   }
@@ -1036,7 +1091,7 @@
   // lights on, then nudges forward and settles.
   function animParking(ctx, r, age) {
     const W = BOARD_TEX.w, H = BOARD_TEX.h;
-    boardFrame(ctx);
+    boardFrame(ctx, r);
     // the two bays, side by side along the kerb at the bottom
     const bays = [W * 0.28, W * 0.72], bw = W * 0.42, by = H - 22;
     ctx.strokeStyle = '#ffd23a'; ctx.lineWidth = 3; ctx.setLineDash([12, 9]);
@@ -1069,9 +1124,10 @@
       // the body: the word, on wheels
       ctx.font = '900 40px Tektur, sans-serif';
       const w = Math.min(bw - 30, ctx.measureText(words[i]).width + 22);
-      ctx.fillStyle = 'rgba(37,217,255,0.16)';
-      ctx.strokeStyle = '#25d9ff'; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.rect(-w / 2, -22, w, 40); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.rect(-w / 2, -22, w, 40);
+      if (!r.want3d) { ctx.strokeStyle = INK; ctx.lineWidth = 9; ctx.stroke(); }
+      ctx.fillStyle = r.want3d ? 'rgba(37,217,255,0.16)' : '#1d4a86'; ctx.fill();
+      ctx.strokeStyle = '#25d9ff'; ctx.lineWidth = 2.5; ctx.stroke();
       neonText(ctx, r, words[i], 0, -1, 34, '#25d9ff', w - 16);
       ctx.fillStyle = '#0d0b1c'; ctx.strokeStyle = '#7af6ff'; ctx.lineWidth = 2;
       for (const wx of [-w / 2 + 18, w / 2 - 18]) { ctx.beginPath(); ctx.arc(wx, 19, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
@@ -1090,7 +1146,7 @@
   // the words and pulls them in across the sign, then lets go.
   function animTentacle(ctx, r, age) {
     const W = BOARD_TEX.w, H = BOARD_TEX.h, c = CT.CHARACTERS.octopus.colors;
-    boardFrame(ctx);
+    boardFrame(ctx, r);
     const grow = ease(age / 0.7), pull = ease((age - 0.7) / 0.7), let_go = ease((age - 1.6) / 0.6);
     // where the words are: dragged in from the left, then held in the middle
     const textX = -160 + (W / 2 + 160) * pull;
@@ -1122,10 +1178,11 @@
     // the words, behind the arm
     neonText(ctx, r, 'THE TENTACLE', textX, H / 2 + 4, 70, c.main, W - 70);
     // the arm: thick at the base, thin at the tip, with suckers along it
-    for (let i = 0; i < pts.length; i++) {
+    // (on the Cyberpunk court, over its own shape in ink)
+    for (const ink of r.want3d ? [0] : [4, 0]) for (let i = 0; i < pts.length; i++) {
       const rad = 18 * (1 - i / (pts.length + 4)) + 2;
-      ctx.beginPath(); ctx.arc(pts[i][0], pts[i][1], rad, 0, Math.PI * 2);
-      ctx.fillStyle = c.main; ctx.fill();
+      ctx.beginPath(); ctx.arc(pts[i][0], pts[i][1], rad + ink, 0, Math.PI * 2);
+      ctx.fillStyle = ink ? INK : c.main; ctx.fill();
     }
     if (r.quality) { ctx.shadowColor = c.glow; ctx.shadowBlur = 10; }
     ctx.fillStyle = '#e8d8ff';
@@ -1141,7 +1198,7 @@
   // four shots light up one by one, then the name.
   function animThought(ctx, r, age) {
     const W = BOARD_TEX.w, H = BOARD_TEX.h, c = CT.CHARACTERS.philosopher.colors;
-    boardFrame(ctx);
+    boardFrame(ctx, r);
     const cx = W / 2 + 30, cy = H / 2 - 2;
     // the trail of small bubbles from the bottom left
     const trail = [[50, H - 26, 7], [86, H - 40, 11], [130, H - 54, 15]];
@@ -1167,6 +1224,10 @@
         ctx.arc(Math.cos(a) * rx, Math.sin(a) * ry, pr, 0, Math.PI * 2);
       }
       // outlined first, then filled over, so only the cloud's outer edge shows
+      if (!r.want3d) {
+        ctx.moveTo(rx, 0); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = INK; ctx.lineWidth = 12; ctx.stroke();
+      }
       ctx.strokeStyle = c.main; ctx.lineWidth = 5;
       if (r.quality) { ctx.shadowColor = c.glow; ctx.shadowBlur = 12; }
       ctx.stroke();
@@ -1185,7 +1246,7 @@
       let x = cx - (ws.reduce((a, b) => a + b, 0) + gap * 3) / 2;
       shots.forEach((s, i) => {
         const lit = age > 0.8 + i * 0.28, mid = x + ws[i] / 2;
-        neonText(ctx, r, s, mid, cy - 8, size, lit ? c.glow : 'rgba(236,230,255,0.25)', 200);
+        neonText(ctx, r, s, mid, cy - 8, size, lit ? c.glow : r.want3d ? 'rgba(236,230,255,0.25)' : '#5a5288', 200);
         if (lit) neonText(ctx, r, '✓', mid, cy + 26, 20, '#3fff9a', 40);
         x += ws[i] + gap;
       });
@@ -1201,7 +1262,7 @@
   // and the serve's speed is left glowing where it passed, then the name.
   function animRocket(ctx, r, age, data) {
     const W = BOARD_TEX.w, H = BOARD_TEX.h;
-    boardFrame(ctx);
+    boardFrame(ctx, r);
     const fly = Math.min(1, age / 0.9), y = H / 2 + 6;
     const k = fly * fly;   // speeding up as it goes
     const rx = -60 + (W + 160) * k;
@@ -1245,6 +1306,10 @@
     if (rx < W + 60) {
       ctx.save();
       ctx.translate(rx, y);
+      if (!r.want3d) {
+        ctx.beginPath(); ctx.moveTo(34, 0); ctx.quadraticCurveTo(18, -14, -16, -12); ctx.lineTo(-28, -22); ctx.lineTo(-22, 0); ctx.lineTo(-28, 22); ctx.lineTo(-16, 12); ctx.quadraticCurveTo(18, 14, 34, 0); ctx.closePath();
+        ctx.strokeStyle = INK; ctx.lineWidth = 8; ctx.lineJoin = 'round'; ctx.stroke();
+      }
       ctx.fillStyle = '#e8f6ff';
       ctx.beginPath(); ctx.moveTo(34, 0); ctx.quadraticCurveTo(18, -14, -16, -12); ctx.lineTo(-16, 12); ctx.quadraticCurveTo(18, 14, 34, 0); ctx.fill();
       ctx.fillStyle = '#ff3f6c';
@@ -1305,10 +1370,10 @@
   function boardSource(r) {
     const now = performance.now() / 1000;
     const cur = boardText(r, now);
-    // a new word flickers on, then hums
+    // a new word flickers on, then hums (barely, on the drawn sign)
     const age = now - cur.from;
     // (no flicker for someone who has asked their phone for less motion)
-    const on = cur.anim ? 1 : age < 0.35 && !CALM ? (Math.floor(age * 24) % 2 ? 0.25 : 1) : 0.88 + 0.12 * Math.sin(now * 3);
+    const on = cur.anim ? 1 : age < 0.35 && !CALM ? (Math.floor(age * 24) % 2 ? 0.25 : 1) : r.want3d ? 0.88 + 0.12 * Math.sin(now * 3) : 0.96 + 0.04 * Math.sin(now * 3);
     let src;
     if (cur.ad) {
       // a picture that doesn't change: drawn once per ad

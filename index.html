@@ -40,10 +40,11 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <!-- the game's own fonts, kept with the game (fonts/, SIL Open Font
      License) so they load wherever the game does, offline too; the
-     billboard's Tektur and the UI's Chakra Petch are fetched first -->
+     menus' Tektur and Chakra Petch are fetched first -->
 <link rel="preload" href="fonts/tektur-latin-900-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/chakra-petch-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+  @font-face { font-family: "Bangers"; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/bangers-latin-400-normal.woff2) format("woff2"); }
   @font-face { font-family: "Tektur"; font-style: normal; font-weight: 500; font-display: swap; src: url(fonts/tektur-latin-500-normal.woff2) format("woff2"); }
   @font-face { font-family: "Tektur"; font-style: normal; font-weight: 700; font-display: swap; src: url(fonts/tektur-latin-700-normal.woff2) format("woff2"); }
   @font-face { font-family: "Tektur"; font-style: normal; font-weight: 900; font-display: swap; src: url(fonts/tektur-latin-900-normal.woff2) format("woff2"); }
@@ -894,7 +895,7 @@
       <section class="rel"><h3>Code and fonts</h3><ul>
         <li><a href="vendor/three/LICENSE" target="_blank" rel="noopener">three.js</a> (MIT)</li>
         <li><a href="vendor/mediabunny/LICENSE" target="_blank" rel="noopener">Mediabunny</a>, for recorded clips (MPL 2.0)</li>
-        <li><a href="fonts/OFL-Tektur.txt" target="_blank" rel="noopener">Tektur</a> and <a href="fonts/OFL-Chakra-Petch.txt" target="_blank" rel="noopener">Chakra Petch</a> fonts (SIL Open Font License 1.1)</li>
+        <li><a href="fonts/OFL-Tektur.txt" target="_blank" rel="noopener">Tektur</a>, <a href="fonts/OFL-Chakra-Petch.txt" target="_blank" rel="noopener">Chakra Petch</a> and <a href="fonts/OFL-Bangers.txt" target="_blank" rel="noopener">Bangers</a> fonts (SIL Open Font License 1.1)</li>
       </ul></section>
     </div>
     <button class="btn primary" id="creditsClose">Done</button>

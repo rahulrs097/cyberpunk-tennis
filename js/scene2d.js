@@ -15,7 +15,7 @@
   // it. (Any blacker and the ball's shadow, which shows its height, is lost.)
   // out / in: outside and inside the singles lines; arrow, stripe: the shapes
   // over each; slot: the channel the lines are set in
-  const PAINT = { out: '#1f1e2a', in: '#2d2c3b', arrow: '#3b3a4e', stripe: '#282735', name: '#74306c', edge: '#b0368a', slot: '#0f0e18' };
+  const PAINT = { out: '#1f1e2a', in: '#2d2c3b', arrow: '#3b3a4e', stripe: '#282735', edge: '#b0368a', slot: '#0f0e18' };
   const LOT_X = 28;                                   // the roof's half width
 
   // ---------------- lamp light ----------------
@@ -338,34 +338,6 @@
     return a;
   }
   const CW = COURT.DW + 1.2, CL = COURT.HL + 2.5;   // the painted court's half size
-  // Block letters, as strokes on a grid 4 wide and 6 high
-  const GLYPHS = {
-    C: [[4, 6, 1, 6, 0, 5, 0, 1, 1, 0, 4, 0]], Y: [[0, 6, 0, 4, 1, 3, 3, 3, 4, 4, 4, 6], [2, 3, 2, 0]],
-    B: [[0, 3, 3, 3, 4, 4, 4, 5, 3, 6, 0, 6, 0, 0, 3, 0, 4, 1, 4, 2, 3, 3]], E: [[4, 6, 0, 6, 0, 0, 4, 0], [0, 3, 3, 3]],
-    R: [[0, 0, 0, 6, 3, 6, 4, 5, 4, 4, 3, 3, 0, 3], [2.4, 3, 4, 1.4, 4, 0]], P: [[0, 0, 0, 6, 3, 6, 4, 5, 4, 4, 3, 3, 0, 3]],
-    U: [[0, 6, 0, 1, 1, 0, 3, 0, 4, 1, 4, 6]], N: [[0, 0, 0, 6, 3, 6, 4, 5, 4, 0]], K: [[0, 0, 0, 6], [4, 6, 4, 5, 2, 3, 0, 3], [2, 3, 4, 1, 4, 0]],
-  };
-  // a band along a line of points, its corners mitred: one flat shape
-  function band(pts, t) {
-    const l = [], r = [], n = pts.length;
-    for (let i = 0; i < n; i++) {
-      const dir = (a, b) => { const x = b[0] - a[0], y = b[1] - a[1], d = Math.hypot(x, y); return [x / d, y / d]; };
-      const u = i ? dir(pts[i - 1], pts[i]) : dir(pts[0], pts[1]), v = i < n - 1 ? dir(pts[i], pts[i + 1]) : u;
-      let mx = -u[1] - v[1], my = u[0] + v[0]; const k = Math.min(1.1, 1 / ((mx * -u[1] + my * u[0]) || 1)) * t;
-      mx *= k; my *= k;
-      l.push([pts[i][0] + mx, pts[i][1] + my]); r.unshift([pts[i][0] - mx, pts[i][1] - my]);
-    }
-    return [...l, ...r];
-  }
-  // a word on the ground, reading from the near end (up = 1) or the far one
-  function word(text, x, y, w, h, up) {
-    const out = [], u = w / (text.length * 5.7 - 1.7), v = h / 6;
-    [...text].forEach((ch, i) => { for (const l of GLYPHS[ch]) {
-      const pts = []; for (let k = 0; k < l.length; k += 2) pts.push([l[k], l[k + 1]]);
-      out.push(flat(...band(pts, 0.5).map(([px, py]) => [x + up * ((px + i * 5.7) * u - w / 2), y + up * (py * v - h / 2)])));
-    } });
-    return out;
-  }
   // The court's paint, bold like a street court's: arrowheads up the middle,
   // stripes down the sides and a bright edge. Close in tone, so the ball
   // always stands out, and matt: no shine.
@@ -455,7 +427,7 @@
     for (const d of [-1, 1]) for (const y of [CL + 0.33, CL + 1.75]) hatch.push(rect(-5.6, d * y, 6.3, d * (y + 0.12)));
     deck.splice(4, 0, ['#372d51', 1, hatch]);
     const small = THINGS.filter((s) => s.pool).map((s) => [hexA(s.pool[3], 0.16), 1, [disc(s.pool[0], s.pool[1], s.pool[2])]]);
-    GROUND = { deck, over, pools, small, name: [1, -1].map((up) => [1, -1].flatMap((d) => word('CYBERPUNK', 0, d * (COURT.HL + 1.3), 6.4, 1.1, up))) };
+    GROUND = { deck, over, pools, small };
   }
   function paintFlat(ctx, r, list) {
     for (const [col, least, shapes] of list) {
@@ -552,7 +524,6 @@
     fill(ctx, r, rect(-CW, -CL, CW, CL), PAINT.out);
     fill(ctx, r, rect(-S, -L, S, L), PAINT.in);
     paintFlat(ctx, r, GROUND.over);
-    if (r.quality) paintFlat(ctx, r, [[PAINT.name, 1, GROUND.name[r.cam.F.y < 0 ? 1 : 0]]]);
     paintFlat(ctx, r, GROUND.pools);
     for (const a of NET_SHADOWS) fill(ctx, r, a, 'rgba(5,4,20,0.26)');
     // Each line is a lit strip set in the court: the dark channel it sits in

@@ -80,3 +80,20 @@ test('the ball draws in a match with the real look too, and its seam rolls', () 
   assert.equal(c.CT.R2D.BALL_LOOK.neon, false);
   assert.deepEqual(c.made.flatMap((s) => s.bad).slice(0, 5), []);
 });
+
+test('the billboard draws everything it can say, drawn or as an LED sign', () => {
+  const { CT, r, made, look } = flatCourt();
+  look(2, 'chase');
+  for (const led of [false, true]) {
+    r.want3d = led;
+    const show = () => { const { src, on } = CT.R2D.boardSource(r); assert.ok(src && on > 0); };
+    CT.showOpponent(r, { name: 'A name of sixteen' }); show(); CT.showOpponent(r, null); show();
+    for (const word of ['OMG!!', 'PAINTING THE LINES', '']) { CT.showBillboard(r, word, '#ff3fb4', 3); show(); }
+    for (const m of [0.03, -0.004]) { CT.showLineCall(r, { m, x: 4.1, y: 6, vx: 4, vy: 22, box: null }, 3); r.board.from -= 1; show(); }
+    for (const id of CT.BOARD_ANIMS) for (const age of [0.2, 0.9, 1.5, 2.6]) { CT.showBillboard(r, 'X', '#25d9ff', 9, id, { kmh: 214 }); r.board.from -= age; show(); }
+    r.board = null;
+    for (const server of [0, 1]) { CT.showScore(r, { text: '30-15', label: '2-1', server }); show(); CT.showPing(r, { ms: 90, slow: true }); show(); CT.showPing(r, null); }
+    CT.showScore(r, null); CT.showPing(r, { ms: 900, held: true }); show(); CT.showPing(r, null);
+  }
+  assert.deepEqual(made.flatMap((s) => s.bad).slice(0, 5), []);
+});

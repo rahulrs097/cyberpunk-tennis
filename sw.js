@@ -39,6 +39,7 @@ const SHELL = [
   'js/strokes.js',
   'js/vec3.js',
   'img/billboard.jpg',
+  'fonts/bangers-latin-400-normal.woff2',
   'fonts/tektur-latin-500-normal.woff2',
   'fonts/tektur-latin-700-normal.woff2',
   'fonts/tektur-latin-900-normal.woff2',
