@@ -16,7 +16,7 @@
 // its download began. BUILD_KEY goes in last, once every file is there, and
 // the newest cache that has it is the one the game opens from. So a download
 // cut off part way is never opened: the build before it carries on.
-const VERSION = 'ct-7';
+const VERSION = 'ct-8';
 const SHELL = [
   './',
   'privacy.html',
@@ -33,6 +33,10 @@ const SHELL = [
   'js/net.js',
   'js/rating.js',
   'js/main.js',
+  'js/people2d.js',
+  'js/rig3d.js',
+  'js/strokes.js',
+  'js/vec3.js',
   'img/billboard.jpg',
   'fonts/tektur-latin-500-normal.woff2',
   'fonts/tektur-latin-700-normal.woff2',
@@ -56,7 +60,7 @@ const HOME = new URL('./', self.registration.scope).href;
 const SHELL_URLS = new Set(SHELL.map((p) => new URL(p, self.registration.scope).href));
 // The 3D graphics level's files: not fetched at install (most never use
 // them), but kept once they have been, so 3D works offline after that.
-const LAZY = /\/(js\/(render3d|rig3d|strokes|people3d|real3d|cars3d|glow3d|mirror3d)\.js|vendor\/three\/.+\.js|vendor\/mediabunny\/.+\.mjs|models\/.+|sound\/(thunder-.+|rain-loop|voice\/[a-z-]+)\.mp3)$/;
+const LAZY = /\/(js\/(render3d|people3d|real3d|cars3d|glow3d|mirror3d)\.js|vendor\/three\/.+\.js|vendor\/mediabunny\/.+\.mjs|models\/.+|sound\/(thunder-.+|rain-loop|voice\/[a-z-]+)\.mp3)$/;
 
 self.addEventListener('install', (e) => {
   e.waitUntil(download().then(() => self.skipWaiting()));

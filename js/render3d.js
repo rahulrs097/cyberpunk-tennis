@@ -1263,9 +1263,7 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
         drawn = t;
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, cv.width, cv.height);
-        ctx.translate(cv.width / 2, CARD_UP * PPM);
-        ctx.scale(PPM, PPM);
-        CT.drawCharacter(ctx, p.ch.id, pose, PPM / 45);
+        CT.drawCard2d(ctx, r, g, p, pose, cv.width / 2, CARD_UP * PPM, PPM);
         tex.needsUpdate = true;
       }
       card.position.copy(V(p.x, p.y, 0));

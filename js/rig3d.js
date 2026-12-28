@@ -1,9 +1,10 @@
-// How the 3D players move (Settings > 3D players, js/people3d.js): from the same pose the flat cards are drawn from
+// How the players move, both the 3D ones (Settings > 3D players,
+// js/people3d.js) and the drawn ones (js/people2d.js): from the game's pose
 // (render.js playerPose) to joints in space, each frame. Walk cycle, ready
 // position, and the strokes, played from motion capture of real players
 // (js/strokes.js) and fitted to the real ball.
 // Nothing here draws, or feeds back into the game.
-import * as THREE from 'three';
+import * as THREE from './vec3.js';   // (the few parts of three.js it needs, so the flat court doesn't load all of it)
 import { STROKES, STEP, T0, N as SN, CH, W } from './strokes.js';
 
 export const lerp = (a, b, t) => a + (b - a) * t;
