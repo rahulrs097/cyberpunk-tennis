@@ -2,8 +2,17 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.14.0";
+  CT.VERSION = "1.14.1";
   CT.NEWS = [
+    {
+      "v": "1.14.1",
+      "date": "2026-12-28",
+      "notes": [
+        "A ball just out of reach can now be touched at full stretch: dug back if close, framed out if not.",
+        "Players miss more at full stretch, so fewer points end in clean winners.",
+        "The CPU attacks a little more, and Octopus goes for bigger passing shots."
+      ]
+    },
     {
       "v": "1.14.0",
       "date": "2026-12-28",

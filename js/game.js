@@ -87,6 +87,25 @@
   // net is on it before it has reacted, so only one hit at it comes back.
   const BLOCK_REACH = 0.5;
   const REACH_ARM = 0.2;
+  // A ball just past someone's reach isn't always clean past them: up to
+  // TOUCH m beyond it they still get a racket on it at full stretch (Rahul,
+  // 2026-12-28: too many points ended in winners, too few in forced errors).
+  // In the nearer TOUCH_SAVE share of that they dig it back, softly, through
+  // the middle; further out, or on the volley, it comes off the frame and
+  // goes out, a forced error. Which one is fixed by how far the ball is, not
+  // by chance.
+  const TOUCH = 0.25;
+  const TOUCH_SAVE = 0.45;
+  // Choosing its shot, the CPU allows for only this share of how awkward a
+  // stretched, jammed or running ball is to hit, so at full stretch it
+  // sometimes misses (a forced error) rather than always finding a safe reply.
+  const STRETCH_SEEN = 0.6;
+  // An attacking shot (cpuAttack) only has to survive this share of the
+  // CPU's error, not the 0.4-0.7 of a safe go-for: it goes for its winners
+  // and sometimes misses them (Rahul, 2026-12-28: the CPU should be more
+  // aggressive).
+  const ATTACK_GUARD = 0.1;
+  const TOUCH_SPRAY = [4, 9];   // m/s sideways off the frame: just past the save zone, and at the far edge
   const ACCEL = 8;              // m/s² from a standstill to top speed
   const AIM_FULL = 0.6;         // a swipe this many radians off straight aims at the sideline
   const NET_ZONE = 7.5;
@@ -545,6 +564,34 @@
     return lerp(BLOCK_REACH, p.ch.reach, clamp((g.time - p.reactUntil) / REACH_ARM, 0, 1));
   }
 
+  // How far into the touch zone (0..1) the ball is for p, whose racket goes
+  // `reach` to the side, or null if it's in reach or out of touch.
+  function touchShare(g, p, reach) {
+    const b = g.ball, d = Math.abs(b.pos.x - p.x) - reach;
+    if (d <= 0 || d > TOUCH || b.pos.z > p.ch.maxZ || Math.abs(p.fwd * (b.pos.y - p.y)) > 2.8) return null;
+    return d / TOUCH;
+  }
+
+  // p gets a racket on a ball a share q into the touch zone (see TOUCH).
+  // `input` is the swing they meant: a save is only ever a soft dig back
+  // through the middle, and the timing still counts (err).
+  function touchShot(g, p, input, err, q) {
+    const dig = { ...input, memo: undefined, smash: undefined, lob: false, jump: false, pace: Math.min(input.pace, 0.25), over: 0,
+      depth: lerp(0.8, 0.45, q / TOUCH_SAVE), landX: 0, aim: 0, spinDir: -1, curve: 0, clear: 0.5 };
+    const shot = computeShot(g, p, dig, err);
+    shot.note = 'Stretched';
+    shot.touch = true;
+    // (a volley at full stretch can only be stabbed at: no dig back, it comes off the frame)
+    if (q > TOUCH_SAVE || g.ball.bounces === 0) {
+      // off the frame: away to the side the ball was going, and up
+      const b = g.ball, out = Math.sign(b.pos.x - p.x) || 1, k = (q - TOUCH_SAVE) / (1 - TOUCH_SAVE);
+      const fwdV = Math.max(2, Math.abs(b.vel.y) * 0.2);
+      shot.vel = { x: out * lerp(TOUCH_SPRAY[0], TOUCH_SPRAY[1], k), y: p.fwd * fwdV, z: 3 + 2 * (1 - k) };
+      shot.spin = 0; shot.side = 0; shot.framed = true;
+    }
+    return shot;
+  }
+
   function incomingTo(g, p) {
     const b = g.ball;
     return g.phase === 'rally' && b.active && b.inFlight && !b.netted &&
@@ -644,6 +691,9 @@
       if (run > 0.3) { balance += ((run - 0.3) / 0.7) * 0.7; if (!note) note = 'On the run'; }
       if (low > 0.3 && note !== 'Stretched') note = 'At your feet';
     }
+    // (input.seen: the CPU choosing its shot allows for only part of how
+    // awkward the ball is to hit; see STRETCH_SEEN)
+    if (Number.isFinite(input.seen)) balance *= input.seen;
     const e0 = err / W;
     const e = clamp(e0 + (e0 < 0 ? -balance : balance), -OUTER, OUTER);
     // Late forehands drift to the hitter's right, late backhands to the left.
@@ -864,6 +914,8 @@
       // wide (past the singles sideline), and the opponent inside their
       // service line, i.e. at the net
       stretched: shot.note === 'Stretched',
+      // (a ball just past their reach that they only got a racket on: see TOUCH)
+      touch: !!shot.touch,
       wide: Math.abs(shot.pos.x) > COURT.SW,
       gassed,
       vsNet: Math.abs(g.players[1 - p.side].y) < COURT.SL,
@@ -915,7 +967,11 @@
   // after that. A ball they could reach there that has gone by now was
   // missed by being late, not by being out of reach.
   function tryHit(g, p, input, err, at) {
-    if (!canReach(g, p)) { swingMiss(g, p, at && reachedAt(p, at) ? 'Too late' : 'Out of reach', at); return false; }
+    if (!canReach(g, p)) {
+      const q = g.drill ? null : touchShare(g, p, p.ch.reach);
+      if (q !== null) { applyShot(g, p, touchShot(g, p, input, err, q)); return true; }
+      swingMiss(g, p, at && reachedAt(p, at) ? 'Too late' : 'Out of reach', at); return false;
+    }
     const shot = computeShot(g, p, input, err);
     applyShot(g, p, shot);
     return true;
@@ -1364,7 +1420,8 @@
       if (step % 2 || fwd * b.pos.y >= 0) continue;
       const z = b.pos.z;
       if (z > o.ch.maxZ || (bounces === 0 && (g.ball.isServe || z < 0.3)) || (bounces > 0 && z < 0.1)) continue;
-      const lat = Math.max(0, Math.abs(b.pos.x - o.x) - o.ch.reach);
+      // (a ball they could dig back from the touch zone isn't past them)
+      const lat = Math.max(0, Math.abs(b.pos.x - o.x) - o.ch.reach - TOUCH * TOUCH_SAVE);
       const dep = Math.max(0, Math.abs(b.pos.y - o.y) - 2.8);
       const dist = Math.hypot(lat, dep);
       const sp = speed * backF((b.pos.y - o.y) / Math.max(Math.hypot(b.pos.x - o.x, b.pos.y - o.y), 1e-6), fwd);
@@ -1535,8 +1592,9 @@
     // Stronger levels also finish points: a ball with time to set up, or an
     // opponent pulled out of position, gets hit near the line away from them.
     const attack = g.cpuAttack * T.attack * (Math.abs(opp.x) > 1.8 ? 1.5 : 1) * (1 + 0.3 * mood) * (1 + 2 * drag);
+    let aggr = false;
     if (!jump && !lob && !touch && !pass && !goFor && !highDeep && slack > 0.3 && b.pos.z > 0.6 && Math.random() < attack) {
-      goFor = true;
+      goFor = true; aggr = true;
       pace = Math.max(pace, Math.min(1, T.pace[1] + 0.15));
       tx = away * edge * rand(0.75, 0.9);
     }
@@ -1582,7 +1640,8 @@
     for (let i = 0; i < 6; i++) {
       // the CPU plays with a safe margin over the net
       input = { aim: 0, landX: tx, pace, over: 0, jump, spinDir, curve: pass ? 0 : curve, lob, clear: feet ? 0.12 : pass || finish || jump ? 0.35 : float ? FLOAT_CLEAR : 0.8, depth, roll: highDeep && !jump, steady: float ? lerp(T.wall[0], T.wall[1], best) : finish ? FINISH_ERR : 1, pass, float, memo: {} };
-      const lands = (err) => landsIn(c, computeShot(g, c, input, err));
+      const seen = { ...input, seen: STRETCH_SEEN };
+      const lands = (err) => landsIn(c, computeShot(g, c, seen, err));
       // Going for a winner, it picks a shot that still goes in when mistimed
       // by a share of its usual error (more for a smarter CPU): it wins the
       // point with pace and angle, not by aiming at the lines and missing.
@@ -1592,7 +1651,7 @@
       // And a smart CPU plays within itself when it's tired.
       // (a jumping shot is a calculated risk: it only has to survive a
       // smaller share of its error)
-      const guard = jump ? JUMP_GUARD[0] + JUMP_GUARD[1] * smart : Math.max(pass ? 0.4 + 0.6 * smart : 0, goFor || punish || approach || finish ? 0.4 + 0.3 * smart : 0, cpuEase(g, c) * (0.7 + 0.3 * smart),
+      const guard = jump ? JUMP_GUARD[0] + JUMP_GUARD[1] * smart : Math.max(pass ? (T.passGuard !== undefined ? T.passGuard : 0.4 + 0.6 * smart) : 0, aggr ? ATTACK_GUARD : goFor || punish || approach || finish ? 0.4 + 0.3 * smart : 0, cpuEase(g, c) * (0.7 + 0.3 * smart),
         smart * (1 - staminaF(c)));
       const e = guard * input.steady * cpuTimingError(g, c, wing, pace, jump && pace >= JUMP_PACE);
       if (lands(0) && (!e || (lands(e) && lands(-e)))) break;
@@ -1947,6 +2006,14 @@
     const b = g.ball;
     if (g.control[p.side] === 'cpu') {
       if (c_hasPlan(p) && canReach(g, p) && Math.abs(b.pos.x - p.x) <= cpuReach(g, p)) { cpuHit(g, p); return true; }
+      // just past its reach: a racket on it at full stretch (see TOUCH)
+      const q = c_hasPlan(p) && !g.drill ? touchShare(g, p, cpuReach(g, p)) : null;
+      if (q !== null) {
+        const input = { aim: 0, pace: 0.25, spinDir: -1, depth: 0.6 };
+        const wing = (b.pos.x - p.x) * p.fwd >= -0.05 ? 'fh' : 'bh';
+        applyShot(g, p, touchShot(g, p, input, cpuTimingError(g, p, wing, 0.25) * (Math.random() < CPU_EARLY ? -1 : 1), q));
+        return true;
+      }
       // got there a step too late: lunge for it anyway
       if (c_hasPlan(p) && Math.abs(b.pos.x - p.x) <= p.ch.reach + 1.2 && b.pos.z <= p.ch.maxZ + 0.5) swingMiss(g, p, 'Out of reach');
     } else if (p.pending) {
@@ -2238,7 +2305,7 @@
       side: d.side, kind: oneOf(d.kind, ['serve', 'overhead', 'powerVolley', 'volley', 'power', 'jump'], 'ground'), wing: oneOf(d.wing, ['bh'], 'fh'),
       kmh: num(d.kmh, 0, 400) || 0, spin: oneOf(d.spin, ['Lob', 'Topspin', 'Slice'], 'Flat'), curve: oneOf(d.curve, ['curls right', 'curls left'], ''),
       errMs: num(d.errMs, -2000, 2000) || 0, note: oneOf(d.note, ['Jammed', 'Stretched', 'On the run', 'At your feet'], ''),
-      perfect: d.perfect === true, overhit: d.overhit === true, stretched: d.stretched === true, wide: d.wide === true, gassed: d.gassed === true, vsNet: d.vsNet === true, unreachable: d.unreachable === true,
+      perfect: d.perfect === true, overhit: d.overhit === true, stretched: d.stretched === true, touch: d.touch === true, wide: d.wide === true, gassed: d.gassed === true, vsNet: d.vsNet === true, unreachable: d.unreachable === true,
     }, solid(d)) : null),
     point: (d) => (isSide(d.winner) ? {
       winner: d.winner, text: oneOf(d.text, ['Ace', 'Winner', 'Out', 'Net', 'Double fault'], 'Point'), detail: oneOf(d.detail, ['Net', 'Fault', 'Serve clock']),
@@ -2311,9 +2378,9 @@
   // clock is full speed at Club and 90% at Chill (Rahul, 2026-12-17: it was
   // 75% / 88%, and Club's CPU also hit at 86% pace, 88% depth).
   CT.CPU_LEVELS = {
-    chill: { timeScale: 0.9, err: 1.15, errFast: 0.75, react: 0.36, cover: 0.1, speed: 0.8, pace: 1, depth: 1, attack: 0, smart: 0.15 },
-    club: { timeScale: 1, err: 1.05, errFast: 0.55, react: 0.26, cover: 0.2, speed: 0.9, pace: 1, depth: 1, attack: 0.15, smart: 0.55 },
-    pro: { timeScale: 1, err: 0.9, errFast: 0.48, react: 0.14, cover: 0.38, speed: 1, pace: 1, depth: 1, attack: 0.3, smart: 1 },
+    chill: { timeScale: 0.9, err: 1.24, errFast: 0.75, react: 0.36, cover: 0.1, speed: 0.8, pace: 1, depth: 1, attack: 0, smart: 0.15 },
+    club: { timeScale: 1, err: 1.07, errFast: 0.55, react: 0.26, cover: 0.2, speed: 0.9, pace: 1, depth: 1, attack: 0.25, smart: 0.55 },
+    pro: { timeScale: 1, err: 0.93, errFast: 0.48, react: 0.14, cover: 0.38, speed: 1, pace: 1, depth: 1, attack: 0.5, smart: 1 },
   };
   CT.levelOpts = (level) => {
     const L = CT.CPU_LEVELS[level];
