@@ -94,7 +94,7 @@
   // the middle; further out, or on the volley, it comes off the frame and
   // goes out, a forced error. Which one is fixed by how far the ball is, not
   // by chance.
-  const TOUCH = 0.45;
+  const TOUCH = 0.25;
   const TOUCH_SAVE = 0.45;
   // Choosing its shot, the CPU allows for only this share of how awkward a
   // stretched, jammed or running ball is to hit, so at full stretch it
