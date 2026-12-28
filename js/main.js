@@ -220,6 +220,10 @@
       intro: 'You\'re at the net: hit it out of the air', pass: (d) => d.ok && d.shot && /volley/i.test(d.shot.kind), swipe: 'up', fix: 'Hit it before the bounce', not: 'It went in, but it had bounced first' },
     { title: 'Smash', feed: 'smash', need: 1, hint: 'Wait under the lob and swipe hard, up or down, as the ring closes',
       intro: 'A lob is coming: smash it', pass: (d) => d.ok && d.shot && d.shot.kind === 'overhead', swipe: 'smash', fix: 'Smash it out of the air', not: 'It went in, but it had bounced first' },
+    // (fed to the wing the player's character jumps on: ch.jump)
+    { title: 'Jumping shot', feed: 'jump', wing: 'jump', need: 2, hint: 'Swipe up hard as the high ball drops to shoulder height. A softer swipe is just a drive',
+      intro: 'A high ball is coming: swipe up hard to jump into it', pass: (d) => d.ok && d.shot && d.shot.kind === 'jump', swipe: 'jump',
+      fix: 'Flick harder', not: 'It went in, but too soft a swipe to jump' },
     { title: 'Play a point', rally: true, need: 1, hint: 'Rally with the CPU. Move it side to side and win one point',
       intro: 'Now win a point against the CPU', pass: (d) => d.ok },
   ];
@@ -239,6 +243,8 @@
       pass: (d) => d.ok && d.shot && /volley/i.test(d.shot.kind), not: 'It went in, but it had bounced first', fix: 'Hit it before the bounce', swipe: 'up' },
     { id: 'smash', title: 'Smash', sub: 'Off a lob', feed: 'smash', hint: 'Wait under the lob and swipe hard, up or down, as the ring closes',
       pass: (d) => d.ok && d.shot && d.shot.kind === 'overhead', not: 'It went in, but it had bounced first', fix: 'Smash it out of the air', swipe: 'smash' },
+    { id: 'jump', title: 'Jumping shot', sub: 'Off a high ball', feed: 'jump', wing: 'jump', hint: 'Swipe up hard as the high ball drops to shoulder height. A softer swipe is just a drive',
+      pass: (d) => d.ok && d.shot && d.shot.kind === 'jump', not: 'It went in, but too soft a swipe to jump', fix: 'Flick harder', swipe: 'jump' },
     { id: 'serve', title: 'Serve', sub: 'Both boxes', serve: true, hint: 'Tap to toss, then swipe up as the ball tops out in the ring',
       pass: (d) => d.ok, swipe: 'up' },
     { id: 'return', title: 'Return', sub: 'Of a real serve', feed: 'return', hint: 'The machine serves at full pace. Swipe as the ring closes',
@@ -254,10 +260,11 @@
   function startPractice(id) {
     const T = SHOT_TYPES.find((t) => t.id === id);
     if (!T) return;
-    const wing = T.wing ? practiceWing : undefined;
+    // (the jumping shot is fed to the character's own jumping wing)
+    const wing = T.wing === true ? practiceWing : T.wing;
     me = 0;
     tut = { i: 0, done: 0, made: 0, tried: 0, streak: 0, best: 0,
-      practice: { ...T, wing, title: T.title + (wing ? ' · ' + WING_NAMES[wing] : ''), need: Infinity, intro: T.hint } };
+      practice: { ...T, wing, title: T.title + (WING_NAMES[wing] ? ' · ' + WING_NAMES[wing] : ''), need: Infinity, intro: T.hint } };
     $('practice').hidden = true;
     runLesson();
   }
@@ -334,7 +341,7 @@
     // (lessons and practice keep the old slow 75% clock, slower than Chill's)
     if (L.rally) beginMatch({ ...chars, control: ['human', 'cpu'], autoMove: [autoMove, false], ...CT.levelOpts('chill'), timeScale: LESSON_TIME });
     else beginMatch({ ...chars, timeScale: LESSON_TIME, control: ['human', 'feeder'], autoMove: [autoMove && !L.move, false],
-      drill: { serve: !!L.serve, wing: L.wing, feed: L.feed, far: !!L.far, reps: 0, vary: !!tut.practice } });
+      drill: { serve: !!L.serve, wing: L.wing === 'jump' ? CT.CHARACTERS[humanChar].jump : L.wing, feed: L.feed, far: !!L.far, reps: 0, vary: !!tut.practice } });
     showMsg(L.title, L.intro, 'neutral');
     tut.ghost = !!L.swipe;
     hintForState();
@@ -1229,7 +1236,7 @@
   // (pointed at the box on screen, it served wide of it).
   const GHOST_GO = {
     up: [0, 0.8], left: [-0.75, 0.85], right: [0.75, 0.85], down: [0, 0.8],
-    short: [0, 0.35], lob: [0, 0.85], smash: [0, 0.8],
+    short: [0, 0.35], lob: [0, 0.85], smash: [0, 0.8], jump: [0, 0.8],
   };
   // How long the finger's swipe is, in screens (the short side), and how
   // fast it goes: the length is the depth the game reads from a swipe (40%

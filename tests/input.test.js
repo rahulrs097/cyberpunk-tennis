@@ -127,6 +127,9 @@ test("the tutorial's finger swipes the way its shot is read: a quick flick for a
   }
   const smash = swipe('smash', loop('g-smash') * share);
   assert.ok(!smash.lob && smash.pace > 0.8 && smash.over === 0, 'smash: harder still ' + JSON.stringify(smash));
+  // (a jumping shot needs a swipe at 80% pace or more: game.js JUMP_PACE)
+  const jump = swipe('jump', loop('g-jump') * share);
+  assert.ok(!jump.lob && jump.pace >= 0.8 && jump.spinDir > 0 && jump.over === 0, 'jumping shot: a full flick ' + JSON.stringify(jump));
   const short = swipe('short', loop('g-short') * share);
   assert.ok(!short.lob && short.depth < 0.2, 'drop shot: short ' + JSON.stringify(short));
   const lob = swipe('lob', loop('g-lob') * 0.75);
