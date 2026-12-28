@@ -803,7 +803,7 @@
   // all, so the sign could be drawn once in a plain system font and kept.
   let fontLoaded = 0;
   if (document.fonts && document.fonts.load) {
-    Promise.all(['20px Bangers', '900 20px Tektur', '700 20px Tektur', '600 20px "Chakra Petch"'].map((f) => document.fonts.load(f)))
+    Promise.all(['20px "Lilita One"', '900 20px Tektur', '700 20px Tektur', '600 20px "Chakra Petch"'].map((f) => document.fonts.load(f)))
       .then(() => { fontLoaded = 1; }, () => { fontLoaded = 1; });
   } else fontLoaded = 1;
   function fontReady() { return fontLoaded; }
@@ -822,25 +822,26 @@
     const p = parseInt(a.slice(1), 16), q = parseInt(b.slice(1), 16);
     return '#' + [16, 8, 0].map((i) => Math.round(((p >> i) & 255) * (1 - k) + ((q >> i) & 255) * k).toString(16).padStart(2, '0')).join('');
   };
-  // x, y: its middle. It gets smaller rather than wider than maxW.
-  // Returns its width.
+  // x, y: its middle. It gets smaller rather than wider than maxW (and a
+  // little taller for its width, to fill the sign). Returns its width.
   function inkWord(ctx, text, x, y, size, color, maxW) {
-    const font = (px) => { ctx.font = `${px}px Bangers, Tektur, sans-serif`; return ctx.measureText(text); };
+    const font = (px) => { ctx.font = `${px}px "Lilita One", Tektur, sans-serif`; return ctx.measureText(text); };
     let m = font(size);
-    // (room for the ink and the slant)
-    const room = maxW - size * 0.2;
-    if (m.width > room) { size *= room / m.width; m = font(size); }
+    const room = maxW - size * 0.2;   // (for the ink)
+    let tall = 1;
+    if (m.width > room) { tall = Math.min(1.2, m.width / room); size *= room / m.width; m = font(size); }
     const up = m.actualBoundingBoxAscent || size * 0.72, down = m.actualBoundingBoxDescent || 0;
-    const d = size * 0.07, by = y + (up - down) / 2 - d / 2;
+    const d = size * 0.07, by = (up - down) / 2 - d / 2;
+    ctx.save();
+    ctx.translate(x, y); ctx.scale(1, tall);
     ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round';
     ctx.strokeStyle = INK; ctx.lineWidth = Math.max(4, size * 0.15);
-    ctx.strokeText(text, x + d * 0.7, by + d); ctx.strokeText(text, x, by);
+    ctx.strokeText(text, d * 0.7, by + d); ctx.strokeText(text, 0, by);
     ctx.fillStyle = blend(color, '#3a1070', 0.55);
-    for (const k of [1, 0.66, 0.33]) ctx.fillText(text, x + d * 0.7 * k, by + d * k);
-    ctx.fillStyle = color; ctx.fillText(text, x, by);
-    ctx.save();
-    ctx.beginPath(); ctx.rect(x - maxW, by - up - 4, maxW * 2, up * 0.5 + 4); ctx.clip();
-    ctx.fillStyle = blend(color, '#ffffff', 0.55); ctx.fillText(text, x, by);
+    for (const k of [1, 0.66, 0.33]) ctx.fillText(text, d * 0.7 * k, by + d * k);
+    ctx.fillStyle = color; ctx.fillText(text, 0, by);
+    ctx.beginPath(); ctx.rect(-maxW, by - up - 4, maxW * 2, up * 0.5 + 4); ctx.clip();
+    ctx.fillStyle = blend(color, '#ffffff', 0.55); ctx.fillText(text, 0, by);
     ctx.restore();
     return m.width;
   }
@@ -1128,7 +1129,7 @@
       if (!r.want3d) { ctx.strokeStyle = INK; ctx.lineWidth = 9; ctx.stroke(); }
       ctx.fillStyle = r.want3d ? 'rgba(37,217,255,0.16)' : '#1d4a86'; ctx.fill();
       ctx.strokeStyle = '#25d9ff'; ctx.lineWidth = 2.5; ctx.stroke();
-      neonText(ctx, r, words[i], 0, -1, 34, '#25d9ff', w - 16);
+      neonText(ctx, r, words[i], 0, -1, r.want3d ? 34 : 24, '#25d9ff', w - 16);
       ctx.fillStyle = '#0d0b1c'; ctx.strokeStyle = '#7af6ff'; ctx.lineWidth = 2;
       for (const wx of [-w / 2 + 18, w / 2 - 18]) { ctx.beginPath(); ctx.arc(wx, 19, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
       // headlight at the front (left), tail light at the back, bright when braking
@@ -1240,8 +1241,8 @@
     if (age < 2.1) {
       // the four shots, ticked off in turn
       // spaced out by their widths, across the middle of the cloud
-      const shots = ['FH', 'BH', 'VOL', 'SMASH'], size = 32, gap = 24;
-      ctx.font = `900 ${size}px Tektur, sans-serif`;
+      const shots = ['FH', 'BH', 'VOL', 'SMASH'], size = r.want3d ? 32 : 27, gap = 24;
+      ctx.font = r.want3d ? `900 ${size}px Tektur, sans-serif` : `${size * 1.3}px "Lilita One", Tektur, sans-serif`;
       const ws = shots.map((s) => ctx.measureText(s).width);
       let x = cx - (ws.reduce((a, b) => a + b, 0) + gap * 3) / 2;
       shots.forEach((s, i) => {
