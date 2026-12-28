@@ -233,6 +233,7 @@
      and holds there. The lob is slow from end to end. */
   #ghost.g-lob { --dur: 2.4s; }
   #ghost.g-smash { --dur: 1s; }
+  #ghost.g-jump { --dur: 1s; }
   #ghost.g-lob::after { animation-name: ghostUp; }
   #ghost:not(.g-tap):not(.g-lob)::after { animation-name: ghostFlick; }
   @keyframes ghostFlick { 0%, 40% { transform: translateY(0) rotate(calc(-1 * var(--rot, 0deg))); } 0% { opacity: 0; } 15% { opacity: 1; }
@@ -855,7 +856,7 @@
 
       <div class="shead">About</div>
       <!-- the game's version: tools/bump.js changes it (tests/version.test.js checks it matches package.json) -->
-      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.14.1</span></small></span></button>
+      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.15.0</span></small></span></button>
       <button class="srow link" id="creditsBtn"><span>Credits<small>Motion data, sounds, art, code and fonts</small></span></button>
       <a class="srow link" href="privacy.html"><span>Privacy policy</span></a>
     </div>
@@ -949,6 +950,7 @@
       <div class="card"><svg viewBox="0 0 44 56" aria-hidden="true"><rect class="scr" x="4" y="2" width="36" height="52" rx="5"/><path d="M22 44V14M14 22l8-8 8 8"/><path class="dim" d="M10 46v-9M34 46v-9"/></svg><div><b>Power</b><span>A fast flick hits hard and flat. Flick too hard and it flies long. A slow swipe adds spin and safety.</span></div></div>
       <div class="card"><svg viewBox="0 0 44 56" aria-hidden="true"><rect class="scr" x="4" y="2" width="36" height="52" rx="5"/><path d="M12 40c2-14 8-22 20-26M24 12l8 2-2 8"/></svg><div><b>Curve</b><span>Bend the swipe to bend the ball: sidespin curls it away from where you aimed.</span></div></div>
       <div class="card"><svg viewBox="0 0 44 56" aria-hidden="true"><rect class="scr" x="4" y="2" width="36" height="52" rx="5"/><path d="M22 30V12M14 20l8-8 8 8"/><path class="dim" d="M8 36h28"/></svg><div><b>Volley and smash</b><span>At the net, swipe before the ball bounces. Under a high ball, any hard swipe is a smash.</span></div></div>
+      <div class="card"><svg viewBox="0 0 44 56" aria-hidden="true"><rect class="scr" x="4" y="2" width="36" height="52" rx="5"/><path d="M22 46V16M14 24l8-8 8 8"/><path class="dim" d="M10 14c3-6 7-8 12-8"/></svg><div><b>Jumping shot</b><span>Off a high, slow ball on your jumping side (Philosopher's forehand, Octopus's backhand), a hard swipe up when you're set jumps into it and drives it down flat and fast.</span></div></div>
       <div class="card"><svg viewBox="0 0 44 56" aria-hidden="true"><rect class="scr" x="4" y="2" width="36" height="52" rx="5"/><circle class="dim" cx="22" cy="28" r="14"/><circle cx="22" cy="28" r="6"/></svg><div><b>Timing</b><span>Swipe as the ring closes on the ball. Late forehands drift right, late backhands drift left.</span></div></div>
     </div>
     <div class="cards" data-help-part="move" hidden>

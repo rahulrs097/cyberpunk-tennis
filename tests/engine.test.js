@@ -1123,6 +1123,27 @@ test('volley and smash drills: the player at the net hits the ball out of the ai
   }
 });
 
+test('jump drill: a hard swipe at the high feed is a jumping shot, a softer one a drive, for both characters', () => {
+  for (const p0 of ['octopus', 'philosopher']) {
+    for (const vary of [false, true]) {
+      const CT = loadEngine();
+      const wing = CT.CHARACTERS[p0].jump, ends = [];
+      const g = CT.createGame({ p0, p1: p0 === 'octopus' ? 'philosopher' : 'octopus', control: ['human', 'feeder'], autoMove: [true, false],
+        timeScale: 0.82, drill: { reps: 0, wing, feed: 'jump', vary }, onEvent: (t, e) => { if (t === 'drill') ends.push(e); } });
+      const bot = makeBot(CT, g, 0, 0, () => 0.5, 'power');
+      for (let i = 0; i < 60 * 60 && ends.length < 6; i++) { bot(); CT.updateGame(g, 1 / 60); }
+      assert.equal(ends.length, 6);
+      assert.ok(ends.every((e) => e.ok === true && e.shot.kind === 'jump' && e.shot.wing === wing), p0 + ' ' + vary + ' ' + JSON.stringify(ends.map((e) => e.shot && e.shot.kind)));
+    }
+    // (a half-pace swipe at the same ball stays on the ground)
+    const CT = loadEngine();
+    const play = CT.requestSwipe;
+    CT.requestSwipe = (g, side, input, err) => play(g, side, { ...input, pace: 0.5 }, err);
+    const { ends } = drill(CT, { feed: 'jump', wing: CT.CHARACTERS[p0].jump }, true);
+    assert.ok(ends.length === 4 && ends.every((e) => e.ok && e.shot.kind !== 'jump'), p0 + ' soft ' + JSON.stringify(ends.map((e) => e.shot && e.shot.kind)));
+  }
+});
+
 test('a downward swipe on a lob is still a smash, not a slice', () => {
   for (const spinDir of [1, -1]) {
     const CT = loadEngine();
