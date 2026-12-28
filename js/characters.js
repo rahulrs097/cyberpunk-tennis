@@ -31,7 +31,9 @@
       // big margins, worked into your weaker wing until something breaks, and
       // very few unforced errors. Rarely goes for broke, but anyone who comes in
       // gets passed: hard and wide, or low at the feet while they're still on
-      // the way in (feet: how often). He times a pass like any other shot.
+      // the way in (feet: how often). He times a pass like any other shot,
+      // but goes for it: it only has to survive half his usual error (passGuard),
+      // so it stays wide and fast instead of drifting back to the middle.
       // Rallies backhand to backhand from deep ('cage'). At full stretch he
       // floats it back high and deep, and rarely nets it (wall: how loose his timing is
       // then, wallShort: how often it drops short; each [up to Club, at Pro]).
@@ -40,7 +42,7 @@
       tactics: {
         pace: [0.6, 0.8], safe: 0.75, slice: 0.08, weakWing: 0.35, openCourt: 0.4,
         approach: 0.4, approachMin: 1.5, dropIn: 0.15, serveVolley: 0, lob: 0.04, fhPref: -0.05, late: 0.05,
-        drop: 0.03, dropFrom: 11.5, angle: 0.08, pass: 1, feet: 0.6, read: 0.8, early: 0, serveWide: 0.25, cross: 0.85,
+        drop: 0.03, dropFrom: 11.5, angle: 0.08, pass: 1, passGuard: 0.5, feet: 0.6, read: 0.8, early: 0, serveWide: 0.25, cross: 0.85,
         patterns: ['cage', 'cage', 'pressure', 'sideToSide'], attack: 0.6, jumpGo: 0.85, err: 1.26, wall: [1.52, 1.33], wallShort: [0.3, 0.1], finish: 1,
       },
       colors: { main: '#8f5bff', glow: '#28f0d6', dark: '#2a1257', accent: '#ff3fa4' },

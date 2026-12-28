@@ -23,6 +23,12 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.13.1 - 2026-12-28
+
+- A ball just out of reach can now be touched at full stretch: dug back if close, framed out if not.
+- Players miss more at full stretch, so fewer points end in clean winners.
+- The CPU attacks a little more, and Octopus goes for bigger passing shots.
+
 ## 1.13.0 - 2026-12-27
 
 - Tiebreak trophies can be won in any set's tiebreak, and one-set trophies in each set of a best of 3.
