@@ -949,7 +949,7 @@
     if (!rec || rec.mr.state !== 'recording') return;
     const { cx, copy } = rec, w = copy.width, h = copy.height;
     const d3 = renderer.shown3d && renderer.three && renderer.three.canvas;
-    cx.drawImage(d3 ? renderer.three.canvas : $('court'), 0, 0, w, h);
+    cx.drawImage(d3 || (renderer.shown === 'pen' ? renderer.pen.canvas : $('court')), 0, 0, w, h);
     if (d3 && renderer.ov) cx.drawImage(renderer.ov, 0, 0, w, h);
     if (!$('end').hidden) drawEndCard(cx, w, h);
     if (rec.vtrack && rec.vtrack.requestFrame) rec.vtrack.requestFrame();

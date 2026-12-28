@@ -448,6 +448,7 @@
     c.ready = false;
     c.W = W; c.H = H;
     CT.scene2d.buildSky(r);
+    if (r.pen) sizePen(r);
     if (r.three && r.three.ready) {
       r.three.resize(r);
       r.ov.width = r.canvas.width; r.ov.height = r.canvas.height;
@@ -497,7 +498,7 @@
     // (3D models cost more than the flat cards, so each look is tested apart;
     // +share: since the 3D levels draw a share of the screen's own pixels;
     // flat2: since the flat court was redrawn, 1.16.0)
-    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? '+3ds' : '') + '+share' : 'flat2'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
+    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? '+3ds' : '') + '+share' : 'flat3'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
   }
   // the remembered step, or -1
   function autoSaved(r) {
@@ -597,13 +598,37 @@
       .catch((e) => { console.warn('3D view unavailable', e); clearTimeout(timer); r.three = null; r.threeFailed = true; });
   }
 
-  function show3d(r, on) {
-    if (!r.ov || r.shown3d === on) return;
-    r.shown3d = on;
-    r.three.canvas.style.display = r.ov.style.display = on ? 'block' : 'none';
-    // the flat canvas still takes the touches, but hidden under the 3D one it
+  // What is seen: '3d' (the 3D view, with the guides over it), 'pen' (the flat
+  // court as the graphics chip draws it) or '' (this canvas)
+  function show(r, what) {
+    if (r.shown === what) return;
+    r.shown = what; r.shown3d = what === '3d';
+    if (r.ov) r.three.canvas.style.display = r.ov.style.display = r.shown3d ? 'block' : 'none';
+    if (r.pen) r.pen.canvas.style.display = what === 'pen' ? 'block' : 'none';
+    // this canvas still takes the touches, but hidden under another it
     // needn't be blended into every frame (fully clear layers are skipped)
-    r.canvas.style.opacity = on ? '0' : '';
+    r.canvas.style.opacity = what ? '0' : '';
+  }
+
+  // The flat court goes to the graphics chip in one batch (pen.js) on a canvas
+  // over this one, or null: a phone that can't draws it on this one.
+  // ?canvas: always on this one; ?pen: in one batch even without a graphics chip
+  const PEN = (/[?&](canvas|pen)\b/.exec(location.search) || [])[1];
+  function flatPen(r) {
+    if (r.pen === undefined) {
+      r.pen = (PEN !== 'canvas' && CT.createPen && CT.createPen(PEN === 'pen')) || null;
+      if (r.pen) {
+        Object.assign(r.pen.canvas.style, { position: 'fixed', left: '0', top: '0', pointerEvents: 'none', display: 'none' });
+        r.canvas.after(r.pen.canvas);
+        sizePen(r);
+      }
+    }
+    return r.pen && !r.pen.lost ? r.pen : null;
+  }
+  function sizePen(r) {
+    const { canvas } = r.pen;
+    canvas.width = r.canvas.width; canvas.height = r.canvas.height;
+    canvas.style.width = r.W + 'px'; canvas.style.height = r.H + 'px';
   }
 
   // Quality levels, highest first. A phone that can't keep up steps down:
@@ -922,32 +947,42 @@
   // How far down the photo the square on the sign is, in whole pixels of
   // the sign (so it only needs redrawing when that changes). It eases at
   // each end.
-  const PHOTO_SIDE = BOARD_TEX.h - 24;
+  const PHOTO_IN = 12, PHOTO_SIDE = BOARD_TEX.h - 2 * PHOTO_IN;
   function photoStep(now, img) {
     if (!img) return 0;
     const sh = Math.min(img.naturalHeight, img.naturalWidth);
     return Math.round((0.5 - 0.5 * Math.cos(now * 0.5)) * (img.naturalHeight - sh) * PHOTO_SIDE / sh);
   }
 
+  // The whole photo, as wide as it's shown. The flat sign hangs it over its
+  // panel, so its slide paints nothing again.
+  function photoStrip(r, img, step) {
+    const nw = img.naturalWidth, nh = img.naturalHeight, c = r.photo || (r.photo = document.createElement('canvas'));
+    if (c.img !== img) {
+      c.img = img; c.key = (c.key || 0) + 1;
+      c.width = PHOTO_SIDE; c.height = Math.round((nh * PHOTO_SIDE) / Math.min(nh, nw));
+      const x = c.getContext('2d');
+      // an old 32×32 player picture is blown up as crisp pixels; a 96×96 one is smoothed
+      x.imageSmoothingEnabled = img === BOARD_PHOTO || nw >= 64; x.imageSmoothingQuality = 'high';
+      x.drawImage(img, 0, 0, nw, nh, 0, 0, c.width, c.height);
+    }
+    c.at = Math.max(0, Math.min(c.height - PHOTO_SIDE, step));
+    return c;
+  }
+
   // slid: only the photo has moved since the sign was last painted
   function drawBoardPhoto(ctx, r, now, cur, slid) {
-    const W = BOARD_TEX.w, H = BOARD_TEX.h, m = 12, img = cur.photo;
-    const picture = (side) => {
-      const sw = img.naturalWidth, sh = Math.min(img.naturalHeight, sw);
-      // an old 32×32 player picture is blown up as crisp pixels; a 96×96 one is smoothed
-      ctx.imageSmoothingEnabled = img === BOARD_PHOTO || img.naturalWidth >= 64;
-      ctx.drawImage(img, 0, photoStep(now, img) * sh / side, sw, sh, m, m, side, side);
-      ctx.imageSmoothingEnabled = true;
-    };
-    if (slid) { picture(H - 2 * m); return; }
+    const W = BOARD_TEX.w, H = BOARD_TEX.h, m = PHOTO_IN, img = cur.photo;
+    const picture = () => { const p = photoStrip(r, img, photoStep(now, img)); ctx.drawImage(p, 0, p.at, PHOTO_SIDE, PHOTO_SIDE, m, m, PHOTO_SIDE, PHOTO_SIDE); };
+    if (slid) { picture(); return; }
     const led = !!r.want3d;   // (as boardTexture: a real LED sign in the 3D themes)
     ctx.clearRect(0, 0, W, H);
-    const side = cur.score ? -m : H - 2 * m;
+    const side = cur.score ? -m : PHOTO_SIDE;
     if (led) { ctx.fillStyle = '#050506'; ctx.fillRect(0, 0, W, H); } else inkPanel(ctx, (m + side + W) / 2);
     ctx.strokeStyle = led ? '#1c1d20' : '#ff3fb4'; ctx.lineWidth = 6;
     if (!led) ctx.strokeRect(8, 8, W - 16, H - 16);
     if (!cur.score) {
-      picture(side);
+      if (led) picture();
       ctx.beginPath(); ctx.moveTo(m + side + 3, 8); ctx.lineTo(m + side + 3, H - 8); ctx.stroke();
     }
     const cx = (m + side + W) / 2, tw = W - side - 60, pl = cur.ping;
@@ -1377,7 +1412,7 @@
     // it stands past our roof's edge, on the roof of the building next door
     CT.scene2d.drawNextDoor(ctx, r, f, ca, sa);
     CT.scene2d.drawBoardFrame(ctx, at);
-    const { src, on } = boardSource(r);
+    const { src, on, photo } = boardSource(r);
     // The sign is turned, so its near end looks taller than its far end.
     // Drawn as thin vertical strips, each mapped from its own corners: as many
     // as it takes for the steps between them not to show.
@@ -1392,6 +1427,9 @@
       ctx.setTransform(base);
       ctx.transform((a1.x - a0.x) / sw, (a1.y - a0.y) / sw, (b0.x - a0.x) / H, (b0.y - a0.y) / H, a0.x, a0.y);
       ctx.drawImage(src, i * sw, 0, Math.min(sw + 1, W - i * sw), H, 0, 0, Math.min(sw + 1, W - i * sw), H);
+      // the photo, where it has slid to
+      const x0 = Math.max(i * sw, PHOTO_IN), x1 = Math.min(i * sw + sw + 1, PHOTO_IN + PHOTO_SIDE);
+      if (photo && x1 > x0) ctx.drawImage(photo, x0 - PHOTO_IN, photo.at, x1 - x0, PHOTO_SIDE, x0 - i * sw, PHOTO_IN, x1 - x0, PHOTO_SIDE);
     }
     ctx.restore();
     CT.scene2d.drawBoardTube(ctx, at);
@@ -1399,7 +1437,8 @@
 
   // What the sign shows this frame: its picture (a canvas BOARD_TEX in size,
   // whose `key` changes when it's redrawn, or is null while it's redrawn
-  // every frame) and how bright it is (`on`, 0-1: a new word flickers on).
+  // every frame), how bright it is (`on`, 0-1: a new word flickers on) and, on
+  // the flat sign, the photo to hang over it.
   function boardSource(r) {
     const now = performance.now() / 1000;
     const cur = boardText(r, now);
@@ -1407,7 +1446,7 @@
     const age = now - cur.from;
     // (no flicker for someone who has asked their phone for less motion)
     const on = cur.anim ? 1 : age < 0.35 && !CALM ? (Math.floor(age * 24) % 2 ? 0.25 : 1) : r.want3d ? 0.88 + 0.12 * Math.sin(now * 3) : 0.96 + 0.04 * Math.sin(now * 3);
-    let src;
+    let src, photo = null;
     if (cur.ad) {
       // a picture that doesn't change: drawn once per ad
       src = r.boardPhotoTex || (r.boardPhotoTex = document.createElement('canvas'));
@@ -1423,7 +1462,8 @@
       // between points, the photo each time its slide moves on a whole pixel
       // of the sign (about ten times a second). The line-call close-up zooms,
       // so it is drawn every frame.
-      const pl = cur.ping, slide = cur.score ? -1 : photoStep(now, cur.photo);
+      const pl = cur.ping, step = cur.score || !cur.photo ? -1 : photoStep(now, cur.photo), slide = r.want3d ? step : -1;
+      if (step >= 0 && !r.want3d) photo = photoStrip(r, cur.photo, step);
       // (still: all of it but where the photo has slid to)
       const still = cur.score || cur.photo ? [cur.photo ? cur.photo.src.length + cur.photo.src.slice(-24) : '', cur.text, cur.label, cur.server, cur.color, pl ? [pl.ms, pl.red, pl.slow, pl.direct].join() : '', r.quality, fontReady(), !!r.want3d].join('|') : null;
       const key = still === null ? null : slide + '|' + still;
@@ -1435,7 +1475,7 @@
         else drawBoardCall(src.getContext('2d', KEEP), r, cur.call, age);
       }
     } else src = boardTexture(r, cur.text, cur.color);
-    return { src, on };
+    return { src, on, photo };
   }
 
   // Flash a word on the billboard for `secs` seconds. With `anim` (an id in
@@ -1831,11 +1871,8 @@
     ctx.translate(0, -len - ry);
     ctx.strokeStyle = hexA(PAL.line, 0.35); ctx.lineWidth = 1;   // strings
     ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.save(); ctx.clip();
-    for (let i = -4; i <= 4; i++) { ctx.moveTo(i * rx / 5, -ry); ctx.lineTo(i * rx / 5, ry); ctx.moveTo(-rx, i * ry / 5); ctx.lineTo(rx, i * ry / 5); }
+    for (let i = -4; i <= 4; i++) { const u = i / 5, v = Math.sqrt(1 - u * u); ctx.moveTo(u * rx, -v * ry); ctx.lineTo(u * rx, v * ry); ctx.moveTo(-v * rx, u * ry); ctx.lineTo(v * rx, u * ry); }
     ctx.stroke();
-    ctx.restore();
     ctx.shadowColor = col; ctx.shadowBlur = r.quality ? u * 0.03 : 0;
     ctx.strokeStyle = col; ctx.lineWidth = u * 0.014;   // frame
     ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
@@ -1861,7 +1898,8 @@
     const ctx = r.ctx;
     ctx.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
     const d3 = r.want3d && r.three && r.three.ready && r.three.loaded() ? r.three : null;
-    show3d(r, !!d3);
+    const pen = d3 || loading3d(r) ? null : flatPen(r);
+    show(r, d3 ? '3d' : pen ? 'pen' : '');
     let out = ctx;
     if (d3 && r.calib) {
       // Auto graphics is testing the finished 3D view (watchFrameRate): it
@@ -1889,8 +1927,14 @@
       out.clearRect(0, 0, r.ov.width, r.ov.height);
       out.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
       drawOverlay(out, r, g, human, info, land);
+    } else if (pen) {
+      out = pen;
+      pen.begin();
+      pen.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
+      drawScene(pen, r, g, human, info, land);
     } else drawScene(ctx, r, g, human, info, land);
     if (SHOW_FPS) drawFps(out, r, dt, d3);
+    if (pen) pen.end();
     watchFrameRate(r, dt, (performance.now() - now) / 1000, g);
   }
 

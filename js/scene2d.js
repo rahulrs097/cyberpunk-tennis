@@ -761,6 +761,9 @@
     }
     nearRoofs(n, sw, y0, below, city, k);
     r.skyW = sw; r.skyH = H; r.skyHz = hz; r.nearH = own ? nh : 0; r.nearHz = y0;
+    // (painted again: see pen.js drawImage)
+    r.sky.key = r.painted = (r.painted || 0) + 1;
+    if (own) r.nearSky.key = r.painted;
   }
 
   // a few big shapes to know the skyline by
