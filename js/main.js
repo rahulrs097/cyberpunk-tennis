@@ -2323,6 +2323,28 @@
     }));
   }
 
+  // Players online, and online matches in play (as on Lichess), under
+  // Quick match on the menu: counted while the game
+  // is open and on screen (CT.Net.presence), asked again every little while
+  // the menu shows. Until a number comes (offline, ?local) the tile says
+  // what it always did.
+  const ONLINE_ASK = 15000;
+  let presence = null;
+  function showOnline(c) {
+    $('quickWho').textContent = !c ? "Anyone who's looking"
+      : c.n <= 1 ? 'Just you online now'
+      : c.n + ' online' + (c.games ? ' · ' + c.games + ' in play'
+        // (two looking are paired at once, so this is only ever one)
+        : c.looking ? ' · 1 waiting' : '');
+  }
+  function watchOnline(on) {
+    if (on && !presence) presence = CT.Net.presence(showOnline);
+    else if (!on && presence) { presence.close(); presence = null; showOnline(null); }
+  }
+  function askOnline() {
+    if (presence && !document.hidden && !$('menu').hidden) presence.ask();
+  }
+
   function stopQuick() {
     if (!quick) return;
     const q = quick;
@@ -2413,6 +2435,7 @@
     $('pauseMenu').hidden = true;
     paused = false;
     $('menu').hidden = false;
+    askOnline();
     game = CT.createGame({ p0: 'octopus', p1: 'philosopher', timeScale: 0.6, control: ['cpu', 'cpu'], onEvent: () => {} });
     applyShown();
     reloadIfNewBuild();
@@ -3106,6 +3129,8 @@
     window.addEventListener('resize', () => { if (game) layout(); });
     document.addEventListener('visibilitychange', () => {
       // (the CPU rally behind the menu isn't a match, so there's nothing to pause)
+      // (a phone with the game in the background isn't counted as online)
+      watchOnline(!document.hidden);
       if (document.hidden) { if ($('menu').hidden && $('lobby').hidden) setPaused(true); if (audio) audio.suspend(); if (rainEl) rainEl.pause(); }
       else {
         if (audio) audio.resume();
@@ -3117,6 +3142,8 @@
       }
     });
     sayUpdated();
+    watchOnline(!document.hidden);
+    setInterval(askOnline, ONLINE_ASK);
     checkBuild();
     setInterval(() => { if (!document.hidden) checkBuild(); }, 5 * 60 * 1000);
     // closing the trophies or help sheet lands back on the menu
