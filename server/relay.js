@@ -17,6 +17,14 @@
 // and the other the same with role 'guest', and closes both. They then meet
 // in that room exactly as if they had swapped the code themselves.
 //
+// Players online: while the game is open and on screen it holds one more
+// socket to the queue's Durable Object, wss://<worker>/online, with no id
+// or anything else about the phone. Sending it { t: 'count' } gets back
+// { t: 'online', n, looking }: how many games are open right now, and how
+// many phones are in the quick-match queue. It's answered at once on connecting too. Like
+// everything here it is kept only while the sockets are open: nothing is
+// stored, and a phone stops counting the moment its socket closes.
+//
 // Every other path is the game itself, served from the static files.
 
 const QUEUE = '~quick';
@@ -37,7 +45,7 @@ export default {
     if (url.pathname === '/where') {
       return new Response(JSON.stringify({ colo: (request.cf && request.cf.colo) || '' }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
     }
-    const quick = url.pathname === '/quick';
+    const quick = url.pathname === '/quick' || url.pathname === '/online';
     const m = url.pathname.match(/^\/room\/([A-Z]{4})$/);
     if (!m && !quick) return env.ASSETS ? env.ASSETS.fetch(request) : new Response('cyberpunk tennis relay');
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
@@ -62,6 +70,7 @@ export class Room {
     const id = 'id:' + (/^[A-Za-z0-9]{1,32}$/.test(params.get('id') || '') ? params.get('id') : '');
     const pair = new WebSocketPair();
     if (url.pathname === '/quick') return this.seek(pair, id);
+    if (url.pathname === '/online') return this.here(pair);
     // One phone a side. The same phone coming back (a dropped connection)
     // takes its old place; anyone else is turned away (4001) while that side
     // is still connected, so a third person with the code can't knock the
@@ -101,10 +110,35 @@ export class Room {
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
+  // A game open on some phone (see /online above).
+  here(pair) {
+    this.state.acceptWebSocket(pair[1], ['here']);
+    this.tell(pair[1]);
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  online() {
+    const n = this.state.getWebSockets('here').length;
+    const looking = this.state.getWebSockets('seek').length;
+    // (a phone in the queue has a game open, even an older build that
+    // doesn't say so)
+    return { n: Math.max(n, looking), looking };
+  }
+
+  tell(ws) {
+    try { ws.send(JSON.stringify({ t: 'online', ...this.online() })); } catch (e) { /* gone */ }
+  }
+
   webSocketMessage(ws, message) {
     if (typeof message !== 'string' || message.length > 16384) return;
     const role = this.state.getTags(ws)[0];
     if (role === 'seek') return;   // nothing to pass on in the queue
+    if (role === 'here') {
+      // (at most one answer every few seconds, however often it's asked)
+      const now = Date.now(), last = this.rates.get(ws) || 0;
+      if (message === '{"t":"count"}' && now - last >= 4000) { this.rates.set(ws, now); this.tell(ws); }
+      return;
+    }
     // A match sends about 25 messages a second each way. A socket sending
     // far more is dropped down to the limit, and closed if it keeps at it.
     const now = Date.now();

@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.13.0";
+  CT.VERSION = "1.14.0";
   CT.NEWS = [
+    {
+      "v": "1.14.0",
+      "date": "2026-12-28",
+      "notes": [
+        "The menu shows how many players are online right now, under Quick match."
+      ]
+    },
     {
       "v": "1.13.0",
       "date": "2026-12-27",

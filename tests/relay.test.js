@@ -48,7 +48,12 @@ function makeRoom() {
     assert.equal(res.status, 101);
     return res.webSocket.peer;
   };
-  return { room, join, seek };
+  const here = async () => {
+    const res = await room.fetch({ url: 'https://relay/online' });
+    assert.equal(res.status, 101);
+    return res.webSocket.peer;
+  };
+  return { room, join, seek, here };
 }
 
 
@@ -126,6 +131,40 @@ test('quick match: a phone is never matched with itself, and pairs are taken in 
   assert.equal(JSON.parse(b.sent[0]).role, 'guest');
   const c = await seek('phoneC');
   assert.equal(c.sent, undefined, 'the next phone waits for its own opponent');
+});
+
+test('players online: each open game counts, and so does the queue', async () => {
+  const { room, seek, here } = makeRoom();
+  const last = (ws) => JSON.parse(ws.sent[ws.sent.length - 1]);
+  const a = await here();
+  assert.deepEqual(last(a), { t: 'online', n: 1, looking: 0 }, 'answered on connecting');
+  assert.deepEqual([...a.tags], ['here'], 'no id is kept');
+  const b = await here();
+  assert.deepEqual(last(b), { t: 'online', n: 2, looking: 0 });
+  await seek('phoneB');
+  const sent = a.sent.length;
+  room.webSocketMessage(a, '{"t":"count"}');
+  assert.deepEqual(last(a), { t: 'online', n: 2, looking: 1 });
+  room.webSocketMessage(a, '{"t":"count"}');
+  assert.equal(a.sent.length, sent + 1, 'asked again at once, it waits a few seconds');
+  b.closedWith = 1000;   // B shuts the game
+  const c = await here();
+  assert.deepEqual(last(c), { t: 'online', n: 2, looking: 1 }, 'A and C');
+  room.webSocketMessage(c, '{"t":"hello"}');
+  assert.equal(c.sent.length, 1, 'anything else gets nothing');
+  // older builds in the queue, with no /online socket, still count
+  a.closedWith = c.closedWith = 1000;
+  const d = await here();
+  assert.deepEqual(last(d), { t: 'online', n: 1, looking: 1 });
+});
+
+test('players online: the Worker sends /online to the queue', async () => {
+  const relay = loadRelay();
+  let to = null;
+  const env = { ROOMS: { idFromName: (n) => n, get: (n) => ({ fetch: () => { to = n; return 'ok'; } }) } };
+  const res = await relay.default.fetch({ url: 'https://relay/online', headers: { get: () => 'websocket' } }, env);
+  assert.equal(res, 'ok');
+  assert.equal(to, '~quick');
 });
 
 // js/net.js is a browser script; run it with just enough of a page around it
