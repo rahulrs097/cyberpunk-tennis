@@ -964,10 +964,10 @@
     ctx.fillRect(0, 0, W, H);
     ctx.save();
     ctx.beginPath(); ctx.rect(vx, vy, vw, vh); ctx.clip();
-    // the court as it looks in the current theme: neon blue, or (Concrete
+    // the court as it looks in the current theme: charcoal, or (Concrete
     // 3D) bare concrete with the worn blue paint and plain white lines
     const con = r.want3d;
-    ctx.fillStyle = con ? '#4b4744' : '#0f3247'; ctx.fillRect(vx, vy, vw, vh);   // out
+    ctx.fillStyle = con ? '#4b4744' : CT.scene2d.PAINT.out; ctx.fillRect(vx, vy, vw, vh);   // out
     ctx.fillStyle = con ? '#4a5a70' : CT.scene2d.PAINT.in; rect(callArea(call.box));          // in
     ctx.fillStyle = con ? '#f2f5f8' : PAL.line;
     if (r.quality && !con) { ctx.shadowColor = PAL.line; ctx.shadowBlur = 14; }
@@ -1722,8 +1722,9 @@
     ctx.translate(hx, hy);
     ctx.rotate(ang);
     ctx.lineCap = 'round';
-    ctx.strokeStyle = '#1c1b2a'; ctx.lineWidth = u * 0.032;   // grip
-    ctx.beginPath(); ctx.moveTo(0, u * 0.06); ctx.lineTo(0, -len + ry * 0.2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, u * 0.06); ctx.lineTo(0, -len + ry * 0.2);   // grip, inked so it shows on the dark court
+    ctx.strokeStyle = '#0c0720'; ctx.lineWidth = u * 0.036; ctx.stroke();
+    ctx.strokeStyle = '#575279'; ctx.lineWidth = u * 0.026; ctx.stroke();
     ctx.strokeStyle = col; ctx.lineWidth = u * 0.008;
     ctx.beginPath(); ctx.moveTo(0, -len * 0.45); ctx.lineTo(-rx * 0.5, -len - ry * 0.3); ctx.moveTo(0, -len * 0.45); ctx.lineTo(rx * 0.5, -len - ry * 0.3); ctx.stroke();
     ctx.translate(0, -len - ry);

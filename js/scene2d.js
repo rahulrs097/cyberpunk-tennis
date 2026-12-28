@@ -11,7 +11,11 @@
 
   const INK = '#0c0720';
   const DECK = '#1d1b33', FOG = '#1a1036';
-  const PAINT = { out: '#0d5566', in: '#1a43a4' };   // the court: outside and inside the singles lines
+  // The court's paint: charcoal, so its lines and the lamps' colours glow on
+  // it. (Any blacker and the ball's shadow, which shows its height, is lost.)
+  // out / in: outside and inside the singles lines; arrow, stripe: the shapes
+  // over each; slot: the channel the lines are set in
+  const PAINT = { out: '#1f1e2a', in: '#2d2c3b', arrow: '#3b3a4e', stripe: '#282735', name: '#74306c', edge: '#b0368a', slot: '#0f0e18' };
   const LOT_X = 28;                                   // the roof's half width
 
   // ---------------- lamp light ----------------
@@ -19,7 +23,7 @@
   const HEAD_Z = 7.38;
   // (c: its light, paler than the lamp looks, so paint keeps its own colour;
   // on: what it does to the court's blue)
-  const HEADS = LAMPS.map(([x, y, col]) => ({ x: x * 0.75, y, col, c: rgb(col).map((v) => (v / 255) * 0.66 + 0.3), on: { '#ff4fc0': '#b45cff', '#3fdcff': '#35d8ff' }[col] || '#9aa6ff', deck: { '#ffb04a': '#e2689a' }[col] || col }));
+  const HEADS = LAMPS.map(([x, y, col]) => ({ x: x * 0.75, y, col, c: rgb(col).map((v) => (v / 255) * 0.66 + 0.3), on: { '#ffb04a': '#e2689a' }[col] || col }));
   const NIGHT = [0.42, 0.42, 0.62];
   // A flat surface's colour: its paint under the night sky and whichever lamps
   // it faces, in a few clear steps (everything here stands still, so this is
@@ -363,17 +367,16 @@
     return out;
   }
   // The court's paint, bold like a street court's: arrowheads up the middle,
-  // stripes down the sides and a bright edge. Dark and close in tone, so the
-  // ball always stands out, and matt: no shine.
+  // stripes down the sides and a bright edge. Close in tone, so the ball
+  // always stands out, and matt: no shine.
   function paintCourt(over) {
     const S = COURT.SW, L = COURT.HL;
     const clip = (list, hx, hy) => list.map((a) => within(a, hx, hy)).filter((a) => a.length);
     const slash = [], seams = [], edge = [], scuffs = [], flecks = [];
-    // (from the net back: blue turning violet)
-    const CHEV = ['#1f5fd0', '#2a55cc', '#3a49c2', '#4a3fb4'], chev = CHEV.map(() => []);
+    const arrows = [];
     for (const d of [-1, 1]) {
       // arrowheads pointing at the net
-      chev.forEach((list, i) => { const y = -1.3 + i * 3.2; list.push(flat([-S, d * (y + 2.3)], [0, d * y], [S, d * (y + 2.3)], [S, d * (y + 3.9)], [0, d * (y + 1.6)], [-S, d * (y + 3.9)])); });
+      for (let y = -1.3; y < L; y += 3.2) arrows.push(flat([-S, d * (y + 2.3)], [0, d * y], [S, d * (y + 2.3)], [S, d * (y + 3.9)], [0, d * (y + 1.6)], [-S, d * (y + 3.9)]));
       for (const sx of [-1, 1]) for (let y = -2.4; y < 16; y += 2.4) slash.push(flat([sx * CW, d * y], [sx * CW, d * (y + 1.2)], [sx * S, d * (y + 1.2 + 1.7)], [sx * S, d * (y + 1.7)]));
       // where feet slide: along the baseline
       for (let i = 0; i < 16; i++) {
@@ -388,10 +391,10 @@
     for (const [x0, y0, x1, y1] of [[-CW, -CL, CW, -CL + 0.14], [-CW, CL - 0.14, CW, CL], [-CW, -CL, -CW + 0.14, CL], [CW - 0.14, -CL, CW, CL]]) edge.push(rect(x0, y0, x1, y1));
     for (let x = -4; x <= 4; x += 4) seams.push(rect(x - 0.02, -CL, x + 0.02, CL));
     for (let y = LOT_BACK; y < LOT_EDGE; y += 3.9) if (Math.abs(y) < CL) seams.push(rect(-CW, y - 0.02, CW, y + 0.02));
-    CHEV.forEach((col, i) => over.push([col, 0, clip(chev[i], S, L)]));
+    over.push([PAINT.arrow, 0, clip(arrows, S, L)]);
     // (the stripes only outside the singles lines)
-    over.push(['#0f6172', 1, clip(slash, CW, CL)]);
-    over.push(['#b0368a', 0, edge], ['rgba(6,10,34,0.2)', 1, seams], ['rgba(190,225,255,0.16)', 2, scuffs], ['rgba(200,230,255,0.13)', 2, flecks]);
+    over.push([PAINT.stripe, 1, clip(slash, CW, CL)]);
+    over.push([PAINT.edge, 0, edge], ['rgba(6,10,34,0.2)', 1, seams], ['rgba(190,225,255,0.16)', 2, scuffs], ['rgba(200,230,255,0.13)', 2, flecks]);
   }
   let GROUND = null;   // [colour, least, shapes]: the deck, then what is over the court's paint
   function buildGround() {
@@ -427,9 +430,9 @@
     // pools of lamp light, in steps
     // (big blended areas, so fewer of them at the lower graphics levels)
     const pools = [];
-    for (const l of HEADS) for (const [rad, least, n, k] of [[6.2, 2, 32, 0], [4.1, 0, 28, 0.1], [2.4, 2, 20, 0.13]]) {
+    for (const l of HEADS) for (const [rad, least, n, k] of [[6.2, 2, 32, 0], [4.1, 0, 28, 0.12], [2.4, 2, 20, 0.16]]) {
       const a = disc(l.x, l.y, rad, n), on = within(a, CW, CL);
-      deck.push([hexA(l.deck, 0.08), least, [a]]);
+      deck.push([hexA(l.on, 0.08), least, [a]]);
       if (k && on.length) pools.push([hexA(l.on, k), least, [on]]);
     }
     // the cars' shadows, and the light from under them
@@ -450,7 +453,7 @@
     const hatch = [];
     for (const d of [-1, 1]) for (let x = -5.4; x < 5; x += 1.1) hatch.push(flat([x, d * (CL + 0.45)], [x + 0.5, d * (CL + 0.45)], [x + 1.6, d * (CL + 1.75)], [x + 1.1, d * (CL + 1.75)]));
     for (const d of [-1, 1]) for (const y of [CL + 0.33, CL + 1.75]) hatch.push(rect(-5.6, d * y, 6.3, d * (y + 0.12)));
-    deck.splice(4, 0, ['#3d3159', 1, hatch]);
+    deck.splice(4, 0, ['#372d51', 1, hatch]);
     const small = THINGS.filter((s) => s.pool).map((s) => [hexA(s.pool[3], 0.16), 1, [disc(s.pool[0], s.pool[1], s.pool[2])]]);
     GROUND = { deck, over, pools, small, name: [1, -1].map((up) => [1, -1].flatMap((d) => word('CYBERPUNK', 0, d * (COURT.HL + 1.3), 6.4, 1.1, up))) };
   }
@@ -549,7 +552,7 @@
     fill(ctx, r, rect(-CW, -CL, CW, CL), PAINT.out);
     fill(ctx, r, rect(-S, -L, S, L), PAINT.in);
     paintFlat(ctx, r, GROUND.over);
-    if (r.quality) paintFlat(ctx, r, [['#17788a', 1, GROUND.name[r.cam.F.y < 0 ? 1 : 0]]]);
+    if (r.quality) paintFlat(ctx, r, [[PAINT.name, 1, GROUND.name[r.cam.F.y < 0 ? 1 : 0]]]);
     paintFlat(ctx, r, GROUND.pools);
     for (const a of NET_SHADOWS) fill(ctx, r, a, 'rgba(5,4,20,0.26)');
     // Each line is a lit strip set in the court: the dark channel it sits in
@@ -577,7 +580,7 @@
       ctx.fill();
     }
   }
-  const LINE_PASSES = [[0.4, 4, 'rgba(60,215,255,0.1)', 1], [0.17, 2.2, 'rgba(37,217,255,0.26)', 0], [0.075, 1.1, '#0f2a55', 2], [0.045, 0.65, PAL.line, 0], [0.016, 0.1, '#f2ffff', 2]];
+  const LINE_PASSES = [[0.4, 4, 'rgba(60,215,255,0.1)', 1], [0.17, 2.2, 'rgba(37,217,255,0.26)', 0], [0.075, 1.1, PAINT.slot, 2], [0.045, 0.65, PAL.line, 0], [0.016, 0.1, '#f2ffff', 2]];
 
   // ---------------- the net ----------------
   function drawNet(ctx, r) {

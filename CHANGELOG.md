@@ -25,7 +25,7 @@ makes a GitHub release from the same notes.
 
 ## 1.16.0 - 2026-12-28
 
-- The Cyberpunk court is redrawn to match the players: a new skyline, rooftop, cars, lamps, net and a boldly painted court.
+- The Cyberpunk court is redrawn to match the players: a new skyline, rooftop, cars, lamps, net and a charcoal court where the neon stands out.
 - The ball on that court is drawn too, with a seam that rolls as it spins and a tapering tail.
 - The Octopus and the Philosopher are redrawn on the Cyberpunk court, with the same look, footwork and strokes as the 3D players.
 - Their racket now meets the ball, they leap into jumping shots, and the lamps throw their shadows on the court.
