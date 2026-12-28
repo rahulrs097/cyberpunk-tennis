@@ -9,4 +9,4 @@ its LICENSE). It is used only by the camera swing trial in Practice
 is started.
 
 `vendor/mediapipe` holds `@mediapipe/tasks-vision` 1.5.0 from npm:
-`vision_bundle.mjs` and the `wasm/vision_wasm_internal` loader and binary.
+`vision_bundle.mjs` and the `wasm/vision_wasm_module_internal` loader and binary (the ES module build, for the tracking worker).

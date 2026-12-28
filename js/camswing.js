@@ -47,24 +47,36 @@
   let st = null;   // the running session
 
   const base = new URL('.', document.baseURI).href;
-  let modelP = null;
-  function loadModel() {
-    if (!modelP) {
-      modelP = (async () => {
-        const vision = await import(base + 'vendor/mediapipe/vision_bundle.mjs');
-        const files = await vision.FilesetResolver.forVisionTasks(base + 'vendor/mediapipe/wasm');
-        const opts = (delegate) => ({
-          baseOptions: { modelAssetPath: base + 'models/pose/pose_landmarker_lite.task', delegate },
-          runningMode: 'VIDEO', numPoses: 1,
-          minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
-        });
-        try { return await vision.PoseLandmarker.createFromOptions(files, opts('GPU')); }
-        catch (e) { return vision.PoseLandmarker.createFromOptions(files, opts('CPU')); }
-      })();
-      modelP.catch(() => { modelP = null; });
+  // The tracking runs in a worker (camtrack.js), so the game's frames never
+  // wait for it. `send(video, ts, shot)` hands it a picture when it's free
+  // (a picture that comes while it's busy is skipped), and its answer goes
+  // to the session's onPose.
+  let workerP = null;
+  function loadTracker() {
+    if (!workerP) {
+      workerP = new Promise((resolve, reject) => {
+        const w = new Worker(base + 'js/camtrack.js', { type: 'module' });
+        w.onmessage = (e) => {
+          const m = e.data;
+          if (m.t === 'ready') resolve(w);
+          else if (m.t === 'err') reject(new Error(m.why));
+          else if (m.t === 'pose') { busy = false; if (st && st.onPose) st.onPose(m.lm && m.lm.map(([x, y, v]) => ({ x, y, visibility: v })), m.shot, m.ms); }
+        };
+        w.onerror = (e) => reject(e);
+        w.postMessage({ t: 'init', base });
+      });
+      workerP.catch(() => { workerP = null; });
     }
-    return modelP;
+    return workerP;
   }
+  let busy = false;
+  const tracker = (w) => ({
+    send(video, ts, shot) {
+      if (busy) return;
+      busy = true;
+      createImageBitmap(video).then((bmp) => w.postMessage({ t: 'frame', bmp, ts, shot }, [bmp]), () => { busy = false; });
+    },
+  });
 
   // ---- turning a tracked swing into a shot ----
   // `sw`: { peak (shoulder widths/s), dx, dy (the swing's travel in shoulder
@@ -112,10 +124,12 @@
     el.hidden = false;
     try { await video.play(); } catch (e) { /* plays once allowed */ }
     status('Loading body tracking…');
-    let model;
-    try { model = await loadModel(); } catch (e) { if (st === me) status("Body tracking couldn't load"); return false; }
+    let w;
+    try { w = await loadTracker(); } catch (e) { if (st === me) status("Body tracking couldn't load"); return false; }
     if (st !== me) return false;
-    me.model = model;
+    busy = false;
+    me.model = tracker(w);
+    me.onPose = (lm, shot, ms) => { if (st === me) pose(me, lm, shot, ms); };
     status('Stand back until your head, arms and hips are in the picture');
     const step = (now, meta) => {
       if (st !== me) return;
@@ -141,6 +155,7 @@
   }
 
   let lastTs = 0;
+  // each camera picture: show it, and hand it to the tracker
   function frame(s, now, meta) {
     const v = s.video;
     if (v.readyState < 2) return;
@@ -149,12 +164,15 @@
     const ts = Math.max(lastTs + 1, Math.round(performance.now()));
     lastTs = ts;
     s.at = shot;
-    const t0 = performance.now();
-    let res;
-    try { res = s.model.detectForVideo(v, ts); } catch (e) { return; }
-    s.ms += performance.now() - t0; s.frames++;
-    const lm = res && res.landmarks && res.landmarks[0];
-    draw(s, lm);
+    draw(s, s.lm);
+    s.model.send(v, ts, shot);
+  }
+
+  // where the body was in the picture taken at `shot`
+  function pose(s, lm, shot, ms) {
+    const v = s.video;
+    s.ms += ms; s.frames++;
+    s.lm = lm;
     if (!lm || lm[L_SH].visibility < 0.5 || lm[R_SH].visibility < 0.5) {
       if (performance.now() - s.lastSeen > 800) status('Step into the picture: head, both arms and hips');
       s.hist.length = 0; s.swing = null;
@@ -250,6 +268,7 @@
         + ' · aim ' + L.input.aim.toFixed(2) + ' · steep ' + L.steep.toFixed(2) + ' · len ' + L.len.toFixed(1) + ' · lag ' + Math.round(L.input.lag * 1000) + ' ms' : '');
   }
 
-  // (`_session`: the running session, so a test can stand in a scripted body)
+  // (`_session`: the running session, so a test can stand in a scripted
+  // body: replace its model with one whose send() calls onPose)
   CT.CamSwing = { start, stop, swingToInput, running: () => !!st, _session: () => st };
 })();
