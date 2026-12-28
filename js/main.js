@@ -1808,25 +1808,217 @@
       + '\npace ' + Math.round(input.pace * 100) + '% · depth ' + Math.round(input.depth * 100) + '% · overhit ' + Math.round(input.over * 100) + '%' + (input.lob ? ' · lob' : '');
   }
 
-  // Hit `input` (as CT.requestSwipe takes it).
-  function playShot(input) {
+  // Hit `input` (as CT.requestSwipe takes it) now, or as if `late` seconds
+  // ago (a swing from the phone racquet, timed from its fastest moment).
+  function playShot(input, late) {
     // the first point waits for this swipe: it's on time, whenever it comes
     if (demoFrozen) {
       const was = demoFrozen;
       demoFrozen = null; msgTimer = 0.3; demoGo = game.time + 0.4;
       if (was === 'hit') { CT.requestSwipe(game, me, input, CT.swingLead(input) * game.timeScale); return; }
     }
+    const back = (late || 0) * game.timeScale;
     if (isGuest()) {
       // judge timing here, against the ball this player saw, play the shot
       // on this screen straight away, then send it to the host
       const tm = CT.swipeTiming(game, me);
       if (!tm) return;
       if (tm.whiff) { showShot(tm.whiff); return; }
-      CT.predictSwipe(game, me, input, tm.err);
-      send({ t: 'in', k: 'swipe', input, err: tm.err });
+      CT.predictSwipe(game, me, input, tm.err - back);
+      send({ t: 'in', k: 'swipe', input, err: tm.err - back });
       return;
     }
-    CT.requestSwipe(game, me, input);
+    const tm = back > 0 ? CT.swipeTiming(game, me) : null;
+    if (tm && !tm.whiff) CT.requestSwipe(game, me, input, tm.err - back);
+    else CT.requestSwipe(game, me, input);
+  }
+
+  // A real swing (js/swing.js: a phone racquet, a camera) as a shot, struck
+  // `late` seconds ago. Ignored while there's nothing to swing at.
+  CT.realSwing = (input, late) => {
+    if (!game || paused || (net && net.held) || CT.loading3d(renderer) || CT.ballCamOn(renderer)) return;
+    playShot(input, late);
+  };
+
+  // ---------------- phone racquet (trial) ----------------
+  // A second phone swung like a racquet (js/racquet.js). The game screen
+  // (a laptop, a TV, a tablet or a phone) makes a room code; the racquet
+  // phone joins it from Practice > Be the racquet. Each swing arrives as a
+  // shot plus how long ago its fastest moment was, and the screen takes
+  // that and half the round trip off the timing, so the ball is struck when
+  // the swing was fastest. A tap on the racquet phone tosses for a serve.
+  let rk = null;       // on the game screen: { code, link, linked, lag, timer, lastHeard, ms }
+  let rkSide = null;   // on the racquet phone: { code, link, linked, timer, lastHeard, sensors }
+  let lobbyMode = null;  // 'racquet' while the lobby screen pairs a racquet
+  const RK_LOST = 4000;  // ms of silence before the link counts as lost
+  // The link as a few words: direct (over the wifi) or through the relay,
+  // and the round trip, e.g. 'direct 12 ms'.
+  function linkText(direct, ms) {
+    return (direct ? 'direct ' : 'relay ') + (Number.isFinite(ms) ? Math.round(ms) + ' ms' : '…');
+  }
+  function rkStatus() {
+    const on = !!(rk && rk.linked);
+    $('rkHost').textContent = on ? 'Unlink racquet' : 'Link a phone';
+    $('rkState').textContent = on ? `Racquet linked (${linkText(rk.link.direct(), rk.ms)}). Pick a shot and swing.`
+      : rk ? 'Waiting for the racquet phone…'
+      : 'Swing a second phone like a racquet. Tap Link a phone here, then on that phone open the game, go to Practice and tap Be the racquet.';
+  }
+  function unlinkRacquet() {
+    if (!rk) return;
+    rk.link.send({ t: 'bye' });
+    clearInterval(rk.timer);
+    rk.link.close();
+    rk = null;
+    rkStatus();
+  }
+  function hostRacquet() {
+    if (rk) { unlinkRacquet(); return; }
+    ensureAudio();
+    const code = CT.Net.makeCode();
+    const p = { code, linked: false, lag: CT.Net.createLagMeter(), lastHeard: performance.now(), ms: null };
+    rk = p;
+    p.link = CT.Net.connect(code, 'host', (m) => onRacquetMsg(p, m), (st) => {
+      if (rk !== p || p.linked || st === 'open') return;
+      if (st === 'full') { unlinkRacquet(); hostRacquet(); return; }
+      unlinkRacquet();
+      lobbyMode = 'racquet';
+      lobby(NO_SERVER, '', false, { err: true, retry: hostRacquet });
+    });
+    p.timer = setInterval(() => {
+      if (rk !== p || !p.linked) return;
+      const now = performance.now();
+      p.lag.sent(now);
+      p.ms = p.lastPong ? p.lag.state(now).ms : null;
+      p.link.send({ t: 'ping', at: now, ms: p.ms === null ? null : Math.round(p.ms), d: p.link.direct() });
+      if (!$('practice').hidden) rkStatus();
+      if (now - p.lastHeard > RK_LOST) { p.linked = false; rkStatus(); showMsg('Racquet lost', 'Swipe on the screen instead', 'warn'); }
+    }, CT.Net.PING_EVERY);
+    lobbyMode = 'racquet';
+    lobby('On the phone for your hand, open the game, go to Practice, tap Be the racquet and enter this code. Both on the same wifi is best.', code, false);
+    rkStatus();
+  }
+  function onRacquetMsg(p, m) {
+    if (rk !== p || !m) return;
+    p.lastHeard = performance.now();
+    if (m.t === 'hello') {
+      p.link.send({ t: 'rkok' });
+      if (!p.linked) {
+        p.linked = true;
+        rkStatus();
+        if (lobbyMode === 'racquet') { lobbyMode = null; $('lobby').hidden = true; $('menu').hidden = false; showPractice(); }
+        showMsg('Racquet linked', 'Pick a shot and swing', 'neutral');
+      }
+      return;
+    }
+    if (m.t === 'ping') { p.link.send({ t: 'pong', at: m.at }); return; }
+    if (m.t === 'pong') { if (Number.isFinite(m.at)) { p.lag.answered(m.at, performance.now()); p.lastPong = true; } return; }
+    if (m.t === 'bye') { p.linked = false; rkStatus(); return; }
+    if (!p.linked || !game || paused || (net && net.held)) return;
+    if (m.t === 'tap') {
+      if (game.phase === 'preServe' && game.server === me) { if (isGuest()) send({ t: 'in', k: 'toss' }); else CT.requestToss(game, me); }
+      return;
+    }
+    if (m.t === 'swing') {
+      const input = CT.Input.cleanInput(m.input);
+      if (!input) return;
+      const ago = Number.isFinite(m.ago) ? Math.min(Math.max(m.ago, 0), 300) : 0;
+      // (half the round trip is the trip here; capped, in case of a spike)
+      const late = Math.min(0.3, (ago + Math.min(p.lag.state(performance.now()).ms, 300) / 2) / 1000);
+      if (RK_READOUT) showRacquetReadout((typeof m.say === 'string' ? m.say.slice(0, 80) : '') + ' · ' + Math.round(late * 1000) + ' ms ago · ' + linkText(p.link.direct(), p.ms));
+      CT.realSwing(input, late);
+    }
+  }
+  // (a trial: each swing's numbers in a strip at the top of the game
+  // screen, so the racquet can be tuned from real swings; ?norkinfo hides it)
+  const RK_READOUT = !/[?&]norkinfo\b/.test(location.search);
+  function showRacquetReadout(text) {
+    let el = document.getElementById('rkReadout');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'rkReadout';
+      el.style.cssText = 'position:fixed;left:0;right:0;top:env(safe-area-inset-top,0);z-index:99;pointer-events:none;font:12px monospace;color:#0ff;background:rgba(0,0,0,.6);padding:4px 8px;text-align:center';
+      document.body.append(el);
+    }
+    el.textContent = 'racquet ' + text;
+  }
+
+  // The racquet phone: a dark screen that reads its motion sensors.
+  function joinRacquet(code) {
+    ensureAudio();
+    leaveRacquet();
+    const s = { code, linked: false, lastHeard: performance.now(), sensors: null };
+    rkSide = s;
+    s.link = CT.Net.connect(code, 'guest', (m) => {
+      if (rkSide !== s || !m) return;
+      s.lastHeard = performance.now();
+      if (m.t === 'rkok' && !s.linked) { s.linked = true; showRacquet(); }
+      else if (m.t === 'ping') {
+        s.link.send({ t: 'pong', at: m.at });
+        $('rkLink').textContent = 'Link to the game screen: ' + linkText(!!m.d, Number.isFinite(m.ms) ? m.ms : NaN)
+          + (m.d ? '' : ' (trying for a direct link over the wifi)');
+      }
+      else if (m.t === 'bye') { leaveRacquet(); showMenu('The game screen unlinked the racquet.'); }
+    }, (st) => {
+      if (rkSide !== s || s.linked || st === 'open') return;
+      lobby(st === 'full' ? 'Room ' + code + ' already has a racquet.' : NO_SERVER, '', true, { err: true });
+    });
+    lobbyMode = 'racquet';
+    lobby('Linking to room ' + code + '…', '', false, { busy: true });
+    const t0 = performance.now();
+    s.timer = setInterval(() => {
+      if (rkSide !== s) return;
+      const now = performance.now();
+      if (!s.linked) {
+        s.link.send({ t: 'hello' });
+        if (now - t0 > 8000) lobby('No answer from room ' + code + '. Check the code on the game screen.', '', true, { err: true });
+      } else {
+        $('rkLost').hidden = now - s.lastHeard < RK_LOST;
+        if (s.sensors && !s.sensors.heard && now - t0 > 3000 && !s.silent) { s.silent = true; $('rkSwing').textContent = "This phone isn't sending motion readings. It may have no gyroscope, or motion access is off for this site."; }
+        if (s.silent && s.sensors && s.sensors.heard) { s.silent = false; $('rkSwing').textContent = s.sensors.aimed() ? 'Swing away.' : 'Point the top of this phone at the game screen and tap Aim.'; }
+      }
+    }, 500);
+    s.link.send({ t: 'hello' });
+  }
+  function showRacquet() {
+    const s = rkSide;
+    lobbyMode = null;
+    $('lobby').hidden = true;
+    $('menu').hidden = true;
+    $('practice').hidden = true;
+    $('racquet').hidden = false;
+    $('rkLost').hidden = true;
+    $('rkAim').classList.add('primary');
+    $('rkSwing').textContent = 'Point the top of this phone at the game screen and tap Aim.';
+    s.sensors = CT.Racquet.listen((sw, shot, ago) => {
+      if (rkSide !== s || !s.linked) return;
+      const say = CT.Racquet.describe(sw, shot);
+      s.link.send({ t: 'swing', input: shot, ago: Math.round(ago), say });
+      $('rkSwing').textContent = 'Last swing: ' + say + (s.sensors.aimed() ? '' : '\nTap Aim to aim your shots.');
+      buzz(30);
+    });
+    CT.Racquet.keepAwake(true);
+    goFullscreen('portrait');
+  }
+  function leaveRacquet() {
+    if (!rkSide) return;
+    clearInterval(rkSide.timer);
+    if (rkSide.sensors) rkSide.sensors.stop();
+    rkSide.link.send({ t: 'bye' });
+    rkSide.link.close();
+    rkSide = null;
+    $('racquet').hidden = true;
+    CT.Racquet.keepAwake(false);
+  }
+  async function beRacquet() {
+    // (an iPhone only lets the sensors be read after asking, from a tap)
+    const ok = await CT.Racquet.askSensors();
+    $('practice').hidden = true;
+    lobbyMode = 'racquet';
+    // (still let it try: some browsers say no here and send readings anyway)
+    if (!ok) lobby("This phone didn't allow the game to read its motion sensors, so it may not work as the racquet. On an iPhone, allow Motion & Orientation Access when asked. You can still enter the code to try.", '', true, { err: true });
+    else lobby('Enter the 4-letter code on the game screen.', '', true);
+    $('codeInput').value = '';
+    $('codeInput').focus();
   }
 
   function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* optional */ } }
@@ -1846,7 +2038,7 @@
     el.textContent = text;
     el.classList.toggle('err', !!o.err);
     el.classList.toggle('busy', !!o.busy);
-    $('lobbyTitle').textContent = o.friend ? 'Play a friend' : 'Online';
+    $('lobbyTitle').textContent = lobbyMode === 'racquet' ? 'Phone racquet' : o.friend ? 'Play a friend' : 'Online';
     $('roomCode').textContent = code || '';
     $('roomCode').hidden = !code;
     $('codeInput').hidden = !joining;
@@ -3151,7 +3343,7 @@
     $('joinBtn').addEventListener('click', () => { leaveOnline(true); lobby('Enter the 4-letter code your friend sees.', '', true); $('codeInput').value = ''; $('codeInput').focus(); });
     $('lobbyGo').addEventListener('click', () => {
       const code = $('codeInput').value.toUpperCase().replace(/[^A-Z]/g, '');
-      if (code.length === 4) { joinRoom(code); return; }
+      if (code.length === 4) { if (lobbyMode === 'racquet') joinRacquet(code); else joinRoom(code); return; }
       // say why nothing happened
       const el = $('lobbyText');
       el.textContent = code.length ? `A code is 4 letters. That's ${code.length}.` : 'Type the 4-letter code first.';
@@ -3161,7 +3353,26 @@
     });
     $('codeInput').addEventListener('input', () => $('codeInput').classList.remove('bad'));
     $('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('lobbyGo').click(); });
-    $('lobbyCancel').addEventListener('click', () => showMenu());
+    $('lobbyCancel').addEventListener('click', () => {
+      if (lobbyMode === 'racquet') { lobbyMode = null; if (rk && !rk.linked) unlinkRacquet(); leaveRacquet(); }
+      showMenu();
+    });
+    $('rkHost').addEventListener('click', hostRacquet);
+    $('rkJoin').addEventListener('click', beRacquet);
+    $('rkAim').addEventListener('click', () => {
+      const s = rkSide;
+      if (!s || !s.sensors) return;
+      const ok = s.sensors.recentre();
+      $('rkAim').classList.toggle('primary', !ok);
+      $('rkSwing').textContent = ok ? 'Aimed. Swing away: straight at the screen goes down the middle.' : "Can't tell which way the phone points yet. Hold it level, pointing at the screen, and tap Aim again.";
+      buzz(ok ? 20 : [20, 60, 20]);
+    });
+    $('rkLeave').addEventListener('click', () => { leaveRacquet(); showMenu(); });
+    $('racquet').addEventListener('pointerdown', (e) => {
+      if (e.target.closest && e.target.closest('button')) return;
+      e.preventDefault();
+      if (rkSide && rkSide.linked) { rkSide.link.send({ t: 'tap' }); buzz(15); }
+    });
     window.addEventListener('pagehide', () => { if (net) retireMatch('me'); leaveOnline(true); });
     document.addEventListener('focusout', () => setTimeout(reloadIfNewBuild, 0));
     pickChar(humanChar);

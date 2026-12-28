@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.14.0 - 2026-12-28
+
+- Trial: swing a second phone like a racquet in Practice (Link a phone on the game screen, Be the racquet on the phone).
+
 ## 1.13.0 - 2026-12-27
 
 - Tiebreak trophies can be won in any set's tiebreak, and one-set trophies in each set of a best of 3.

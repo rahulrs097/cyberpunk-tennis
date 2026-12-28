@@ -27,6 +27,8 @@ const SHELL = [
   'js/match.js',
   'js/game.js',
   'js/input.js',
+  'js/swing.js',
+  'js/racquet.js',
   'js/achievements.js',
   'js/render.js',
   'js/music.js',
