@@ -1,6 +1,7 @@
 # One Cloudflare Worker serves the game (static files in this folder) and
 # the online-play relay (server/relay.js) at /room/<CODE>, plus the quick-match
-# queue at /quick (no extra Durable Object class, so no new migration).
+# queue at /quick and the players-online count at /online (no extra Durable
+# Object class, so no new migration).
 # Cloudflare deploys it from this repo on every push to main.
 name = "cyberpunk-tennis"
 main = "server/relay.js"
@@ -13,7 +14,7 @@ command = "node tools/ads-list.js"
 [assets]
 directory = "."
 binding = "ASSETS"
-run_worker_first = ["/room/*", "/quick", "/version", "/where"]
+run_worker_first = ["/room/*", "/quick", "/online", "/version", "/where"]
 
 # The deployment's id, served at /version so open games spot a new build
 [version_metadata]

@@ -368,6 +368,38 @@
     return { close };
   }
 
+  // Players online: while the game is open, a socket to the relay's /online
+  // counts this game in (server/relay.js). It carries no id, and nothing
+  // goes over it but the ask and the answer. onCount({ n, looking }) gets the
+  // numbers when it opens and after each ask(); onCount(null) when the
+  // count can't be had (offline, or the server can't be reached). A dropped
+  // socket opens again a few seconds later (waiting longer each time it
+  // fails, up to a minute), until close(). Without the
+  // relay (?local) there's nothing to count: it stays quiet.
+  function presence(onCount) {
+    let ws = null, retry = 0, done = false, wait = 5000;
+    function open() {
+      if (done || !CT.RELAY_URL) return;
+      try { ws = new WebSocket(`${CT.RELAY_URL}/online`); } catch (e) { ws = null; onCount(null); return; }
+      ws.onmessage = (e) => {
+        let m = null;
+        try { m = JSON.parse(e.data); } catch (err) { /* not for us */ }
+        if (m && m.t === 'online') wait = 5000;
+        if (m && m.t === 'online' && Number.isInteger(m.n) && Number.isInteger(m.looking)) onCount({ n: Math.max(1, m.n), looking: Math.max(0, m.looking), games: Number.isInteger(m.games) ? Math.max(0, m.games) : 0 });
+      };
+      ws.onclose = () => { ws = null; if (done) return; onCount(null); retry = setTimeout(open, wait); wait = Math.min(60000, wait * 2); };
+    }
+    open();
+    return {
+      ask() { if (ws && ws.readyState === 1) try { ws.send('{"t":"count"}'); } catch (e) { /* gone */ } },
+      close() {
+        done = true;
+        clearTimeout(retry);
+        if (ws) { ws.onclose = null; try { ws.close(); } catch (e) { /* gone */ } ws = null; }
+      },
+    };
+  }
+
   // An online player's profile: a name (16 letters at most) and a 96×96
   // picture (a JPEG data URL; older phones saved 32×32 PNGs, still fine), kept
   // on the phone and sent to the other phone when a match connects. PIC_MAX
@@ -383,5 +415,5 @@
   }
 
   const lagParam = /[?&]lag=(\d+)/.exec(location.search);
-  CT.Net = { connect, seekMatch, makeCode, cleanProfile, NAME_MAX, PIC_SIDE, createLagMeter, PING_EVERY, LAG, lag: lagParam ? +lagParam[1] : 0 };
+  CT.Net = { connect, seekMatch, presence, makeCode, cleanProfile, NAME_MAX, PIC_SIDE, createLagMeter, PING_EVERY, LAG, lag: lagParam ? +lagParam[1] : 0 };
 })();
