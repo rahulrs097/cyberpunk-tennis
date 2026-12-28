@@ -143,8 +143,10 @@
     polyZ[i] = dx * c.F.x + dy * c.F.y + dz * c.F.z;
   }
   // clip the n scratch corners against the near plane and add them to the
-  // path; false when nothing of it is on the screen (then nothing is added)
-  function clipToPath(ctx, c, n) {
+  // path; false when nothing of it is on the screen (then nothing is added).
+  // (Filling joins a shape's ends by itself. `shut` draws the line back to its
+  // start, to stroke it: closePath() gets slower in Chrome as the path grows.)
+  function clipToPath(ctx, c, n, shut) {
     let m = 0;
     for (let i = 0; i < n; i++) {
       const k = i + 1 === n ? 0 : i + 1;
@@ -163,7 +165,30 @@
     if (l === m || rt === m || t === m || b === m) return false;
     ctx.moveTo(outX[0], outY[0]);
     for (let i = 1; i < m; i++) ctx.lineTo(outX[i], outY[i]);
-    ctx.closePath();
+    if (shut) ctx.lineTo(outX[0], outY[0]);
+    return true;
+  }
+  // The same for a whole shape, its corners given as x, y, z, x, y, z...
+  // (hundreds a frame, nearly all in front of the camera, so those take the
+  // short way). tiny: left out if the box round it is under that many square pixels
+  function addShape(ctx, r, a, shut, tiny) {
+    const c = r.cam, { R, U, F } = c, n = a.length;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, m = 0;
+    for (let j = 0; j < n; j += 3) {
+      const dx = a[j] - c.x, dy = a[j + 1] - c.y, dz = a[j + 2] - c.z, z = dx * F.x + dy * F.y + dz * F.z;
+      if (z < NEAR) {
+        for (let i = 0, k = 0; k < n; i++, k += 3) camPoint(c, i, a[k], a[k + 1], a[k + 2]);
+        return clipToPath(ctx, c, n / 3, shut);
+      }
+      const s = c.f / z, x = c.cx + (dx * R.x + dy * R.y) * s, y = c.cy - (dx * U.x + dy * U.y + dz * U.z) * s;
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+      outX[m] = x; outY[m++] = y;
+    }
+    if (x1 < -8 || x0 > c.W + 8 || y1 < -8 || y0 > c.H + 8 || (tiny && (x1 - x0) * (y1 - y0) < tiny)) return false;
+    ctx.moveTo(outX[0], outY[0]);
+    for (let i = 1; i < m; i++) ctx.lineTo(outX[i], outY[i]);
+    if (shut) ctx.lineTo(outX[0], outY[0]);
     return true;
   }
   // a four-cornered patch of ground, corners given as plain numbers
@@ -904,8 +929,17 @@
     return Math.round((0.5 - 0.5 * Math.cos(now * 0.5)) * (img.naturalHeight - sh) * PHOTO_SIDE / sh);
   }
 
-  function drawBoardPhoto(ctx, r, now, cur) {
+  // slid: only the photo has moved since the sign was last painted
+  function drawBoardPhoto(ctx, r, now, cur, slid) {
     const W = BOARD_TEX.w, H = BOARD_TEX.h, m = 12, img = cur.photo;
+    const picture = (side) => {
+      const sw = img.naturalWidth, sh = Math.min(img.naturalHeight, sw);
+      // an old 32×32 player picture is blown up as crisp pixels; a 96×96 one is smoothed
+      ctx.imageSmoothingEnabled = img === BOARD_PHOTO || img.naturalWidth >= 64;
+      ctx.drawImage(img, 0, photoStep(now, img) * sh / side, sw, sh, m, m, side, side);
+      ctx.imageSmoothingEnabled = true;
+    };
+    if (slid) { picture(H - 2 * m); return; }
     const led = !!r.want3d;   // (as boardTexture: a real LED sign in the 3D themes)
     ctx.clearRect(0, 0, W, H);
     const side = cur.score ? -m : H - 2 * m;
@@ -913,11 +947,7 @@
     ctx.strokeStyle = led ? '#1c1d20' : '#ff3fb4'; ctx.lineWidth = 6;
     if (!led) ctx.strokeRect(8, 8, W - 16, H - 16);
     if (!cur.score) {
-      const sw = img.naturalWidth, sh = Math.min(img.naturalHeight, sw);
-      // an old 32×32 player picture is blown up as crisp pixels; a 96×96 one is smoothed
-      ctx.imageSmoothingEnabled = img === BOARD_PHOTO || img.naturalWidth >= 64;
-      ctx.drawImage(img, 0, photoStep(now, img) * sh / side, sw, sh, m, m, side, side);
-      ctx.imageSmoothingEnabled = true;
+      picture(side);
       ctx.beginPath(); ctx.moveTo(m + side + 3, 8); ctx.lineTo(m + side + 3, H - 8); ctx.stroke();
     }
     const cx = (m + side + W) / 2, tw = W - side - 60, pl = cur.ping;
@@ -1348,13 +1378,15 @@
     CT.scene2d.drawNextDoor(ctx, r, f, ca, sa);
     CT.scene2d.drawBoardFrame(ctx, at);
     const { src, on } = boardSource(r);
-    const W = BOARD_TEX.w, H = BOARD_TEX.h, N = 10, sw = W / N;
+    // The sign is turned, so its near end looks taller than its far end.
+    // Drawn as thin vertical strips, each mapped from its own corners: as many
+    // as it takes for the steps between them not to show.
+    const bl = at(0, B.z), br = at(1, B.z), lean = Math.abs((bl.y - tl.y) - (br.y - tr.y)) * r.dpr;
+    const W = BOARD_TEX.w, H = BOARD_TEX.h, N = Math.max(2, Math.min(10, Math.ceil(lean / 0.7))), sw = W / N;
     const base = ctx.getTransform();
     ctx.save();
     ctx.globalAlpha = on;
     ctx.imageSmoothingQuality = 'high';
-    // The sign is turned, so its near end looks taller than its far end.
-    // Drawn as thin vertical strips, each mapped from its own corners.
     for (let i = 0; i < N; i++) {
       const a0 = at(i / N, z1), a1 = at((i + 1) / N, z1), b0 = at(i / N, B.z);
       ctx.setTransform(base);
@@ -1381,7 +1413,7 @@
       src = r.boardPhotoTex || (r.boardPhotoTex = document.createElement('canvas'));
       if (src.width !== BOARD_TEX.w) { src.width = BOARD_TEX.w; src.height = BOARD_TEX.h; }
       const key = 'ad|' + cur.ad.src;
-      if (src.key !== key) { src.key = key; drawBoardAd(src.getContext('2d', KEEP), cur.ad); }
+      if (src.key !== key) { src.key = key; src.still = null; drawBoardAd(src.getContext('2d', KEEP), cur.ad); }
     } else if (cur.photo || cur.score || cur.call !== undefined || cur.anim) {
       src = r.boardPhotoTex || (r.boardPhotoTex = document.createElement('canvas'));
       if (src.width !== BOARD_TEX.w) { src.width = BOARD_TEX.w; src.height = BOARD_TEX.h; }
@@ -1392,10 +1424,13 @@
       // of the sign (about ten times a second). The line-call close-up zooms,
       // so it is drawn every frame.
       const pl = cur.ping, slide = cur.score ? -1 : photoStep(now, cur.photo);
-      const key = cur.score || cur.photo ? [slide, cur.photo ? cur.photo.src.length + cur.photo.src.slice(-24) : '', cur.text, cur.label, cur.server, cur.color, pl ? [pl.ms, pl.red, pl.slow, pl.direct].join() : '', r.quality, fontReady(), !!r.want3d].join('|') : null;
+      // (still: all of it but where the photo has slid to)
+      const still = cur.score || cur.photo ? [cur.photo ? cur.photo.src.length + cur.photo.src.slice(-24) : '', cur.text, cur.label, cur.server, cur.color, pl ? [pl.ms, pl.red, pl.slow, pl.direct].join() : '', r.quality, fontReady(), !!r.want3d].join('|') : null;
+      const key = still === null ? null : slide + '|' + still;
       if (key === null || src.key !== key) {
-        src.key = key;
-        if (cur.photo || cur.score) drawBoardPhoto(src.getContext('2d', KEEP), r, now, cur);
+        const slid = src.key != null && still !== null && src.still === still;
+        src.key = key; src.still = still;
+        if (cur.photo || cur.score) drawBoardPhoto(src.getContext('2d', KEEP), r, now, cur, slid);
         else if (cur.anim) BOARD_ANIMS[cur.anim](src.getContext('2d', KEEP), r, age, cur.data);
         else drawBoardCall(src.getContext('2d', KEEP), r, cur.call, age);
       }
@@ -2006,7 +2041,7 @@
   CT.trailWidth = trailWidth;
   // for js/render3d.js, js/scene2d.js and js/people2d.js
   CT.R2D = { COURT, PAL, LAMPS, CARS, BOARD, BOARD_TEX, NEXT_DROP, LOT_EDGE, LOT_BACK, STALL_IN, STALL_OUT, STALL_W, SPRITE_SCALE,
-    hash, hexA, proj, sizeAt, toCam, camPoint, clipToPath, addGroundQuad, segment, glowSprite, playerPose, boardSource, inkBall, BALL_LOOK };
+    hash, hexA, proj, sizeAt, toCam, addShape, addGroundQuad, segment, glowSprite, playerPose, boardSource, inkBall, BALL_LOOK };
   CT.showBillboard = showBillboard;
   CT.BOARD_ANIMS = Object.keys(BOARD_ANIMS);
   CT.drawBoardAnim = (id, ctx, r, age, data) => BOARD_ANIMS[id](ctx, r, age, data);

@@ -6,7 +6,7 @@
 (function () {
   const CT = (window.CT = window.CT || {});
   const { COURT, PAL, LAMPS, CARS, BOARD, NEXT_DROP, LOT_EDGE, LOT_BACK, STALL_IN, STALL_OUT, STALL_W,
-    hash, hexA, proj, sizeAt, toCam, camPoint, clipToPath, addGroundQuad, segment, glowSprite } = CT.R2D;
+    hash, hexA, proj, sizeAt, toCam, addShape: add, addGroundQuad, segment, glowSprite } = CT.R2D;
   const TAU = Math.PI * 2, clamp = CT.clamp;
 
   const INK = '#0c0720';
@@ -42,12 +42,21 @@
     return `rgb(${c.map((v, i) => Math.min(255, Math.round(v * e[i] * step * k))).join()})`;
   }
 
+  // The colour in `list` that col can't be told from, or col, added to it:
+  // faces of one colour are filled in one go, so fewer colours draw faster
+  function alike(list, col) {
+    const c = parts(col), near = list.find((o) => parts(o).every((v, i) => Math.abs(v - c[i]) <= 5));
+    if (!near) list.push(col);
+    return near || col;
+  }
+  const parts = (col) => (col[0] === '#' ? rgb(col) : col.match(/\d+/g).map(Number));
+
   // ---------------- solid things ----------------
   // A thing standing on the roof: flat faces ({ a: corners as x, y, z, x, y,
   // z..., n: the way it faces, col }) in the order they are painted, over its
   // rails and legs (`rods`: [colour, width, its lines]). A `detail` is left
   // out when it's far away: it needs that many pixels a metre.
-  function thing(x, y, z, rad) { return { x, y, z, rad, faces: [], rods: [] }; }
+  function thing(x, y, z, rad) { return { x, y, z, rad, faces: [], rods: [], cols: [] }; }
   function face(s, pts, paint, o = {}) {
     const [a, b, c] = pts, u = b.map((v, i) => v - a[i]), w = c.map((v, i) => v - a[i]);
     let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
@@ -56,7 +65,8 @@
     const out = o.n || [m[0] - s.x, m[1] - s.y, m[2] - s.z];
     const k = (n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0 ? -1 : 1) / l;
     n = n.map((v) => v * k);
-    s.faces.push({ a: pts.flat(), n, m, col: o.lit ? paint : tone(paint, n, m, o.k), detail: o.detail || 0 });
+    // (seen from where nx x + ny y + nz z is over `at`)
+    s.faces.push({ a: pts.flat(), nx: n[0], ny: n[1], nz: n[2], at: n[0] * m[0] + n[1] * m[1] + n[2] * m[2], col: alike(s.cols, o.lit ? paint : tone(paint, n, m, o.k)), detail: o.detail || 0 });
   }
   // (sides: which to build, x0 x1 y0 y1 top bottom)
   function box(s, x0, x1, y0, y1, z0, z1, paint, sides = 'lrfbt') {
@@ -68,12 +78,6 @@
     if (sides.includes('u')) face(s, [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]], paint, { n: [0, 0, -1] });
   }
 
-  // corners given as x, y, z, x, y, z..., added to the path
-  function add(ctx, r, a) {
-    const c = r.cam, n = a.length / 3;
-    for (let i = 0, j = 0; i < n; i++, j += 3) camPoint(c, i, a[j], a[j + 1], a[j + 2]);
-    return clipToPath(ctx, c, n);
-  }
   // straight rods, all in one go: the ink round them, then their colours
   function drawRods(ctx, r, rods, px, ink) {
     const trace = (list) => { for (const [a, b] of list) { const g = segment(r, a, b); if (g) { ctx.moveTo(g[0].x, g[0].y); ctx.lineTo(g[1].x, g[1].y); } } };
@@ -94,14 +98,14 @@
     }
     seen.length = 0;
     const fine = FINE[r.quality];
-    for (const f of s.faces) if ((!f.detail || px >= f.detail * fine) && (c.x - f.m[0]) * f.n[0] + (c.y - f.m[1]) * f.n[1] + (c.z - f.m[2]) * f.n[2] > 0) seen.push(f);
+    for (const f of s.faces) if ((!f.detail || px >= f.detail * fine) && c.x * f.nx + c.y * f.ny + c.z * f.nz > f.at) seen.push(f);
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     const ink = clamp(px * 0.05, 0.7, 2.2);
     if (s.rods.length) drawRods(ctx, r, s.rods, px, ink);
     // the ink round all of it, then each face over that
     ctx.beginPath();
     let any = false;
-    for (const f of seen) if (!f.detail) any = add(ctx, r, f.a) || any;
+    for (const f of seen) if (!f.detail) any = add(ctx, r, f.a, true) || any;
     if (!any) return;
     ctx.strokeStyle = INK; ctx.lineWidth = ink * 2; ctx.stroke();
     for (let i = 0; i < seen.length;) {
@@ -279,7 +283,9 @@
     l.parts = { base: s, head: h, hx, d, pole: tone('#7a76a2', [d, 0, 0], [x, y, 4.5]), dark: '#2c2948', glow: col };
   }
   function drawLamp(ctx, r, l) {
-    const [x, y] = l, p = l.parts;
+    const [x, y] = l, p = l.parts, far = proj(r, x, y, 4);
+    // (far off, its pole and arm are one thin line)
+    const thin = !far.behind && far.s * 0.13 < 3;
     const tube = (a, b, w) => {
       const g = segment(r, a, b);
       if (!g) return;
@@ -290,9 +296,15 @@
         ctx.beginPath(); ctx.moveTo(g[0].x + dx, g[0].y); ctx.lineTo(g[1].x + dx, g[1].y); ctx.stroke();
       }
     };
-    tube([x, y, 0.6], [x, y, 7.55], 0.13);
+    if (thin) {
+      const a = proj(r, x, y, 0.6), b = proj(r, x, y, 7.52), e = proj(r, p.hx, y, 7.52), W = Math.max(1.4, far.s * 0.12), ink = clamp(W * 0.3, 0.7, 2.2);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(e.x, e.y);
+      ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
+      ctx.strokeStyle = INK; ctx.lineWidth = W + ink * 2; ctx.stroke();
+      ctx.strokeStyle = p.pole; ctx.lineWidth = W; ctx.stroke();
+    } else tube([x, y, 0.6], [x, y, 7.55], 0.13);
     drawThing(ctx, r, p.base);
-    tube([x, y, 7.52], [p.hx, y, 7.52], 0.09);
+    if (!thin) tube([x, y, 7.52], [p.hx, y, 7.52], 0.09);
     const h = proj(r, p.hx, y, 7.42);
     if (h.behind) return;
     const gr = Math.max(12, 1.5 * h.s);
@@ -310,7 +322,8 @@
 
   // ---------------- the ground ----------------
   // Everything painted flat on it that never changes, a colour at a time:
-  // each is filled in one go. `least`: the lowest graphics level it shows at.
+  // each is filled in one go. `least` and `most`: the graphics levels it shows
+  // at. Nothing is painted where the court's own paint goes over it.
   const flat = (...p) => { const a = []; for (const [x, y] of p) a.push(x, y, 0); return a; };
   const rect = (x0, y0, x1, y1) => flat([x0, y0], [x1, y0], [x1, y1], [x0, y1]);
   const disc = (x, y, rad, n = 28, wob = 0, seed = 0, sx = 1) => {
@@ -324,9 +337,9 @@
     for (let i = 0; i < 16; i++) { const t = ((i + 0.5) / 16) * TAU; a.push(x + Math.sign(Math.cos(t)) * hx + Math.cos(t) * m, y + Math.sign(Math.sin(t)) * hy + Math.sin(t) * m, 0); }
     return a;
   };
-  // the part of a flat shape on the court's paint
-  function within(a, hx, hy) {
-    for (const [ax, d, lim] of [[0, 1, hx], [0, -1, hx], [1, 1, hy], [1, -1, hy]]) {
+  // the part of a flat shape inside x0 to x1, y0 to y1
+  function cut(a, x0, y0, x1, y1) {
+    for (const [ax, d, lim] of [[0, 1, x1], [0, -1, -x0], [1, 1, y1], [1, -1, -y0]]) {
       const out = [], n = a.length / 3;
       for (let i = 0; i < n; i++) {
         const p = a.slice(i * 3, i * 3 + 3), k = ((i + 1) % n) * 3, q = a.slice(k, k + 3), u = lim - d * p[ax], v = lim - d * q[ax];
@@ -337,7 +350,13 @@
     }
     return a;
   }
+  const within = (a, hx, hy) => cut(a, -hx, -hy, hx, hy);
   const CW = COURT.DW + 1.2, CL = COURT.HL + 2.5;   // the painted court's half size
+  // what of it lies round the court, in up to four pieces
+  const FAR = 99;
+  const outside = (a) => [[-FAR, -FAR, -CW, FAR], [CW, -FAR, FAR, FAR], [-CW, CL, CW, FAR], [-CW, -FAR, CW, -CL]].map((b) => cut(a, ...b)).filter((p) => p.length);
+  // a shape that takes its area out of the one round it (wound the other way)
+  const hole = (a) => { const o = []; for (let i = a.length - 3; i >= 0; i -= 3) o.push(a[i], a[i + 1], a[i + 2]); return o; };
   // The court's paint, bold like a street court's: arrowheads up the middle,
   // stripes down the sides and a bright edge. Close in tone, so the ball
   // always stands out, and matt: no shine.
@@ -374,9 +393,9 @@
     const deck = [], over = [];
     // slabs of the deck, a few a shade apart, and the joints between them
     const slabs = [], joints = [], tar = [], tyres = [], bays = [], lane = [];
-    for (let x = -LOT_X; x < LOT_X; x += 4) for (let y = LOT_BACK; y < LOT_EDGE; y += 3.9) if (hash(x * 1.7 + y * 3.1) > 0.62) slabs.push(rect(x, y, x + 4, Math.min(LOT_EDGE, y + 3.9)));
-    for (let x = -LOT_X; x <= LOT_X; x += 4) joints.push(rect(x - 0.025, LOT_BACK, x + 0.025, LOT_EDGE));
-    for (let y = LOT_BACK; y < LOT_EDGE; y += 3.9) joints.push(rect(-LOT_X, y - 0.03, LOT_X, y + 0.03));
+    for (let x = -LOT_X; x < LOT_X; x += 4) for (let y = LOT_BACK; y < LOT_EDGE; y += 3.9) if (hash(x * 1.7 + y * 3.1) > 0.62) slabs.push(...outside(rect(x, y, x + 4, Math.min(LOT_EDGE, y + 3.9))));
+    for (let x = -LOT_X; x <= LOT_X; x += 4) joints.push(...outside(rect(x - 0.025, LOT_BACK, x + 0.025, LOT_EDGE)));
+    for (let y = LOT_BACK; y < LOT_EDGE; y += 3.9) joints.push(...outside(rect(-LOT_X, y - 0.03, LOT_X, y + 0.03)));
     for (let i = 0; i < 14; i++) {
       const x = (hash(i * 13.3) > 0.5 ? 1 : -1) * (8.2 + hash(i * 4.9) * 4.6), y = -16 + hash(i * 17.9) * 32;
       tar.push(disc(x, y, 0.35 + hash(i * 2.2) * 0.4, 16, 0.16, i * 9, 1.3));
@@ -399,13 +418,17 @@
     }
     deck.push(['#211f3a', 2, slabs], ['#13111f', 1, joints], ['#15131f', 1, tar], ['rgba(8,6,18,0.45)', 2, tyres]);
     deck.push(['#77759a', 0, bays], ['#b98a2e', 0, lane]);
-    // pools of lamp light, in steps
-    // (big blended areas, so fewer of them at the lower graphics levels)
+    // Pools of lamp light, in steps, on the deck and (a little stronger) on
+    // the court. They're big and see-through, so there are fewer of them at the
+    // lower graphics levels, and at the highest each step is a ring round the next.
     const pools = [];
-    for (const l of HEADS) for (const [rad, least, n, k] of [[6.2, 2, 32, 0], [4.1, 0, 28, 0.12], [2.4, 2, 20, 0.16]]) {
-      const a = disc(l.x, l.y, rad, n), on = within(a, CW, CL);
-      deck.push([hexA(l.on, 0.08), least, [a]]);
-      if (k && on.length) pools.push([hexA(l.on, k), least, [on]]);
+    for (const col of new Set(HEADS.map((l) => l.on))) {
+      const at = HEADS.filter((l) => l.on === col), discs = ([rad, n]) => at.map((l) => disc(l.x, l.y, rad, n));
+      const [far, mid, mid2] = [[6.2, 32], [4.1, 28], [2.4, 20]].map(discs);
+      const ring = (part, out, inn) => out.flatMap((o, i) => [...part(o), ...(inn ? part(inn[i]).map(hole) : [])]);
+      const inside = (o) => { const p = within(o, CW, CL); return p.length ? [p] : []; };
+      deck.push([hexA(col, 0.08), 0, ring(outside, mid), 1], [hexA(col, 0.08), 2, ring(outside, far, mid)], [hexA(col, 0.154), 2, ring(outside, mid, mid2)], [hexA(col, 0.221), 2, ring(outside, mid2)]);
+      pools.push([hexA(col, 0.12), 0, ring(inside, mid), 1], [hexA(col, 0.12), 2, ring(inside, mid, mid2)], [hexA(col, 0.261), 2, ring(inside, mid2)]);
     }
     // the cars' shadows, and the light from under them
     const glow = { pink: [[], []], blue: [[], []] }, dark = [];
@@ -430,11 +453,11 @@
     GROUND = { deck, over, pools, small };
   }
   function paintFlat(ctx, r, list) {
-    for (const [col, least, shapes] of list) {
-      if (r.quality < least) continue;
+    for (const [col, least, shapes, most] of list) {
+      if (r.quality < least || r.quality > most) continue;
       ctx.beginPath();
       let any = false;
-      for (const a of shapes) any = add(ctx, r, a) || any;
+      for (const a of shapes) any = add(ctx, r, a, false, 0.3) || any;
       if (any) { ctx.fillStyle = col; ctx.fill(); }
     }
   }
@@ -442,7 +465,7 @@
 
   // the wall round the roof: panels, each lit by the lamps near it
   const WALLS = [];
-  const join = (list, a, col) => { const p = list[list.length - 1]; if (p && p[0] === col) p[2].push(a); else list.push([col, 0, [a]]); };
+  const join = (list, a, col) => { const c = alike(list.map((p) => p[0]), col), p = list.find((q) => q[0] === c); if (p) p[2].push(a); else list.push([c, 0, [a]]); };
   for (const [y, d] of [[LOT_EDGE, -1], [LOT_BACK, 1]]) {
     const w = { y, d, panels: [], tops: [], gaps: [] };
     for (let x = -LOT_X; x < LOT_X; x += 3.5) {
@@ -506,7 +529,11 @@
       [-S, -COURT.SL, S, -COURT.SL], [-S, COURT.SL, S, COURT.SL],
       [0, -COURT.SL, 0, COURT.SL],
       [0, -L, 0, -L + 0.3], [0, L, 0, L - 0.3],
-    ];
+    ].map(([x1, y1, x2, y2]) => {   // each cut into pieces: where they end, and the way across the line
+      const len = Math.hypot(x2 - x1, y2 - y1), n = Math.ceil(len / 2.4), ends = [];
+      for (let i = 0; i <= n; i++) ends.push({ x: x1 + ((x2 - x1) * i) / n, y: y1 + ((y2 - y1) * i) / n, s: 1 });
+      return { nx: -(y2 - y1) / len, ny: (x2 - x1) / len, ends };
+    });
   })();
   const NET_TOP = [];
   for (let i = 0; i <= 24; i++) { const x = -COURT.POST_X + (2 * COURT.POST_X * i) / 24; NET_TOP.push([x, 0, CT.netHeight(x)]); }
@@ -532,19 +559,19 @@
     // stays put as you move or turn. Far away a strip is kept at least a
     // pixel or so wide; long lines are cut into short pieces so that width
     // can change along them. All the pieces of a pass are filled in one go.
+    for (const l of LINES) for (const p of l.ends) p.s = sizeAt(r, p.x, p.y, 0);
     for (const [half, minPx, col, least] of LINE_PASSES) {
       if (r.quality < least) continue;
-      const hw = (x, y) => Math.max(half, minPx / sizeAt(r, x, y, 0));
+      const wide = (p) => Math.max(half, minPx / p.s);
       ctx.beginPath();
-      for (const [x1, y1, x2, y2] of LINES) {
-        const len = Math.hypot(x2 - x1, y2 - y1);
-        const nx = -(y2 - y1) / len, ny = (x2 - x1) / len;
-        const n = Math.ceil(len / 2.4);
-        let ax = x1, ay = y1, aw = hw(ax, ay);
-        for (let i = 1; i <= n; i++) {
-          const bx = x1 + ((x2 - x1) * i) / n, by = y1 + ((y2 - y1) * i) / n, bw = hw(bx, by);
-          addGroundQuad(ctx, r, ax + nx * aw, ay + ny * aw, bx + nx * bw, by + ny * bw, bx - nx * bw, by - ny * bw, ax - nx * aw, ay - ny * aw);
-          ax = bx; ay = by; aw = bw;
+      for (const { nx, ny, ends } of LINES) {
+        let a = ends[0], aw = wide(a);
+        for (let i = 1; i < ends.length; i++) {
+          const b = ends[i], bw = wide(b);
+          // (one long piece will do for as far as it's its own width)
+          if (aw === half && bw === half && i + 1 < ends.length && wide(ends[i + 1]) === half) continue;
+          addGroundQuad(ctx, r, a.x + nx * aw, a.y + ny * aw, b.x + nx * bw, b.y + ny * bw, b.x - nx * bw, b.y - ny * bw, a.x - nx * aw, a.y - ny * aw);
+          a = b; aw = bw;
         }
       }
       ctx.fillStyle = col;
@@ -840,46 +867,36 @@
   // of the street: f is 1, or -1 for an online guest, who plays the other
   // way round; ca, sa: the way the sign is turned.
   const NEXT_H = 60;
-  const NEXT_WIN = [];
-  for (let i = 0; i < 70; i++) NEXT_WIN.push([hash(i * 3.1 + 0.7), hash(i * 5.3 + 1.9), hash(i * 7.7 + 2.3)]);
-  function drawNextDoor(ctx, r, f, ca, sa) {
-    const B = BOARD, hw = (B.w + 8) / 2, hd = 7;
-    const cx = f * B.x, cy = f * B.y, top = -NEXT_DROP, bot = top - NEXT_H;
+  const nextDoor = {};   // for each f: its shapes on the court's own axes
+  function buildNextDoor(f, ca, sa) {
+    const B = BOARD, hw = (B.w + 8) / 2, hd = 7, top = -NEXT_DROP, bot = top - NEXT_H;
     // a corner from (u across the sign, v away from the court)
-    const nx = -sa, ny = ca;
-    const P = (u, v, z) => proj(r, cx + u * ca + v * nx, cy + u * sa + v * ny, z);
-    const quad = (a, b, c, d) => {
-      if (a.behind || b.behind || c.behind || d.behind) return false;
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.closePath();
-      return true;
-    };
-    const cam = r.cam;
+    const nx = -sa, ny = ca, P = (u, v, z) => [f * B.x + u * ca + v * nx, f * B.y + u * sa + v * ny, z];
+    const quad = (...p) => p.flat();
     // the walls: [u0, v0, u1, v1, outward x, outward y]
-    const walls = [[-hw, -hd, hw, -hd, -nx, -ny], [hw, -hd, hw, hd, ca, sa], [hw, hd, -hw, hd, nx, ny], [-hw, hd, -hw, -hd, -ca, -sa]];
-    ctx.lineJoin = 'round';
-    walls.forEach(([u0, v0, u1, v1, ox, oy], wi) => {
-      const mx = cx + (u0 + u1) / 2 * ca + (v0 + v1) / 2 * nx, my = cy + (u0 + u1) / 2 * sa + (v0 + v1) / 2 * ny;
-      if ((cam.x - mx) * ox + (cam.y - my) * oy <= 0) return;   // faces away
-      if (!quad(P(u0, v0, top), P(u1, v1, top), P(u1, v1, bot), P(u0, v0, bot))) return;
-      ctx.fillStyle = wi % 2 ? '#1d1440' : '#150d30';
-      ctx.fill();
+    const walls = [[-hw, -hd, hw, -hd, -nx, -ny], [hw, -hd, hw, hd, ca, sa], [hw, hd, -hw, hd, nx, ny], [-hw, hd, -hw, -hd, -ca, -sa]].map(([u0, v0, u1, v1, ox, oy], wi) => {
+      const at = (q, z) => P(u0 + (u1 - u0) * q, v0 + (v1 - v0) * q, z), m = at(0.5, 0), len = Math.hypot(u1 - u0, v1 - v0), blue = [], warm = [];
       // a few lit windows in its top floors
-      const len = Math.hypot(u1 - u0, v1 - v0);
-      for (const [a, b, c] of NEXT_WIN) {
-        if (c > 0.22 || (a * 4 + wi) % 1 > 0.6) continue;
-        const z = top - 1.2 - Math.floor(b * 9) * 3, w0 = a - 0.9 / len, w1 = a + 0.9 / len;
-        const L = (q, zz) => P(u0 + (u1 - u0) * q, v0 + (v1 - v0) * q, zz);
-        if (!quad(L(w0, z), L(w1, z), L(w1, z - 1.3), L(w0, z - 1.3))) continue;
-        ctx.fillStyle = c < 0.06 ? 'rgba(127,228,255,0.5)' : 'rgba(255,207,138,0.5)';
-        ctx.fill();
+      for (let i = 0; i < 70; i++) {
+        const w = hash(i * 3.1 + 0.7), c = hash(i * 7.7 + 2.3), z = top - 1.2 - Math.floor(hash(i * 5.3 + 1.9) * 9) * 3, w0 = w - 0.9 / len, w1 = w + 0.9 / len;
+        if (c <= 0.22 && (w * 4 + wi) % 1 <= 0.6) (c < 0.06 ? blue : warm).push(quad(at(w0, z), at(w1, z), at(w1, z - 1.3), at(w0, z - 1.3)));
       }
+      return { ox, oy, at: m[0] * ox + m[1] * oy, face: [[wi % 2 ? '#1d1440' : '#150d30', 0, [quad(at(0, top), at(1, top), at(1, bot), at(0, bot))]], ['rgba(127,228,255,0.5)', 0, blue], ['rgba(255,207,138,0.5)', 0, warm]] };
     });
+    return { walls, mid: P(0, 0, top), roof: quad(P(-hw, -hd, top), P(hw, -hd, top), P(hw, hd, top), P(-hw, hd, top)),
+      lit: quad(P(-hw * 0.8, -hd * 0.85, top), P(hw * 0.8, -hd * 0.85, top), P(hw * 0.72, 0, top), P(-hw * 0.72, 0, top)) };
+  }
+  function drawNextDoor(ctx, r, f, ca, sa) {
+    const n = nextDoor[f] || (nextDoor[f] = buildNextDoor(f, ca, sa)), c = r.cam;
+    for (const w of n.walls) if (c.x * w.ox + c.y * w.oy > w.at) paintFlat(ctx, r, w.face);
     // its roof, pink under the sign, with a parapet edge
-    if (quad(P(-hw, -hd, top), P(hw, -hd, top), P(hw, hd, top), P(-hw, hd, top))) {
+    ctx.beginPath();
+    if (add(ctx, r, n.roof, true)) {
+      ctx.lineJoin = 'round';
       ctx.fillStyle = '#2a1c50'; ctx.fill();
-      ctx.strokeStyle = '#43307a'; ctx.lineWidth = Math.max(1.2, (P(0, 0, top).s || 0) * 0.2); ctx.stroke();
+      ctx.strokeStyle = '#43307a'; ctx.lineWidth = Math.max(1.2, proj(r, ...n.mid).s * 0.2); ctx.stroke();
     }
-    if (quad(P(-hw * 0.8, -hd * 0.85, top), P(hw * 0.8, -hd * 0.85, top), P(hw * 0.72, 0, top), P(-hw * 0.72, 0, top))) { ctx.fillStyle = 'rgba(255,63,180,0.16)'; ctx.fill(); }
+    fill(ctx, r, n.lit, 'rgba(255,63,180,0.16)');
   }
   // the steel that holds the sign up. at(u, z): a point on the sign, u from
   // 0 (left) to 1 (right)

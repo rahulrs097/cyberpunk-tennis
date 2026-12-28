@@ -1124,7 +1124,9 @@ CT.drawPlayer2d = (to, r, g, p, pose, under) => {
   const o = person(r, g, p, pose);
   look(r.cam, o.root); lit(r.cam, o.root);
   detail(pxyz(0, 1, 0).s, r.quality);
-  if (!r.quality) light.shadows.length = 0;
+  // (the strongest few: they're big and see-through, so slow to fill)
+  light.shadows.sort((a, b) => b.i - a.i);
+  light.shadows.length = Math.min(light.shadows.length, [0, 2, 3][r.quality]);
   o.draw(to, under);
 };
 // The same, onto a card that stands at their feet facing the camera (3D
