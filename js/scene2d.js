@@ -715,9 +715,9 @@
       ctx.fillStyle = body; mast(-1, 1); ctx.fillStyle = edge; mast(0.45, 1);
       for (const [q, w, t] of [[0.77, 6, 3.4], [0.6, 11, 6.4], [0.34, 9, 4.6]]) {
         const py = hz - h * q, W2 = w * k, T = t * k;
-        ctx.fillStyle = body; ctx.beginPath(); ctx.moveTo(x - W2, py); ctx.lineTo(x - W2 * 0.5, py + T); ctx.lineTo(x + W2 * 0.5, py + T); ctx.lineTo(x + W2, py); ctx.lineTo(x + W2 * 0.72, py - T * 0.7); ctx.lineTo(x - W2 * 0.72, py - T * 0.7); ctx.fill();
-        ctx.fillStyle = edge; ctx.beginPath(); ctx.moveTo(x + W2, py); ctx.lineTo(x + W2 * 0.72, py - T * 0.7); ctx.lineTo(x + W2 * 0.35, py - T * 0.7); ctx.lineTo(x + W2 * 0.5, py); ctx.lineTo(x + W2 * 0.25, py + T); ctx.lineTo(x + W2 * 0.5, py + T); ctx.fill();
-        ctx.fillStyle = '#ff6fc8'; ctx.fillRect(x - W2, py - 0.6 * k, W2 * 2, Math.max(1, 1.2 * k));
+        const pod = (a, b) => { ctx.beginPath(); for (const [u, v] of [[0.72, -0.7], [1, 0], [0.5, 1]]) ctx.lineTo(x + W2 * u * b, py + T * v); for (const [u, v] of [[0.5, 1], [1, 0], [0.72, -0.7]]) ctx.lineTo(x + W2 * u * a, py + T * v); ctx.fill(); };
+        ctx.fillStyle = '#1e0e42'; pod(-1, 1); ctx.fillStyle = '#4a2a78'; pod(0.5, 1);
+        ctx.fillStyle = '#ff6fc8'; ctx.fillRect(x - W2 * 0.78, py - 0.5 * k, W2 * 1.56, Math.max(1, k));
       }
       r.beacons.push([x, y - 2, 3]);
     }
