@@ -8,7 +8,8 @@
       "v": "1.16.0",
       "date": "2026-12-28",
       "notes": [
-        "The Cyberpunk court is redrawn to match the players: a new skyline, rooftop, cars, lamps, court and net.",
+        "The Cyberpunk court is redrawn to match the players: a new skyline, rooftop, cars, lamps, net and a boldly painted court.",
+        "The ball on that court is drawn too, with a seam that rolls as it spins and a tapering tail.",
         "The Octopus and the Philosopher are redrawn on the Cyberpunk court, with the same look, footwork and strokes as the 3D players.",
         "Their racket now meets the ball, they leap into jumping shots, and the lamps throw their shadows on the court.",
         "On the menu, the player you pick rallies with a real ball.",

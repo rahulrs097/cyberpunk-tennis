@@ -53,3 +53,30 @@ test('the scenery draws wherever the camera looks', () => {
   }
   assert.deepEqual([...seen.bad, ...made.flatMap((s) => s.bad)].slice(0, 5), []);
 });
+
+test('the ball is drawn at any size, spin and speed, in both looks', () => {
+  const { CT } = flatCourt(), { inkBall, BALL_LOOK } = CT.R2D, calls = {};
+  for (const neon of [true, false]) {
+    const { ctx, seen } = fakeCanvas();
+    for (const rad of [0.4, 2, 6, 40]) for (let i = 0; i < 24; i++) {
+      const t = i * 0.7;
+      inkBall(ctx, 100, 100, rad, { ...BALL_LOOK, neon, long: (i % 4) * 0.08, flat: (i % 3) * 0.15, dir: t, roll: t, ax: Math.cos(t), ay: Math.sin(t) * 0.6, az: Math.sin(t) * 0.8 });
+    }
+    assert.deepEqual(seen.bad.slice(0, 5), []);
+    // (its seam stays on the ball)
+    assert.ok(Math.max(-seen.x0, seen.x1, -seen.y0, seen.y1) <= 40, JSON.stringify(seen));
+    calls[neon] = seen.calls;
+  }
+  assert.ok(calls[true] > calls[false], 'only the Cyberpunk ball has a halo');
+});
+
+test('the ball draws in a match with the real look too, and its seam rolls', () => {
+  const c = flatCourt();
+  c.CT.setBall(c.r, 'real');
+  c.look(2, 'chase'); c.play(8, 0);
+  const roll = c.r.roll;
+  c.play(3, 0);
+  assert.notEqual(c.r.roll, roll);
+  assert.equal(c.CT.R2D.BALL_LOOK.neon, false);
+  assert.deepEqual(c.made.flatMap((s) => s.bad).slice(0, 5), []);
+});

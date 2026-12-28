@@ -21,7 +21,8 @@ async function load() {
   globalThis.CT = CT;
   globalThis.window = globalThis.window || globalThis;
   globalThis.window.CT = CT;
-  CT.R2D = { SPRITE_SCALE: 1.15, LAMPS: [[-7.7, 16.5, '#ffb04a'], [7.7, 3, '#3fdcff'], [-7.7, -12, '#ffb04a']] };
+  CT.R2D = { SPRITE_SCALE: 1.15, LAMPS: [[-7.7, 16.5, '#ffb04a'], [7.7, 3, '#3fdcff'], [-7.7, -12, '#ffb04a']],
+    inkBall: (ctx, x, y, rad) => ctx.arc(x, y, rad, 0, 7), BALL_LOOK: {} };   // (tests/scene2d.test.js)
   await import(js('people2d.js'));
 }
 

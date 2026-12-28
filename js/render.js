@@ -543,7 +543,7 @@
   }
 
   // Settings' Ball: 'neon' (glowing, with a bright tail) or 'real' (felt, a seam, no glow)
-  function setBall(r, look) { r.realBall = look === 'real'; }
+  function setBall(r, look) { r.realBall = look === 'real'; BALL_LOOK.neon = !r.realBall; }
 
   // The 3D view is a separate module (and three.js), fetched the first time
   // it's picked. Until it's ready, or if the phone has no WebGL, the flat
@@ -1526,13 +1526,6 @@
   // (riding right behind the ball its trail points back at you, a pole down
   // the screen: it fades away as the ball cam comes in)
   function trailWidth(r) { return r.fx && r.fx.hero ? 1 - CT.clamp(r.fx.hero.w, 0, 1) : 1; }
-  function hotTrail(heat, fr) {
-    // tail: magenta-orange, head: the ball's yellow
-    const t = fr;
-    const R = 255, G = Math.round(90 + 165 * t * t), B = Math.round(140 * (1 - t) + 74 * t);
-    return `rgba(${R},${G},${B},${fr * (0.45 + 0.4 * heat)})`;
-  }
-
   function drawBall(ctx, r, g) {
     const b = g.ball;
     if (!b.active) return;
@@ -1540,50 +1533,96 @@
     drawShadow(ctx, r, b.pos.x, b.pos.y, sh.rad, sh.alpha);
     const p = proj(r, b.pos.x, b.pos.y, b.pos.z);
     if (p.behind) return;
-    const trailK = trailWidth(r);
-    if (g.trail.length > 1 && trailK > 0.02) {
-      const heat = trailHeat(r);
-      ctx.save();
-      ctx.lineCap = 'round';
-      // (a fast shot's trail runs the whole length kept, an ordinary one 10)
-      const T = g.trail, i0 = heat > 0 ? 1 : Math.max(1, T.length - 9), len = T.length - i0 + 1;
-      for (let i = i0; i < T.length; i++) {
-        const s = segment(r, [T[i - 1].x, T[i - 1].y, T[i - 1].z], [T[i].x, T[i].y, T[i].z]);
-        if (!s) continue;
-        // (the real ball leaves only a faint streak)
-        const fr = (i - i0 + 1) / len;
-        ctx.strokeStyle = r.realBall ? `rgba(225,232,170,${fr * fr * (0.18 + 0.3 * heat)})` : heat > 0 ? hotTrail(heat, fr) : `rgba(228,255,74,${fr * 0.45})`;
-        ctx.lineWidth = Math.max(1.5, 0.08 * s[1].s) * fr * trailK;   // normal width on power shots too (Rahul)
-        ctx.beginPath(); ctx.moveTo(s[0].x, s[0].y); ctx.lineTo(s[1].x, s[1].y); ctx.stroke();
-      }
-      ctx.restore();
-    }
+    drawTrail(ctx, r, g);
     // (by straight-line distance in first person, so it doesn't swell
     // at the edge of the view; by view depth in the chase view, as before)
     const s = r.view === 'first' ? sizeAt(r, b.pos.x, b.pos.y, b.pos.z) : p.s;
-    const sz = ballSize(r, r.cam.f / Math.max(1e-6, s));
-    const rad = sz.rad, gr = sz.glow;
-    if (r.realBall) { drawRealBall(ctx, p.x, p.y, rad, g); return; }
-    ctx.drawImage(glowSprite(r, PAL.ballGlow, 0.8), p.x - gr, p.y - gr, gr * 2, gr * 2);
-    ctx.fillStyle = PAL.ball;
-    ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
+    const rad = ballSize(r, r.cam.f / Math.max(1e-6, s)).rad, v = b.vel, c = r.cam;
+    // drawn out along its flight at pace, and pressed flat as it bounces
+    const vx = v.x * c.R.x + v.y * c.R.y + v.z * c.R.z, vy = v.x * c.U.x + v.y * c.U.y + v.z * c.U.z;
+    const o = BALL_LOOK;
+    o.long = b.inFlight ? CT.clamp((Math.hypot(vx, vy) - 6) / 24, 0, 1) * 0.24 : 0;
+    o.dir = Math.atan2(-vy, vx);
+    o.flat = b.inFlight && Math.abs(v.z) > 1.5 ? CT.clamp(1 - b.pos.z / 0.16, 0, 1) * 0.3 : 0;
+    // its seam rolls the way it spins, slowly enough to follow
+    const dt = g.time - (r.rollAt || 0); r.rollAt = g.time;
+    if (dt > 0 && dt < 0.2) r.roll = ((r.roll || 0) + dt * (b.spin < 0 ? -1 : 1) * (7 + 6 * Math.min(1, Math.abs(b.spin)))) % (Math.PI * 2);
+    o.roll = r.roll || 0;
+    const h = Math.hypot(v.x, v.y) || 1, ax = -v.y / h, ay = v.x / h;
+    o.ax = ax * c.R.x + ay * c.R.y; o.ay = ax * c.U.x + ay * c.U.y; o.az = -(ax * c.F.x + ay * c.F.y);
+    if (h === 1) { o.ax = 1; o.ay = o.az = 0; }
+    o.neon = !r.realBall;
+    inkBall(ctx, p.x, p.y, rad, o);
   }
 
-  // A real tennis ball: optic-yellow felt lit from above, dark underneath,
-  // and (when it's big enough to see) its white seam turning with the spin
-  function drawRealBall(ctx, x, y, rad, g) {
-    const gr = ctx.createRadialGradient(x - rad * 0.35, y - rad * 0.45, rad * 0.1, x, y, rad);
-    gr.addColorStop(0, '#e6f25a'); gr.addColorStop(0.6, '#b9cc2c'); gr.addColorStop(1, '#55600e');
-    ctx.fillStyle = gr;
-    ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
-    if (rad < 3) return;
-    const a = (g.time || 0) * 9;
+  // The ball's tail: one tapering ribbon, in flat steps of colour
+  function drawTrail(ctx, r, g) {
+    const T = g.trail, trailK = trailWidth(r);
+    if (T.length < 2 || trailK <= 0.02) return;
+    const heat = trailHeat(r);
+    // (a fast shot's trail runs the whole length kept, an ordinary one 10)
+    const i0 = heat > 0 ? 1 : Math.max(1, T.length - 9), len = T.length - i0;
+    // from: where along the tail this step starts; w: how much of its width
+    const ribbon = (from, to, w, col) => {
+      ctx.beginPath();
+      for (let i = i0; i < T.length; i++) {
+        const u0 = (i - i0) / len, u1 = (i - i0 + 1) / len;
+        if (u1 <= from || u0 >= to) continue;
+        const s = segment(r, [T[i - 1].x, T[i - 1].y, T[i - 1].z], [T[i].x, T[i].y, T[i].z]);
+        if (!s) continue;
+        const dx = s[1].x - s[0].x, dy = s[1].y - s[0].y, d = Math.hypot(dx, dy);
+        if (d < 0.01) continue;
+        const wide = (u, q) => (Math.max(1.5, 0.08 * q.s) * Math.max(0, (u - from) / (1 - from)) * w * trailK) / 2 / d;
+        const a = wide(u0, s[0]), b = wide(u1, s[1]);
+        ctx.moveTo(s[0].x - dy * a, s[0].y + dx * a); ctx.lineTo(s[1].x - dy * b, s[1].y + dx * b);
+        ctx.lineTo(s[1].x + dy * b, s[1].y - dx * b); ctx.lineTo(s[0].x + dy * a, s[0].y - dx * a);
+        ctx.closePath();
+      }
+      ctx.fillStyle = col; ctx.fill();
+    };
+    if (r.realBall) { ribbon(0, 1, 1, 'rgba(225,232,170,0.16)'); ribbon(0.5, 1, 0.8, 'rgba(225,232,170,0.16)'); return; }   // only a faint streak
+    if (heat > 0) {   // a power shot's burns from magenta through orange to yellow
+      const k = 0.45 + 0.4 * heat;
+      ribbon(0, 1, 1.15, `rgba(255,70,150,${0.7 * k})`); ribbon(0.3, 1, 1.1, `rgba(255,138,70,${k})`); ribbon(0.62, 1, 1, `rgba(255,236,84,${k})`);
+      return;
+    }
+    ribbon(0, 1, 1, 'rgba(198,255,46,0.3)'); ribbon(0.45, 1, 0.8, 'rgba(236,255,110,0.5)');
+  }
+
+  // A tennis ball drawn like the players: ink round it, flat yellow with one
+  // step of shade, and its seam. rad: radius in px. o: long, flat (how far
+  // it's stretched along dir, and pressed down), roll about the axis ax, ay, az
+  // (across, up, towards you), neon (with a halo).
+  const BALL_LOOK = { long: 0, flat: 0, dir: 0, roll: 0, ax: 1, ay: 0, az: 0, neon: true };
+  const SEAM = Array.from({ length: 33 }, (_, i) => { const t = (i / 32) * Math.PI * 2; return [0.72 * Math.cos(t) + 0.28 * Math.cos(3 * t), 0.72 * Math.sin(t) - 0.28 * Math.sin(3 * t), 0.898 * Math.sin(2 * t)]; });
+  function inkBall(ctx, x, y, rad, o) {
+    const TAU = Math.PI * 2;
+    // (the halo hugs the ball as it comes close)
+    if (o.neon) for (const [k, a] of [[1.9, 0.14], [0.9, 0.26]]) { ctx.fillStyle = hexA(PAL.ballGlow, a); ctx.beginPath(); ctx.arc(x, y, rad * (1 + k * Math.min(1, 7 / rad)), 0, TAU); ctx.fill(); }
     ctx.save();
-    ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.clip();
-    ctx.strokeStyle = 'rgba(245,245,230,0.85)'; ctx.lineWidth = Math.max(0.8, rad * 0.12);
-    ctx.beginPath();
-    ctx.arc(x + Math.cos(a) * rad * 0.95, y + Math.sin(a) * rad * 0.95, rad * 0.75, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.translate(x, y + rad * o.flat);
+    if (o.flat) ctx.scale(1 + o.flat * 0.6, 1 - o.flat);
+    if (o.long) { ctx.rotate(o.dir); ctx.scale(1 + o.long, 1 - o.long * 0.45); ctx.rotate(-o.dir); }
+    const ink = CT.clamp(rad * 0.17, 0.6, 2);
+    ctx.fillStyle = '#0c0720'; ctx.beginPath(); ctx.arc(0, 0, rad + ink, 0, TAU); ctx.fill();
+    ctx.fillStyle = o.neon ? '#a6d61e' : '#8fa51c'; ctx.beginPath(); ctx.arc(0, 0, rad, 0, TAU); ctx.fill();
+    // (the light is above, to the left)
+    ctx.fillStyle = o.neon ? '#ecff52' : '#dcec45';
+    ctx.beginPath(); ctx.arc(0, 0, rad, 2.55, 6.05); ctx.quadraticCurveTo(rad * 0.62, rad * 0.75, Math.cos(2.55) * rad, Math.sin(2.55) * rad); ctx.fill();
+    if (rad >= 3) {
+      const { ax, ay, az } = o, co = Math.cos(o.roll), si = Math.sin(o.roll), k = 1 - co;
+      ctx.beginPath();
+      let on = false;
+      for (const [px, py, pz] of SEAM) {
+        const d = (ax * px + ay * py + az * pz) * k;
+        const X = px * co + (ay * pz - az * py) * si + ax * d, Y = py * co + (az * px - ax * pz) * si + ay * d, Z = pz * co + (ax * py - ay * px) * si + az * d;
+        if (Z < 0.05) { on = false; continue; }
+        if (on) ctx.lineTo(X * rad * 0.97, -Y * rad * 0.97); else ctx.moveTo(X * rad * 0.97, -Y * rad * 0.97);
+        on = true;
+      }
+      ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#fbffe6'; ctx.lineWidth = Math.max(0.8, rad * 0.17); ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -1900,7 +1939,7 @@
   CT.trailWidth = trailWidth;
   // for js/render3d.js, js/scene2d.js and js/people2d.js
   CT.R2D = { COURT, PAL, LAMPS, CARS, BOARD, BOARD_TEX, NEXT_DROP, LOT_EDGE, LOT_BACK, STALL_IN, STALL_OUT, STALL_W, SPRITE_SCALE,
-    hash, hexA, proj, sizeAt, toCam, camPoint, clipToPath, addGroundQuad, segment, glowSprite, playerPose, boardSource };
+    hash, hexA, proj, sizeAt, toCam, camPoint, clipToPath, addGroundQuad, segment, glowSprite, playerPose, boardSource, inkBall, BALL_LOOK };
   CT.showBillboard = showBillboard;
   CT.BOARD_ANIMS = Object.keys(BOARD_ANIMS);
   CT.drawBoardAnim = (id, ctx, r, age, data) => BOARD_ANIMS[id](ctx, r, age, data);

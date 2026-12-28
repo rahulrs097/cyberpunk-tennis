@@ -11,7 +11,7 @@
 
   const INK = '#0c0720';
   const DECK = '#1d1b33', FOG = '#1a1036';
-  const PAINT = { out: '#123c55', in: '#1d4f8f' };   // the court: outside and inside the singles lines
+  const PAINT = { out: '#0d5566', in: '#1a43a4' };   // the court: outside and inside the singles lines
   const LOT_X = 28;                                   // the roof's half width
 
   // ---------------- lamp light ----------------
@@ -19,7 +19,7 @@
   const HEAD_Z = 7.38;
   // (c: its light, paler than the lamp looks, so paint keeps its own colour;
   // on: what it does to the court's blue)
-  const HEADS = LAMPS.map(([x, y, col]) => ({ x: x * 0.75, y, col, c: rgb(col).map((v) => (v / 255) * 0.66 + 0.3), on: { '#ff4fc0': '#c08cff', '#3fdcff': '#6fe0ff' }[col] || '#b4c4ff' }));
+  const HEADS = LAMPS.map(([x, y, col]) => ({ x: x * 0.75, y, col, c: rgb(col).map((v) => (v / 255) * 0.66 + 0.3), on: { '#ff4fc0': '#b45cff', '#3fdcff': '#35d8ff' }[col] || '#9aa6ff', deck: { '#ffb04a': '#e2689a' }[col] || col }));
   const NIGHT = [0.42, 0.42, 0.62];
   // A flat surface's colour: its paint under the night sky and whichever lamps
   // it faces, in a few clear steps (everything here stands still, so this is
@@ -334,6 +334,65 @@
     return a;
   }
   const CW = COURT.DW + 1.2, CL = COURT.HL + 2.5;   // the painted court's half size
+  // Block letters, as strokes on a grid 4 wide and 6 high
+  const GLYPHS = {
+    C: [[4, 6, 1, 6, 0, 5, 0, 1, 1, 0, 4, 0]], Y: [[0, 6, 0, 4, 1, 3, 3, 3, 4, 4, 4, 6], [2, 3, 2, 0]],
+    B: [[0, 3, 3, 3, 4, 4, 4, 5, 3, 6, 0, 6, 0, 0, 3, 0, 4, 1, 4, 2, 3, 3]], E: [[4, 6, 0, 6, 0, 0, 4, 0], [0, 3, 3, 3]],
+    R: [[0, 0, 0, 6, 3, 6, 4, 5, 4, 4, 3, 3, 0, 3], [2.4, 3, 4, 1.4, 4, 0]], P: [[0, 0, 0, 6, 3, 6, 4, 5, 4, 4, 3, 3, 0, 3]],
+    U: [[0, 6, 0, 1, 1, 0, 3, 0, 4, 1, 4, 6]], N: [[0, 0, 0, 6, 3, 6, 4, 5, 4, 0]], K: [[0, 0, 0, 6], [4, 6, 4, 5, 2, 3, 0, 3], [2, 3, 4, 1, 4, 0]],
+  };
+  // a band along a line of points, its corners mitred: one flat shape
+  function band(pts, t) {
+    const l = [], r = [], n = pts.length;
+    for (let i = 0; i < n; i++) {
+      const dir = (a, b) => { const x = b[0] - a[0], y = b[1] - a[1], d = Math.hypot(x, y); return [x / d, y / d]; };
+      const u = i ? dir(pts[i - 1], pts[i]) : dir(pts[0], pts[1]), v = i < n - 1 ? dir(pts[i], pts[i + 1]) : u;
+      let mx = -u[1] - v[1], my = u[0] + v[0]; const k = Math.min(1.1, 1 / ((mx * -u[1] + my * u[0]) || 1)) * t;
+      mx *= k; my *= k;
+      l.push([pts[i][0] + mx, pts[i][1] + my]); r.unshift([pts[i][0] - mx, pts[i][1] - my]);
+    }
+    return [...l, ...r];
+  }
+  // a word on the ground, reading from the near end (up = 1) or the far one
+  function word(text, x, y, w, h, up) {
+    const out = [], u = w / (text.length * 5.7 - 1.7), v = h / 6;
+    [...text].forEach((ch, i) => { for (const l of GLYPHS[ch]) {
+      const pts = []; for (let k = 0; k < l.length; k += 2) pts.push([l[k], l[k + 1]]);
+      out.push(flat(...band(pts, 0.5).map(([px, py]) => [x + up * ((px + i * 5.7) * u - w / 2), y + up * (py * v - h / 2)])));
+    } });
+    return out;
+  }
+  // The court's paint, bold like a street court's: arrowheads up the middle,
+  // stripes down the sides and a bright edge. Dark and close in tone, so the
+  // ball always stands out, and matt: no shine.
+  function paintCourt(over) {
+    const S = COURT.SW, L = COURT.HL;
+    const clip = (list, hx, hy) => list.map((a) => within(a, hx, hy)).filter((a) => a.length);
+    const slash = [], seams = [], edge = [], scuffs = [], flecks = [];
+    // (from the net back: blue turning violet)
+    const CHEV = ['#1f5fd0', '#2a55cc', '#3a49c2', '#4a3fb4'], chev = CHEV.map(() => []);
+    for (const d of [-1, 1]) {
+      // arrowheads pointing at the net
+      chev.forEach((list, i) => { const y = -1.3 + i * 3.2; list.push(flat([-S, d * (y + 2.3)], [0, d * y], [S, d * (y + 2.3)], [S, d * (y + 3.9)], [0, d * (y + 1.6)], [-S, d * (y + 3.9)])); });
+      for (const sx of [-1, 1]) for (let y = -2.4; y < 16; y += 2.4) slash.push(flat([sx * CW, d * y], [sx * CW, d * (y + 1.2)], [sx * S, d * (y + 1.2 + 1.7)], [sx * S, d * (y + 1.7)]));
+      // where feet slide: along the baseline
+      for (let i = 0; i < 16; i++) {
+        const x = (hash(i * 3.3 + d) - 0.5) * 8, y = d * (L - 0.9 + hash(i * 7.1 + d) * 2.2), q = 0.35 + hash(i * 1.9) * 0.7, b = (hash(i * 5.3 + d) - 0.5) * 0.5, w = 0.02 + hash(i * 9.1) * 0.025;
+        scuffs.push(flat([x - q, y], [x, y + b * q + w], [x + q, y + b * 0.4], [x, y + b * q - w]));
+      }
+      for (let i = 0; i < 90; i++) {
+        const x = (hash(i * 2.3 + d * 7) - 0.5) * 2 * CW, y = d * (0.6 + hash(i * 4.7 + d) * (CL - 0.9)), q = 0.03 + hash(i * 8.9) * 0.05;
+        flecks.push(flat([x - q, y], [x, y + 0.018], [x + q, y], [x, y - 0.018]));
+      }
+    }
+    for (const [x0, y0, x1, y1] of [[-CW, -CL, CW, -CL + 0.14], [-CW, CL - 0.14, CW, CL], [-CW, -CL, -CW + 0.14, CL], [CW - 0.14, -CL, CW, CL]]) edge.push(rect(x0, y0, x1, y1));
+    for (let x = -4; x <= 4; x += 4) seams.push(rect(x - 0.02, -CL, x + 0.02, CL));
+    for (let y = LOT_BACK; y < LOT_EDGE; y += 3.9) if (Math.abs(y) < CL) seams.push(rect(-CW, y - 0.02, CW, y + 0.02));
+    CHEV.forEach((col, i) => over.push([col, 0, clip(chev[i], S, L)]));
+    // (the stripes only outside the singles lines)
+    over.push(['#0f6172', 1, clip(slash, CW, CL)]);
+    over.push(['#b0368a', 0, edge], ['rgba(6,10,34,0.2)', 1, seams], ['rgba(190,225,255,0.16)', 2, scuffs], ['rgba(200,230,255,0.13)', 2, flecks]);
+  }
   let GROUND = null;   // [colour, least, shapes]: the deck, then what is over the court's paint
   function buildGround() {
     for (const q of CARS) if (!q.thing) buildCar(q);
@@ -368,10 +427,10 @@
     // pools of lamp light, in steps
     // (big blended areas, so fewer of them at the lower graphics levels)
     const pools = [];
-    for (const l of HEADS) for (const [rad, least, n] of [[6.2, 2, 32], [4.1, 0, 28], [2.2, 2, 20]]) {
+    for (const l of HEADS) for (const [rad, least, n, k] of [[6.2, 2, 32, 0], [4.1, 0, 28, 0.1], [2.4, 2, 20, 0.13]]) {
       const a = disc(l.x, l.y, rad, n), on = within(a, CW, CL);
-      deck.push([hexA(l.col, 0.06), least, [a]]);
-      if (on.length) pools.push([hexA(l.on, 0.075), least, [on]]);
+      deck.push([hexA(l.deck, 0.08), least, [a]]);
+      if (k && on.length) pools.push([hexA(l.on, k), least, [on]]);
     }
     // the cars' shadows, and the light from under them
     const glow = { pink: [[], []], blue: [[], []] }, dark = [];
@@ -386,17 +445,14 @@
     deck.push(['rgba(255,63,180,0.16)', 2, glow.pink[0]], ['rgba(255,63,180,0.24)', 0, glow.pink[1]], ['rgba(37,217,255,0.12)', 2, glow.blue[0]], ['rgba(37,217,255,0.2)', 0, glow.blue[1]]);
     deck.push(['#0b0818', 0, dark]);
 
-    // the court's paint: worn paler where feet go, with the slabs' joints under it
-    const worn = [], seams = [];
-    for (const sy of [-1, 1]) {
-      for (let i = 0; i < 8; i++) worn.push(disc((hash(i * 3.3 + sy) - 0.5) * 7, sy * (11.4 + hash(i * 7.1 + sy) * 1.7), 0.22 + hash(i * 1.9 + sy) * 0.3, 24, 0.13, i * 11 + sy, 3.2));
-      for (let i = 0; i < 4; i++) worn.push(disc((hash(i * 6.3 + sy * 2) - 0.5) * 2.4, sy * (5.6 + hash(i * 2.1 + sy) * 1.8), 0.16 + hash(i * 4.7) * 0.18, 20, 0.13, i * 5 + sy, 2.8));
-    }
-    for (let x = -4; x <= 4; x += 4) seams.push(rect(x - 0.02, -CL, x + 0.02, CL));
-    for (let y = LOT_BACK; y < LOT_EDGE; y += 3.9) if (Math.abs(y) < CL) seams.push(rect(-CW, y - 0.02, CW, y + 0.02));
-    over.push(['rgba(6,10,34,0.28)', 1, seams], ['rgba(150,190,235,0.06)', 1, worn]);
+    paintCourt(over);
+    // hatched to keep the way in clear, where the cars come up to the court
+    const hatch = [];
+    for (const d of [-1, 1]) for (let x = -5.4; x < 5; x += 1.1) hatch.push(flat([x, d * (CL + 0.45)], [x + 0.5, d * (CL + 0.45)], [x + 1.6, d * (CL + 1.75)], [x + 1.1, d * (CL + 1.75)]));
+    for (const d of [-1, 1]) for (const y of [CL + 0.33, CL + 1.75]) hatch.push(rect(-5.6, d * y, 6.3, d * (y + 0.12)));
+    deck.splice(4, 0, ['#3d3159', 1, hatch]);
     const small = THINGS.filter((s) => s.pool).map((s) => [hexA(s.pool[3], 0.16), 1, [disc(s.pool[0], s.pool[1], s.pool[2])]]);
-    GROUND = { deck, over, pools, small };
+    GROUND = { deck, over, pools, small, name: [1, -1].map((up) => [1, -1].flatMap((d) => word('CYBERPUNK', 0, d * (COURT.HL + 1.3), 6.4, 1.1, up))) };
   }
   function paintFlat(ctx, r, list) {
     for (const [col, least, shapes] of list) {
@@ -493,6 +549,7 @@
     fill(ctx, r, rect(-CW, -CL, CW, CL), PAINT.out);
     fill(ctx, r, rect(-S, -L, S, L), PAINT.in);
     paintFlat(ctx, r, GROUND.over);
+    if (r.quality) paintFlat(ctx, r, [['#17788a', 1, GROUND.name[r.cam.F.y < 0 ? 1 : 0]]]);
     paintFlat(ctx, r, GROUND.pools);
     for (const a of NET_SHADOWS) fill(ctx, r, a, 'rgba(5,4,20,0.26)');
     // Each line is a lit strip set in the court: the dark channel it sits in
@@ -520,7 +577,7 @@
       ctx.fill();
     }
   }
-  const LINE_PASSES = [[0.17, 2.2, 'rgba(37,217,255,0.26)', 0], [0.075, 1.1, '#0f2a55', 2], [0.045, 0.65, PAL.line, 0], [0.016, 0.1, '#f2ffff', 2]];
+  const LINE_PASSES = [[0.4, 4, 'rgba(60,215,255,0.1)', 1], [0.17, 2.2, 'rgba(37,217,255,0.26)', 0], [0.075, 1.1, '#0f2a55', 2], [0.045, 0.65, PAL.line, 0], [0.016, 0.1, '#f2ffff', 2]];
 
   // ---------------- the net ----------------
   function drawNet(ctx, r) {

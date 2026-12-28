@@ -1219,9 +1219,9 @@ CT.drawPortrait = (to, id, w, h, t, play) => {
     if (!b.active) return;
     const q = P(who.root.worldToLocal(va.set(b.pos.x, b.pos.z, -b.pos.y))), far = Math.abs(b.pos.y - STAND), a = clamp01(1.3 - far / 2.6);
     if (a <= 0) return;
-    to.save(); to.globalAlpha = a; const R = 0.055 * s;
-    to.beginPath(); to.arc(q.x, q.y, R * 2.4, 0, TAU); to.fillStyle = 'rgba(214,255,61,0.25)'; to.fill();
-    to.beginPath(); to.arc(q.x, q.y, R, 0, TAU); to.fillStyle = '#dfff4a'; to.fill(); to.restore();
+    to.save(); to.globalAlpha = a;
+    CT.R2D.inkBall(to, q.x, q.y, 0.05 * s, { ...CT.R2D.BALL_LOOK, long: 0, flat: 0, roll: t * 9, ax: 0.8, ay: 0.6, az: 0 });
+    to.restore();
   };
   who.draw(to); ball();
 };
