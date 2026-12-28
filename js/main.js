@@ -2131,7 +2131,8 @@
     }));
   }
 
-  // Players online, under Quick match on the menu: counted while the game
+  // Players online, and online matches in play (as on Lichess), under
+  // Quick match on the menu: counted while the game
   // is open and on screen (CT.Net.presence), asked again every little while
   // the menu shows. Until a number comes (offline, ?local) the tile says
   // what it always did.
@@ -2140,7 +2141,9 @@
   function showOnline(c) {
     $('quickWho').textContent = !c ? "Anyone who's looking"
       : c.n <= 1 ? 'Just you online now'
-      : c.n + ' online' + (c.looking ? ' · ' + c.looking + ' looking' : '');
+      : c.n + ' online' + (c.games ? ' · ' + c.games + ' in play'
+        // (two looking are paired at once, so this is only ever one)
+        : c.looking ? ' · 1 waiting' : '');
   }
   function watchOnline(on) {
     if (on && !presence) presence = CT.Net.presence(showOnline);

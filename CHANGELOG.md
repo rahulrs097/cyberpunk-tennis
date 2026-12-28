@@ -25,7 +25,7 @@ makes a GitHub release from the same notes.
 
 ## 1.14.0 - 2026-12-28
 
-- The menu shows how many players are online right now, under Quick match.
+- The menu shows how many players are online and how many online matches are in play, under Quick match.
 
 ## 1.13.0 - 2026-12-27
 

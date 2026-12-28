@@ -8,7 +8,7 @@
       "v": "1.14.0",
       "date": "2026-12-28",
       "notes": [
-        "The menu shows how many players are online right now, under Quick match."
+        "The menu shows how many players are online and how many online matches are in play, under Quick match."
       ]
     },
     {

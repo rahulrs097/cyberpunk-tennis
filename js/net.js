@@ -385,7 +385,7 @@
         let m = null;
         try { m = JSON.parse(e.data); } catch (err) { /* not for us */ }
         if (m && m.t === 'online') wait = 5000;
-        if (m && m.t === 'online' && Number.isInteger(m.n) && Number.isInteger(m.looking)) onCount({ n: Math.max(1, m.n), looking: Math.max(0, m.looking) });
+        if (m && m.t === 'online' && Number.isInteger(m.n) && Number.isInteger(m.looking)) onCount({ n: Math.max(1, m.n), looking: Math.max(0, m.looking), games: Number.isInteger(m.games) ? Math.max(0, m.games) : 0 });
       };
       ws.onclose = () => { ws = null; if (done) return; onCount(null); retry = setTimeout(open, wait); wait = Math.min(60000, wait * 2); };
     }

@@ -20,10 +20,18 @@
 // Players online: while the game is open and on screen it holds one more
 // socket to the queue's Durable Object, wss://<worker>/online, with no id
 // or anything else about the phone. Sending it { t: 'count' } gets back
-// { t: 'online', n, looking }: how many games are open right now, and how
-// many phones are in the quick-match queue. It's answered at once on connecting too. Like
-// everything here it is kept only while the sockets are open: nothing is
-// stored, and a phone stops counting the moment its socket closes.
+// { t: 'online', n, looking, games }: how many copies of the game are open
+// right now, how many phones are in the quick-match queue, and how many
+// online matches are on (rooms with both phones in them). It's answered at
+// once on connecting too. A phone stops counting the moment its socket
+// closes.
+//
+// Each room tells the queue's object when its second phone arrives, again
+// every GAME_EVERY while both are there (an alarm, since a match on a
+// direct link sends nothing through the relay), and when one leaves. The
+// queue keeps only the room's internal id and that time, and counts the
+// rooms heard from within GAME_FRESH, so a room that went quiet without
+// saying so drops out by itself. Nothing about the players is kept.
 //
 // Every other path is the game itself, served from the static files.
 
@@ -33,6 +41,9 @@ const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 // most messages one socket may send in a second, and how many seconds in a
 // row it may go over before it is closed
 const RATE = 120, RATE_STRIKES = 3;
+// a room with a match on says so every GAME_EVERY ms, and is counted for
+// GAME_FRESH ms after it last did
+const GAME_EVERY = 4 * 60 * 1000, GAME_FRESH = 10 * 60 * 1000;
 
 export default {
   async fetch(request, env) {
@@ -58,8 +69,9 @@ export default {
 };
 
 export class Room {
-  constructor(state) {
+  constructor(state, env) {
     this.state = state;
+    this.env = env;
     this.rates = new WeakMap();   // ws -> { t, n, over }: messages this second
   }
 
@@ -71,6 +83,7 @@ export class Room {
     const pair = new WebSocketPair();
     if (url.pathname === '/quick') return this.seek(pair, id);
     if (url.pathname === '/online') return this.here(pair);
+    if (url.pathname === '/game') return this.game(params);
     // One phone a side. The same phone coming back (a dropped connection)
     // takes its old place; anyone else is turned away (4001) while that side
     // is still connected, so a third person with the code can't knock the
@@ -83,7 +96,39 @@ export class Room {
     }
     for (const ws of old) ws.close(4000, 'replaced');
     this.state.acceptWebSocket(pair[1], [role, id]);
+    await this.report();
     return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  // A room: is a match on (a phone on each side)? Tell the queue's object
+  // when that changes, and every GAME_EVERY while it lasts.
+  // (gone: a socket that is closing, which may still be listed)
+  playing(gone) {
+    const side = (role) => this.state.getWebSockets(role).some((ws) => ws !== gone);
+    return side('host') && side('guest');
+  }
+  async report(again, gone) {
+    const on = this.playing(gone);
+    if (on === this.on && !again) return;
+    this.on = on;
+    if (!this.env || !this.env.ROOMS) return;
+    try {
+      const q = this.env.ROOMS.get(this.env.ROOMS.idFromName(QUEUE));
+      await q.fetch(`https://relay/game?room=${this.state.id.toString()}&on=${on ? 1 : 0}`);
+      if (on) await this.state.storage.setAlarm(Date.now() + GAME_EVERY);
+      else await this.state.storage.deleteAlarm();
+    } catch (e) { /* missed: the next report puts it right */ }
+  }
+  async alarm() { await this.report(true); }
+
+  // The queue's object: a room saying it has a match on, or not any more.
+  // (kept in storage, so the count survives the object being put to sleep)
+  async game(params) {
+    const room = params.get('room') || '';
+    if (!/^[0-9a-f]{1,64}$/.test(room)) return new Response('Bad room', { status: 400 });
+    if (params.get('on') === '1') await this.state.storage.put('game:' + room, Date.now());
+    else await this.state.storage.delete('game:' + room);
+    return new Response('ok');
   }
 
   // The quick-match queue. A phone already waiting (a second tab, or a
@@ -111,32 +156,41 @@ export class Room {
   }
 
   // A game open on some phone (see /online above).
-  here(pair) {
+  async here(pair) {
     this.state.acceptWebSocket(pair[1], ['here']);
-    this.tell(pair[1]);
+    await this.tell(pair[1]);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
-  online() {
+  async online() {
     const n = this.state.getWebSockets('here').length;
     const looking = this.state.getWebSockets('seek').length;
     // (a phone in the queue has a game open, even an older build that
     // doesn't say so)
-    return { n: Math.max(n, looking), looking };
+    const now = Date.now();
+    let games = 0;
+    for (const [key, at] of await this.state.storage.list({ prefix: 'game:' })) {
+      if (now - at < GAME_FRESH) games++;
+      else await this.state.storage.delete(key);
+    }
+    // (both players of a match have the game open, even older builds that
+    // don't say so)
+    return { n: Math.max(n, looking, 2 * games), looking, games };
   }
 
-  tell(ws) {
-    try { ws.send(JSON.stringify({ t: 'online', ...this.online() })); } catch (e) { /* gone */ }
+  async tell(ws) {
+    const c = await this.online();
+    try { ws.send(JSON.stringify({ t: 'online', ...c })); } catch (e) { /* gone */ }
   }
 
-  webSocketMessage(ws, message) {
+  async webSocketMessage(ws, message) {
     if (typeof message !== 'string' || message.length > 16384) return;
     const role = this.state.getTags(ws)[0];
     if (role === 'seek') return;   // nothing to pass on in the queue
     if (role === 'here') {
       // (at most one answer every few seconds, however often it's asked)
       const now = Date.now(), last = this.rates.get(ws) || 0;
-      if (message === '{"t":"count"}' && now - last >= 4000) { this.rates.set(ws, now); this.tell(ws); }
+      if (message === '{"t":"count"}' && now - last >= 4000) { this.rates.set(ws, now); await this.tell(ws); }
       return;
     }
     // A match sends about 25 messages a second each way. A socket sending
@@ -156,7 +210,9 @@ export class Room {
     }
   }
 
-  webSocketClose(ws, code) {
+  async webSocketClose(ws, code) {
     try { ws.close(code === 1005 ? 1000 : code, 'closed'); } catch (e) { /* already closed */ }
+    const role = this.state.getTags(ws)[0];
+    if (role === 'host' || role === 'guest') await this.report(false, ws);
   }
 }

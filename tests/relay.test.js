@@ -29,14 +29,29 @@ function loadRelay() {
 
 // A room, and a way to connect a phone to it: returns the room's end of
 // the socket, or the refusal code.
-function makeRoom() {
-  const { Room } = loadRelay();
+// A stand-in for a Durable Object's storage (just what the relay uses).
+function fakeStorage() {
+  const kv = new Map();
+  return {
+    kv, alarm: null,
+    async put(k, v) { kv.set(k, v); },
+    async delete(k) { kv.delete(k); },
+    async list({ prefix }) { return new Map([...kv].filter(([k]) => k.startsWith(prefix))); },
+    async setAlarm(t) { this.alarm = t; },
+    async deleteAlarm() { this.alarm = null; },
+  };
+}
+
+// name: the object's name, env: the Worker's bindings (see makeRooms)
+function makeRoom(name = 'ABCD', env, Room = loadRelay().Room) {
   const socks = [];
   const room = new Room({
+    id: { toString: () => Buffer.from(name).toString('hex') },
+    storage: fakeStorage(),
     acceptWebSocket(ws, tags) { ws.tags = tags; socks.push(ws); },
     getWebSockets(tag) { return socks.filter((w) => w.closedWith === undefined && w.tags.includes(tag)); },
     getTags(ws) { return ws.tags; },
-  });
+  }, env);
   const join = async (role, id) => {
     const res = await room.fetch({ url: `https://relay/room/ABCD?role=${role}&id=${id}` });
     assert.equal(res.status, 101);
@@ -54,6 +69,22 @@ function makeRoom() {
     return res.webSocket.peer;
   };
   return { room, join, seek, here };
+}
+
+// Rooms that can reach each other, as the Worker's ROOMS binding does.
+function makeRooms() {
+  const { Room } = loadRelay();
+  const all = new Map();
+  const env = {
+    ROOMS: {
+      idFromName: (n) => n,
+      get: (n) => ({ fetch: (u) => all.get(n).room.fetch({ url: u }) }),
+    },
+  };
+  return (name) => {
+    if (!all.has(name)) all.set(name, makeRoom(name, env, Room));
+    return all.get(name);
+  };
 }
 
 
@@ -137,25 +168,53 @@ test('players online: each open game counts, and so does the queue', async () =>
   const { room, seek, here } = makeRoom();
   const last = (ws) => JSON.parse(ws.sent[ws.sent.length - 1]);
   const a = await here();
-  assert.deepEqual(last(a), { t: 'online', n: 1, looking: 0 }, 'answered on connecting');
+  assert.deepEqual(last(a), { t: 'online', n: 1, looking: 0, games: 0 }, 'answered on connecting');
   assert.deepEqual([...a.tags], ['here'], 'no id is kept');
   const b = await here();
-  assert.deepEqual(last(b), { t: 'online', n: 2, looking: 0 });
+  assert.deepEqual(last(b), { t: 'online', n: 2, looking: 0, games: 0 });
   await seek('phoneB');
   const sent = a.sent.length;
-  room.webSocketMessage(a, '{"t":"count"}');
-  assert.deepEqual(last(a), { t: 'online', n: 2, looking: 1 });
-  room.webSocketMessage(a, '{"t":"count"}');
+  await room.webSocketMessage(a, '{"t":"count"}');
+  assert.deepEqual(last(a), { t: 'online', n: 2, looking: 1, games: 0 });
+  await room.webSocketMessage(a, '{"t":"count"}');
   assert.equal(a.sent.length, sent + 1, 'asked again at once, it waits a few seconds');
   b.closedWith = 1000;   // B shuts the game
   const c = await here();
-  assert.deepEqual(last(c), { t: 'online', n: 2, looking: 1 }, 'A and C');
-  room.webSocketMessage(c, '{"t":"hello"}');
+  assert.deepEqual(last(c), { t: 'online', n: 2, looking: 1, games: 0 }, 'A and C');
+  await room.webSocketMessage(c, '{"t":"hello"}');
   assert.equal(c.sent.length, 1, 'anything else gets nothing');
   // older builds in the queue, with no /online socket, still count
   a.closedWith = c.closedWith = 1000;
   const d = await here();
-  assert.deepEqual(last(d), { t: 'online', n: 1, looking: 1 });
+  assert.deepEqual(last(d), { t: 'online', n: 1, looking: 1, games: 0 });
+});
+
+test('players online: rooms with a match on are counted as games', async () => {
+  const rooms = makeRooms();
+  const quick = rooms('~quick');
+  const last = (ws) => JSON.parse(ws.sent[ws.sent.length - 1]);
+  const watcher = await quick.here();
+  const room = rooms('ABCD');
+  const host = await room.join('host', 'h');
+  const count = async () => { watcher.sent.length = 0; quick.room.rates = new WeakMap(); await quick.room.webSocketMessage(watcher, '{"t":"count"}'); return last(watcher); };
+  assert.equal((await count()).games, 0, 'a host alone is not a game');
+  const guest = await room.join('guest', 'g');
+  assert.deepEqual(await count(), { t: 'online', n: 2, looking: 0, games: 1 }, 'both players count, even without /online sockets');
+  assert.ok(room.room.state.storage.alarm, 'the room will say so again later');
+  await room.join('guest', 'g');   // the guest reconnecting
+  await room.room.webSocketClose(guest, 4000);
+  assert.equal((await count()).games, 1, 'a replaced socket is not a match ending');
+  // the room goes quiet without a word: dropped after GAME_FRESH...
+  const [key] = [...quick.room.state.storage.kv.keys()];
+  quick.room.state.storage.kv.set(key, Date.now() - 11 * 60 * 1000);
+  assert.equal((await count()).games, 0);
+  // ...and back on its next alarm
+  await room.room.alarm();
+  assert.equal((await count()).games, 1);
+  host.closedWith = 1000;
+  await room.room.webSocketClose(host, 1000);
+  assert.equal((await count()).games, 0, 'one player left: over');
+  assert.equal(room.room.state.storage.alarm, null);
 });
 
 test('players online: the Worker sends /online to the queue', async () => {
