@@ -521,6 +521,15 @@
   .srow.choice.na { opacity: 0.45; cursor: default; }
   .pickval { display: flex; align-items: center; }
   .pickval b { min-width: 96px; text-align: center; color: var(--gold); font-weight: 600; letter-spacing: 0.06em; }
+  #racquet { position: fixed; inset: 0; z-index: 30; background: #05040f; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px 24px 84px; text-align: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #racquet[hidden] { display: none; }
+  #racquet .rk-title { font: 900 28px var(--display); letter-spacing: 0.18em; text-transform: uppercase; color: var(--cyan); opacity: 0.6; }
+  #racquet .lede { max-width: 320px; color: var(--ink); opacity: 0.85; }
+  #racquet .rk-swing { white-space: pre-line; min-height: 3em; color: var(--gold); }
+  #racquet .warn { color: var(--ball); }
+  #racquet .rk-link { font: 12px monospace; opacity: 0.6; }
+  #racquet #rkAim { flex: none; width: auto; height: auto; min-height: 64px; padding: 10px 28px; }
+  #racquet .rk-btns { display: flex; gap: 10px; position: absolute; bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); }
   .pickval button { width: 36px; height: 40px; border: 0; background: transparent; color: var(--cyan); font: 600 24px var(--ui); line-height: 1; padding: 0; }
   .acts { display: flex; gap: 6px; }
   .acts button { min-height: 38px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: 600 12px var(--ui); letter-spacing: 0.04em; text-transform: uppercase; }
@@ -855,7 +864,7 @@
 
       <div class="shead">About</div>
       <!-- the game's version: tools/bump.js changes it (tests/version.test.js checks it matches package.json) -->
-      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.14.0</span></small></span></button>
+      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.15.0</span></small></span></button>
       <button class="srow link" id="creditsBtn"><span>Credits<small>Motion data, sounds, art, code and fonts</small></span></button>
       <a class="srow link" href="privacy.html"><span>Privacy policy</span></a>
     </div>
@@ -1005,11 +1014,28 @@
     </div>
     <div class="label">Shot</div>
     <div class="seg shots" id="practiceShots"></div>
+    <div class="label">Phone racquet · trial</div>
+    <p class="lede" id="rkState">Swing a second phone like a racquet. Tap Link a phone here, then on that phone open the game, go to Practice and tap Be the racquet.</p>
+    <div class="seg">
+      <button id="rkHost">Link a phone<small>This is the game screen</small></button>
+      <button id="rkJoin">Be the racquet<small>This phone is in my hand</small></button>
+    </div>
     <div class="btns sticky">
       <button class="btn" id="practiceTut">Full tutorial<small>11 drills in order</small></button>
       <button class="btn" id="practiceClose">Back</button>
     </div>
   </div>
+</div>
+
+<!-- the racquet phone: nothing to look at while you swing -->
+<div id="racquet" hidden>
+  <div class="rk-title">Racquet</div>
+  <p class="lede">Hold the phone by its bottom edge like a racquet handle, with a firm grip or the strap round your wrist, and swing as the ball comes. Tap anywhere to toss for a serve.</p>
+  <button class="btn primary" id="rkAim">Aim<small>Point the top at the game screen, then tap</small></button>
+  <p class="lede rk-swing" id="rkSwing" role="status"></p>
+  <p class="lede warn" id="rkLost" hidden>Lost the game screen. Check both are online.</p>
+  <p class="rk-link" id="rkLink"></p>
+  <div class="rk-btns"><button class="btn" id="rkLeave">Leave</button></div>
 </div>
 
 <div class="overlay" id="pauseMenu" hidden>
@@ -1110,6 +1136,8 @@
 <script src="js/match.js"></script>
 <script src="js/game.js"></script>
 <script src="js/input.js"></script>
+<script src="js/swing.js"></script>
+<script src="js/racquet.js"></script>
 <script src="js/achievements.js"></script>
 <script src="js/render.js"></script>
 <script src="js/music.js"></script>

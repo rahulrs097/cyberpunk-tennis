@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.15.0 - 2026-12-28
+
+- Trial: swing a second phone like a racquet in Practice (Link a phone on the game screen, Be the racquet on the phone).
+
 ## 1.14.0 - 2026-12-28
 
 - The menu shows how many players are online and how many online matches are in play, under Quick match.
