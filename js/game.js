@@ -437,7 +437,8 @@
   // The ball machine feeds an easy ball to the player's `wing` side (out
   // wide with drill.far, so the player has to run to it): a
   // groundstroke by default, a ball to volley out of the air (feed 'volley'),
-  // or a short lob to smash (feed 'smash'). (Both reach a player at the net
+  // a short lob to smash (feed 'smash'), or a high kicker to jump into
+  // (feed 'jump'). (The first two reach a player at the net
   // at the right height: about waist high, and about 2.7 m.)
   function feedBall(g) {
     const P = g.players[0], F = g.players[1], feed = g.drill.feed;
@@ -462,12 +463,18 @@
       const landX = g.drill.far ? side * 3.3 : clamp(P.x + side * 0.9, -3, 3);
       input = feed === 'volley' ? { aim: 0, landX, pace: 0.2, spinDir: 1, curve: 0, depth: 0.45, clear: 0.6 }
         : feed === 'smash' ? { aim: 0, landX: P.x, pace: 0, spinDir: 1, curve: 0, depth: 0.32, lob: true }
+        // a high, slow, deep looper that kicks up to shoulder height: one
+        // to jump into (the tutorial feeds it to the player's jumping wing)
+        : feed === 'jump' ? { aim: 0, landX, pace: 0.1, spinDir: 1, curve: 0, depth: 0.9, clear: 3 }
         : { aim: 0, landX, pace: 0.2, spinDir: 1, curve: 0, depth: 0.75, clear: 0.6 };
     } else if (feed === 'volley') {
       input = { aim: 0, landX: clamp(P.x + side * rand(0.4, 2.2), -3.4, 3.4), pace: rand(0.15, 0.55), spinDir: Math.random() < 0.7 ? 1 : -1,
         curve: rand(-0.2, 0.2), depth: rand(0.4, 0.5), clear: rand(0.4, 0.8) };
     } else if (feed === 'smash') {
       input = { aim: 0, landX: clamp(P.x + rand(-1.6, 1.6), -3, 3), pace: 0, spinDir: 1, curve: 0, depth: rand(0.26, 0.42), lob: true };
+    } else if (feed === 'jump') {
+      input = { aim: 0, landX: clamp(P.x + side * rand(0.4, 2.6), -3.6, 3.6), pace: rand(0, 0.25), spinDir: 1,
+        curve: rand(-0.2, 0.2), depth: rand(0.82, 0.95), clear: rand(2.6, 3.8) };
     } else {
       input = { aim: 0, landX: clamp(P.x + side * rand(0.5, 3.8), -3.9, 3.9), pace: rand(0.1, 0.7), spinDir: Math.random() < 0.75 ? 1 : -1,
         curve: rand(-0.3, 0.3), depth: rand(0.45, 0.95), clear: rand(0.4, 1.1) };

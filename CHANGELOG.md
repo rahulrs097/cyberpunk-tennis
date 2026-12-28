@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.15.0 - 2026-12-28
+
+- The tutorial has a new lesson for the jumping shot, and you can practise it too.
+
 ## 1.14.1 - 2026-12-28
 
 - A ball just out of reach can now be touched at full stretch: dug back if close, framed out if not.
