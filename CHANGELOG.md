@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.18.2 - 2026-12-29
+
+- Lobbed at the net, players turn and run back, so a lob is no longer a near-sure winner.
+
 ## 1.18.1 - 2026-12-29
 
 - Aces are back: players no longer lunge at a serve.

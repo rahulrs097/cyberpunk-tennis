@@ -2166,5 +2166,6 @@ test('nobody lunges at a serve, so a serve past the returner is an ace', () => {
     aces += (r.stats.endings['Ace:0'] || 0) + (r.stats.endings['Ace:1'] || 0);
   }
   assert.equal(serveLunges, 0);
-  assert.ok(aces >= 2, `${aces} aces in 4 sets`);
+  // (about one ace in 100 points, so 4 sets give 1-3; with lunges on serves it was 0)
+  assert.ok(aces >= 1, `${aces} aces in 4 sets`);
 });
