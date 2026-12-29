@@ -645,10 +645,14 @@ class Motion {
     if (LP && LP.k > 0.01) {
       const d = root.worldToLocal(this.tw.set(root.position.x + LP.side, 0, root.position.z)), dl = Math.hypot(d.x, d.z) || 1;
       const ux0 = d.x / dl, uz0 = d.z / dl, k = LP.k;
-      out.shift.set(ux0 * (0.18 + 0.22 * k), 0, uz0 * (0.18 + 0.22 * k) * 0.5);
+      // (carry: the body following the racket on after the hit, out past
+      // the planted feet, then back)
+      const reachOut = 0.18 + 0.22 * k + 0.35 * (LP.carry || 0);
+      out.shift.set(ux0 * reachOut, 0, uz0 * reachOut * 0.5);
       low = Math.max(low, 0.06 + 0.16 * k);
       lungeTo = this.lungeTo;
-      lungeTo.x = ux0 * (0.45 + 0.5 * k); lungeTo.z = uz0 * (0.45 + 0.5 * k);
+      const stepOut = 0.45 + 0.5 * k + 0.15 * (LP.carry || 0);   // (the front foot slides on a little with it)
+      lungeTo.x = ux0 * stepOut; lungeTo.z = uz0 * stepOut;
       this.lungeLead = ux0;
     } else this.lungeLead = 0;
     // (eased, so the body leans into a lunge instead of jumping there)

@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.17.2 - 2026-12-29
+
+- After a lunge, the body follows the racket on and comes back, instead of freezing on the spot.
+
 ## 1.17.1 - 2026-12-29
 
 - Players lunge for a ball just out of reach, then stop to get their feet back before running again.

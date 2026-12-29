@@ -2464,8 +2464,13 @@
       const u = clamp((g.time - p.lungeFrom) / Math.max(0.05, p.lungeUntil - 0.05 - p.lungeFrom), 0, 1);
       return { k: q * u * u * (3 - 2 * u), side: p.lungeSide };
     }
+    // recovering: no frozen stop on screen. The body follows the racket on
+    // the way it was going, slowing evenly (carry rises to 1 with zero
+    // speed at the halfway point), then comes back over the planted feet as
+    // it rises out of the lunge
     const u = clamp((g.time - p.lungeUntil) / Math.max(0.05, p.recoverUntil - p.lungeUntil), 0, 1);
-    return { k: q * (u < 0.6 ? 1 : 1 - ((u - 0.6) / 0.4) * ((u - 0.6) / 0.4) * (3 - 2 * (u - 0.6) / 0.4)), side: p.lungeSide };
+    const w = u < 0.5 ? 1 - (1 - 2 * u) * (1 - 2 * u) : 1 - ((u - 0.5) / 0.5) * ((u - 0.5) / 0.5) * (3 - 2 * (u - 0.5) / 0.5);
+    return { k: q * (u < 0.5 ? 1 : 1 - ((u - 0.5) / 0.5) * ((u - 0.5) / 0.5) * (3 - 2 * (u - 0.5) / 0.5)), side: p.lungeSide, carry: q * w };
   };
   CT.requestToss = requestToss;
   CT.requestSwipe = requestSwipe;
