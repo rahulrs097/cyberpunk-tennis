@@ -2,8 +2,16 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.17.1";
+  CT.VERSION = "1.17.2";
   CT.NEWS = [
+    {
+      "v": "1.17.2",
+      "date": "2026-12-29",
+      "notes": [
+        "On a lunge or a full stretch, the racket now really reaches the ball.",
+        "Lunges are deeper, and followed by one more step the same way before running home, instead of a freeze."
+      ]
+    },
     {
       "v": "1.17.1",
       "date": "2026-12-29",
