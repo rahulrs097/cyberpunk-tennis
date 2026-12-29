@@ -26,6 +26,7 @@ makes a GitHub release from the same notes.
 ## 1.18.2 - 2026-12-29
 
 - Lobbed at the net, players turn and run back, so a lob is no longer a near-sure winner.
+- Players chasing a lob turn side-on to smash it, or turn their back to the net and sprint if it's going over.
 
 ## 1.18.1 - 2026-12-29
 

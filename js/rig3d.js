@@ -103,7 +103,11 @@ const JUMP_CROSS = 0.17, JUMP_AIM = 0.65;   // up to this share more for a shot 
 const LG_STEP = [0.42, 0.2];       // the stride across, past where he stands as he meets it (+ [1] * q)
 const LG_LOW = [0.11, 0.11];       // how much lower
 const LG_SHIFT = [0.2, 0.12];      // how far the hips go out over the front leg
-const LG_LEAN = 0.3, LG_HIPS = 1.05;   // the trunk leans over it, the hips turn
+const LG_LEAN = 0.3, LG_HIPS = 1.05;
+// Chasing a lob back (Motion.step): side-on to smash, or back to the net to
+// sprint (radians), once their run takes them this far back (m); and which
+// way round is the racket shoulder going back
+const LOB_SIDE_ON = 1.35, LOB_TURN_BACK = 2.75, LOB_BACK_FROM = 0.6, LOB_SIDE_SIGN = -1;   // the trunk leans over it, the hips turn
 const LG_ON = [0.06, 0.66];        // the back foot comes through between these shares of the step on,
 const LG_ON_X = 0.36;              // to here, outside him, to push off home from
 const LG_REACH = [0.55, 0.42];     // (the Octopus: how far its tentacles stride out, and trail)
@@ -183,7 +187,7 @@ class Motion {
     this.ex = new THREE.Vector3(); this.exS = new THREE.Vector3(); this.shiftC = new THREE.Vector3();
     this.spot = { x: 0, y: 0 };
     this.lf = { id: null, from: new THREE.Vector3(), back: new THREE.Vector3(), through: false, to: new THREE.Vector3() };
-    this.hipYaw = 0; this.torsoYaw = 0; this.headYaw = 0; this.runTurn = 0;
+    this.hipYaw = 0; this.torsoYaw = 0; this.headYaw = 0; this.runTurn = 0; this.lobT = 0; this.lobDir = 0;
     this.out = {
       feet: [{ x: 0, z: 0, lift: 0, yaw: 0 }, { x: 0, z: 0, lift: 0, yaw: 0 }],
       hand: new THREE.Vector3(), q: new THREE.Quaternion(), shaft: new THREE.Vector3(), off: new THREE.Vector3(), shift: new THREE.Vector3(), grip: 0,
@@ -692,6 +696,21 @@ class Motion {
     const side = Math.abs(vl.x) > 1.4 && spdN > 0.55 && !(stk && wS > 0.3);
     const want = side ? Math.sign(vl.x) * 0.9 * clamp01((Math.abs(vl.x) - 1.4) / 1.5) : 0;
     this.runTurn += (want - this.runTurn) * (1 - Math.exp(-dt * 8));
+    // Chasing down a lob that's going over them (the game's ball.lob): to
+    // smash it, they turn side-on (the racket shoulder back) and go back
+    // that way; one they'll let bounce, they turn their back to the net and
+    // sprint, then turn round again in time to play it.
+    const lobbed = incoming && b.lob && g.phase === 'rally';
+    const goingBack = p.ty != null && (p.ty - p.y) * (p.fwd || 1) < -LOB_BACK_FROM;
+    let lw = 0;
+    if (lobbed && (goingBack || Math.abs(this.lobT) > 0.05)) {
+      const smash = plan ? plan.z >= p.ch.overheadZ - 0.15 : !this.bounced;
+      if (!this.lobDir) this.lobDir = smash ? (plan && plan.wing === 'bh' ? -1 : 1) * LOB_SIDE_SIGN : (bl.x < 0 ? 1 : -1) * LOB_SIDE_SIGN;
+      // (side-on hands over to the smash's own coil as that begins)
+      lw = this.lobDir * (smash ? LOB_SIDE_ON * (1 - wS) : LOB_TURN_BACK) * smooth(clamp01((tta - (smash ? 0.15 : 0.3)) / 0.4));
+    } else if (Math.abs(this.lobT) < 0.05) this.lobDir = 0;
+    this.lobT += (lw - this.lobT) * (dt > 0 ? 1 - Math.exp(-dt * 7) : 1);
+    const lobT = this.lobT, lc = Math.cos(lobT), ls = Math.sin(lobT);
     // the ready position (also running)
     const rdy = this.rdy;
     readyAt(spdE, pose.t, pose.stride != null ? pose.stride : pose.t * 9, A0);
@@ -712,7 +731,7 @@ class Motion {
     this.xf = Math.max(0, this.xf - dt / (this.xt || XF));
     const xu = this.xf > 0 ? smooth(this.xf) : 0;
     // (in a leap the shoulders turn through a little more, the hips a lot)
-    const ty = lerp(cur.ty, this.from.ty, xu) + leap.s * JUMP_CHEST * leap.turn;
+    const ty = lerp(cur.ty, this.from.ty, xu) + leap.s * JUMP_CHEST * leap.turn + lobT * 0.95;
 
     // ---- the lunge: a ball beyond reach pulls the body (and that foot) towards it ----
     const LG = this.lungeNow(g, p, yaw, inLeap, scale);
@@ -759,8 +778,9 @@ class Motion {
     // (leaping he leans in over the ball he's hitting, then towards where he'll land)
     // (lunging he leans out over the front leg: that way, in the chest's turned frame)
     const over = LG_LEAN * LG.lean;
-    const pitch = over * LG.dir * Math.sin(ty) + 0.14 * spdE * run.z + 0.08 * crouch + lean + (aloft ? 0.16 * swell(leap.v, 0.3, 0.7, 0.8, 1) : 0) + 0.12 * give;
-    const roll = -over * LG.dir * Math.cos(ty) + 0.1 * spdE * run.x + bend - (aloft ? leap.s * 0.12 * swell(leap.v, 0.25, 0.65, 0.75, 1) : 0);
+    const runF = run.z * lc + run.x * ls, runR = run.x * lc - run.z * ls;
+    const pitch = over * LG.dir * Math.sin(ty) + 0.14 * spdE * runF + 0.08 * crouch + lean + (aloft ? 0.16 * swell(leap.v, 0.3, 0.7, 0.8, 1) : 0) + 0.12 * give;
+    const roll = -over * LG.dir * Math.cos(ty) + 0.1 * spdE * runR + bend - (aloft ? leap.s * 0.12 * swell(leap.v, 0.25, 0.65, 0.75, 1) : 0);
     const SR = this.shoulder(out.sh[0], 0, hipY, out.shift, ty, pitch, roll);
     const SL = this.shoulder(out.sh[1], 1, hipY, out.shift, ty, pitch, roll);
     // The arm has to get to the ball: as far as it's out of its reach from
@@ -827,7 +847,7 @@ class Motion {
 
     // ---- the turn ----
     this.torsoYaw = ty;
-    this.hipYaw = lerp(o.hy, LG.dir * LG_HIPS, 0.85 * LG.hips) + leap.s * JUMP_HIPS * leap.turn;
+    this.hipYaw = lerp(o.hy, LG.dir * LG_HIPS, 0.85 * LG.hips) + leap.s * JUMP_HIPS * leap.turn + lobT;
     // the feet turn less than the hips (an open stance), the knees between
     const stanceK = stk ? lerp(1, K.stance, wS) : 1;
     const stanceYaw = this.hipYaw * stanceK, footYaw = this.hipYaw * lerp(1, 0.6, stk ? wS : 0);
@@ -843,7 +863,8 @@ class Motion {
     // Running forwards: long strides, each foot landing ahead of the body and
     // pushing off behind it. Backwards and sideways: short quick steps.
     const vlen = Math.hypot(vl.x, vl.z);
-    const fwdness = vlen > 0.2 ? clamp01(vl.z / vlen) : 0;
+    // (forwards as the hips face: turned round chasing a lob, that's back)
+    const fwdness = vlen > 0.2 ? clamp01((vl.z * lc + vl.x * ls) / vlen) : 0;
     // (a sprinting tennis player takes about 3.5-4 steps a second; the stride
     // grows with speed to match, and the back heel lifts to reach it)
     const stride = Math.min(1.15, Math.max(0.3, spdW / 3.8 / scale));
@@ -922,13 +943,14 @@ class Motion {
     // ---- the hips ----
     const stepAir = (F[0].air ? Math.sin(Math.PI * F[0].t) : 0) + (F[1].air ? Math.sin(Math.PI * F[1].t) : 0);
     const hop = this.split > 0 ? 0.05 * Math.sin(Math.PI * (1 - this.split / 0.3)) : 0;
-    out.hipY = hipY + stepAir * 0.025 * spdE + hop - 0.04 * clamp01(run.z);
+    out.hipY = hipY + stepAir * 0.025 * spdE + hop - 0.04 * clamp01(runF);
     out.crouch = crouch;
     out.air = air;
     out.pitch = pitch; out.roll = roll;
     out.spd = spdE;
-    out.runRx = -run.x;
-    out.runFw = run.z;
+    out.runRx = -runR;
+    out.runFw = runF;
+    out.lobT = lobT;
     out.torsoYaw = this.torsoYaw; out.hipYaw = this.hipYaw; out.headYaw = this.headYaw;
     out.kneeYaw = (this.hipYaw + footYaw) / 2;
     return out;
@@ -1000,7 +1022,7 @@ export class OctopusRig {
     body.scale.set(1 + sq, 1 - sq, 1 + sq);
     // (leaping, it leans well over towards where it'll land)
     const tip = up1 ? swell(v1, 0.2, 0.6, 0.7, 1) : 0;
-    body.rotation.set(0.16 * M.runFw + 0.05 * crouch + M.pitch * 0.5 + 0.08 * tip, M.torsoYaw * 0.7 + J.s * 0.25 * J.turn, -0.16 * M.runRx * (1 - lk) + M.roll * 0.5 - J.s * 0.1 * tip, 'YXZ');
+    body.rotation.set(0.16 * M.runFw + 0.05 * crouch + M.pitch * 0.5 + 0.08 * tip, M.torsoYaw * 0.7 + 0.3 * (M.lobT || 0) + J.s * 0.25 * J.turn, -0.16 * M.runRx * (1 - lk) + M.roll * 0.5 - J.s * 0.1 * tip, 'YXZ');
     if (LG.on) {
       const yb = body.rotation.y, over = 0.3 * LG.lean;
       body.rotation.x += over * LG.dir * Math.sin(yb); body.rotation.z -= over * LG.dir * Math.cos(yb);
