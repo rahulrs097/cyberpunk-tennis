@@ -116,6 +116,8 @@ for m in bpy.data.materials:
                 c = nd.inputs["Base Color"].default_value
                 nd.inputs["Base Color"].default_value = (min(1, c[0] * 2.2), min(1, c[1] * 2.2), min(1, c[2] * 2.2), 1)
 
+if os.environ.get("DAY"): exec(open(os.path.join(HERE, "day.py")).read())
+
 GROUND = ("Deck", "CourtSurround", "CourtSingles", "CourtPaint", "Line", "Lane", "Bay", "Plane", "Sphere")
 def is_ground(o): return o.name.split('.')[0] in GROUND
 
