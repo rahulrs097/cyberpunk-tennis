@@ -2,8 +2,16 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.17.2";
+  CT.VERSION = "1.18.0";
   CT.NEWS = [
+    {
+      "v": "1.18.0",
+      "date": "2026-12-29",
+      "notes": [
+        "Concrete 3D is now played late in the afternoon, with a low sun, long shadows and the city by day. Rain 3D stays at night.",
+        "Its court is a deeper blue, so the ball stands out."
+      ]
+    },
     {
       "v": "1.17.2",
       "date": "2026-12-29",

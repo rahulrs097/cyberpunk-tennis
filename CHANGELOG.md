@@ -23,6 +23,8 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.18.0 - 2026-12-29
+
 - Concrete 3D is now played late in the afternoon, with a low sun, long shadows and the city by day. Rain 3D stays at night.
 - Its court is a deeper blue, so the ball stands out.
 

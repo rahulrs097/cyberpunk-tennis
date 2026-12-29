@@ -60,7 +60,7 @@ const NIGHT_AIR = { fog: 0x140a24, thick: 0.011, exposure: 0.9 }, DAY_AIR = { fo
 // white blobs, so for a guest they are left out (the posts and their end
 // bulbs stay).
 const FESTOON = { on: { value: 0 }, box: new THREE.Box3(V(-7.55, 16.9, 4.95), V(7.55, 16.3, 6.25)) };
-const DAY_PROPS = 0.6;   // how bright the props' daytime bake is drawn
+const DAY_PROPS = 0.5;   // how bright the props' daytime bake is drawn
 // the longest the view waits for its files before showing what it has (ms)
 const LOAD_WAIT = 12000;
 // the ground picture's extent in game metres (bake.py GX0.. GY1)
