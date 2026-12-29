@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.17.0 - 2026-12-29
+
+- With the scoreboard off (Zen), both players' stamina shows as lights down each end of the billboard.
+
 ## 1.16.1 - 2026-12-29
 
 - The Cyberpunk sky has one moon again. In first person on an upright phone, turning round used to show three.

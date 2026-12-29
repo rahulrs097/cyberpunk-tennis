@@ -1371,6 +1371,11 @@
         text: CT.pointLabel(m, me) + '–' + CT.pointLabel(m, opp),
         label: (CT.matchFormat(m) === 'tb' ? '' : CT.matchScoreText(m, me)) + (call ? (CT.matchFormat(m) === 'tb' ? '' : ' · ') + call.toUpperCase() : ''),
         server: m.over ? -1 : srv === me ? 0 : 1,
+        // the stamina bars down each end of the sign (yours on the left)
+        stam: m.over ? null : [me, opp].map((side) => {
+          const p = game.players[side], twin = side !== me && p.ch.id === game.players[me].ch.id;
+          return { f: p.stamina / 100, cap: p.cap / 100, tired: p.stamina < 35, col: twin ? '#ffc23d' : p.ch.colors.glow };
+        }),
       });
     }
   }

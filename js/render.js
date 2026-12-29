@@ -825,7 +825,7 @@
     if (b && now < b.until) return b;
     // with the scoreboard off the score stands in for the tag, with a slow ping under it
     const s = r.score;
-    if (s) return { score: true, text: s.text, label: s.label, server: s.server, ping: p, color: PAL.ball, from: Math.max(s.from, p ? p.from : 0, b ? b.until : 0) };
+    if (s) return { score: true, text: s.text, label: s.label, server: s.server, stam: s.stam, stamKey: s.stamKey, ping: p, color: PAL.ball, from: Math.max(s.from, p ? p.from : 0, b ? b.until : 0) };
     if (p) return { text: p.ms + ' MS', label: p.direct ? 'DIRECT PING' : 'RELAY PING', color: p.red ? PAL.warn : p.slow ? '#e4ff4a' : '#25d9ff', from: Math.max(p.from, b ? b.until : 0), photo };
     const was = b ? b.until : 0, t = adTurn(now);
     if (t && t.ad) return { ad: t.ad, from: Math.max(t.from, was) };
@@ -985,7 +985,8 @@
       if (led) picture();
       ctx.beginPath(); ctx.moveTo(m + side + 3, 8); ctx.lineTo(m + side + 3, H - 8); ctx.stroke();
     }
-    const cx = (m + side + W) / 2, tw = W - side - 60, pl = cur.ping;
+    if (cur.score && cur.stam) cur.stam.forEach((b, i) => drawStamBar(ctx, i ? W - 18 - STAM_W : 18, 24, H - 24, b, led));
+    const cx = (m + side + W) / 2, tw = W - side - 60 - (cur.score && cur.stam ? 2 * (STAM_W + 14) : 0), pl = cur.ping;
     const y = pl ? H * 0.55 : cur.label ? H * 0.64 : H / 2 + 4;
     const pingCol = pl && (pl.red ? PAL.warn : pl.slow ? '#e4ff4a' : '#25d9ff'), ping = pl && (pl.direct ? 'DIRECT PING ' : 'RELAY PING ') + pl.ms + ' MS';
     if (!led) {
@@ -1021,6 +1022,43 @@
     ctx.fillText(cur.text, cx, y, tw);
     ctx.fillStyle = 'rgba(255,255,255,0.35)';
     ctx.fillText(cur.text, cx, y, tw);
+  }
+
+  // A stamina bar down one end of the score sign: a column of STAM_LAMPS
+  // lamps, lit from the bottom in the player's colour (red once they're
+  // tired, under 35%), the top one dimming as it runs down. The lamps above
+  // what's left for the set are struck through in red, as the striped end of
+  // the scoreboard's bar.
+  const STAM_W = 22;
+  function drawStamBar(ctx, x, top, bottom, b, led) {
+    const n = STAM_LAMPS, gap = 4, lh = (bottom - top + gap) / n - gap, col = b.tired ? PAL.warn : b.col;
+    ctx.save();
+    for (let i = 0; i < n; i++) {
+      const y = bottom - (i + 1) * (lh + gap) + gap, lo = i / n;
+      if (lo >= b.cap - 1e-6) {
+        // gone for the set
+        ctx.fillStyle = led ? '#140a0d' : 'rgba(255,63,108,0.08)';
+        ctx.fillRect(x, y, STAM_W, lh);
+        ctx.strokeStyle = led ? 'rgba(255,63,108,0.45)' : 'rgba(255,63,108,0.6)'; ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.rect(x, y, STAM_W, lh); ctx.clip();
+        for (let k = -lh; k < STAM_W; k += 8) { ctx.moveTo(x + k, y + lh); ctx.lineTo(x + k + lh, y); }
+        ctx.stroke();
+        ctx.restore(); ctx.save();
+        continue;
+      }
+      ctx.fillStyle = led ? '#121317' : 'rgba(255,255,255,0.1)';
+      ctx.fillRect(x, y, STAM_W, lh);
+      const lit = CT.clamp((b.f - lo) * n, 0, 1);
+      if (lit <= 0) continue;
+      ctx.globalAlpha = 0.35 + 0.65 * lit;
+      ctx.fillStyle = col;
+      if (!led) { ctx.shadowColor = col; ctx.shadowBlur = 10; }
+      ctx.fillRect(x, y, STAM_W, lh);
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
   }
 
   // A Hawk-Eye style close-up of a close call, looking down on the court the
@@ -1465,7 +1503,7 @@
       const pl = cur.ping, step = cur.score || !cur.photo ? -1 : photoStep(now, cur.photo), slide = r.want3d ? step : -1;
       if (step >= 0 && !r.want3d) photo = photoStrip(r, cur.photo, step);
       // (still: all of it but where the photo has slid to)
-      const still = cur.score || cur.photo ? [cur.photo ? cur.photo.src.length + cur.photo.src.slice(-24) : '', cur.text, cur.label, cur.server, cur.color, pl ? [pl.ms, pl.red, pl.slow, pl.direct].join() : '', r.quality, fontReady(), !!r.want3d].join('|') : null;
+      const still = cur.score || cur.photo ? [cur.photo ? cur.photo.src.length + cur.photo.src.slice(-24) : '', cur.text, cur.label, cur.server, cur.stamKey || '', cur.color, pl ? [pl.ms, pl.red, pl.slow, pl.direct].join() : '', r.quality, fontReady(), !!r.want3d].join('|') : null;
       const key = still === null ? null : slide + '|' + still;
       if (key === null || src.key !== key) {
         const slid = src.key != null && still !== null && src.still === still;
@@ -1493,13 +1531,20 @@
 
   // Zen mode's score for the billboard: { text, label, server } (server 0 is
   // you, 1 the other player, -1 nobody), or null to go back to the tag.
+  // s.stam (optional): [yours, theirs], each { f, cap, tired, col }: stamina
+  // and what's left of it this set (0-1), under 35% or not, and the colour.
   function showScore(r, s) {
     if (!s) { r.score = null; return; }
     const was = r.score;
-    if (was && was.text === s.text && was.label === s.label && was.server === s.server) return;
-    // flickers on when the points change
-    r.score = { ...s, from: was && was.text === s.text ? was.from : performance.now() / 1000 };
+    // the bars go in quarter lamps, so the sign is only redrawn when one changes
+    const stam = s.stam ? s.stam.map((b) => ({ ...b, f: stamStep(b.f), cap: stamStep(b.cap) })) : null;
+    const key = stam ? stam.map((b) => [b.f, b.cap, b.tired, b.col].join()).join('|') : '';
+    if (was && was.text === s.text && was.label === s.label && was.server === s.server && was.stamKey === key) return;
+    // flickers on when the points change (not when the stamina does)
+    r.score = { ...s, stam, stamKey: key, from: was && was.text === s.text ? was.from : performance.now() / 1000 };
   }
+  const STAM_LAMPS = 8;
+  const stamStep = (f) => Math.round(CT.clamp(f, 0, 1) * STAM_LAMPS * 4) / (STAM_LAMPS * 4);
 
   // The Timing circle setting: { ring: false } hides the rings round the
   // ball and the toss, and the glow rings at the players' feet. (main.js leaves out the landing X when hints are off.)
