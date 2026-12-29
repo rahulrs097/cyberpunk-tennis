@@ -54,6 +54,25 @@ test('the scenery draws wherever the camera looks', () => {
   assert.deepEqual([...seen.bad, ...made.flatMap((s) => s.bad)].slice(0, 5), []);
 });
 
+test('the further a row of buildings is, the less it slides as you run', () => {
+  const { CT, r, look, play } = flatCourt();
+  look(2, 'chase'); play(0.2, 0);
+  const at = (x) => {
+    const seen = new Map(), { ctx } = fakeCanvas();
+    ctx.drawImage = (cv, left) => { if (!seen.has(cv)) seen.set(cv, left); };
+    r.cam.x = x; CT.scene2d.drawSky(ctx, r);
+    return [r.sky, r.midRow.cv, r.nearRow.cv].map((cv) => seen.get(cv));
+  };
+  const a = at(-2), [far, mid, near] = at(2).map((x, i) => Math.abs(x - a[i]));
+  assert.equal(far, 0);
+  assert.ok(mid > 1 && near > mid * 1.5 && near < mid * 3, `${mid} and ${near} px`);
+  // (4 m to the side: a small part of a near roof's width)
+  assert.ok(near < r.W * 0.04, `${near} px`);
+  // at the lowest level it's all one strip
+  look(0, 'chase');
+  assert.deepEqual(at(2).slice(1), [undefined, undefined]);
+});
+
 test('the ball is drawn at any size, spin and speed, in both looks', () => {
   const { CT } = flatCourt(), { inkBall, BALL_LOOK } = CT.R2D, calls = {};
   for (const neon of [true, false]) {

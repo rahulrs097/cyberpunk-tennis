@@ -657,11 +657,14 @@
   // ---------------- sky and city ----------------
   // Painted once into strips three screens wide; each frame copies the slice
   // in view as the camera turns. The far strip has the sky, the moon and the
-  // distant towers. The near one, the roofs across the street, slides a
-  // little as you run, so the city has depth (at the lowest graphics level
-  // it's painted onto the far one).
+  // distant towers. The towers across town and the near roofs are strips of
+  // their own that slide a little as you run, so the city has depth (at the
+  // lowest graphics level it's all painted on the one strip).
   const SKY = [[0, '#04061a'], [0.45, '#0d1038'], [0.72, '#241757'], [0.9, '#5a2672'], [1, '#97407c']];
-  const NEAR_AWAY = 70;   // metres to the near roofs
+  // How far off each row is, in metres: as far as a building 20 m wide would
+  // be to look as wide as they're drawn. Any nearer and a row slides too fast
+  // for its size, and looks cut loose from the one behind it (Rahul, 2026-12-29).
+  const MID_AWAY = 450, NEAR_AWAY = 200;
   const LIGHTS = ['#ffcf8a', '#7fe4ff', '#ff86d2', '#b9a8ff'];
 
   // lit windows down a tower, in one of a few patterns, mostly one colour
@@ -729,15 +732,39 @@
     }
     // far towers, nearly lost in the haze
     r.beacons = [];
-    const haze = (y0, y1, col, a) => { const g = ctx.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, hexA(col, 0)); g.addColorStop(1, hexA(col, a)); ctx.fillStyle = g; ctx.fillRect(0, y0, sw, H - y0); };
     const far = Math.round(sw / (city * 0.105)), mid = Math.round(sw / (city * 0.152));
     for (let i = 0; i < far; i++) {
       const w = (sw / far) * (0.7 + hash(i * 3.3) * 0.8), x = (i / far) * sw, h = city * (0.3 + hash(i * 5.9) * 0.42);
       ctx.fillStyle = '#4a2670'; ctx.fillRect(x, hz - h, w, H); roofBits(ctx, x, hz - h, w, i + 200, k * 0.8);
     }
-    haze(hz - city * 0.45, hz, '#7c3478', 0.75);
+    hazeOver(ctx, sw, hz - city * 0.45, hz, '#7c3478', 0.75);
     landmarks(ctx, r, W, sw, hz, city, k);
-    // the towers across town: each a dark face, a paler side towards the moon
+    const own = r.quality > 0;
+    // a strip of its own, from `up` above the horizon to the foot of the sky
+    const strip = (name, up) => {
+      const o = r[name] || (r[name] = { cv: document.createElement('canvas') });
+      o.h = Math.ceil(up + below); o.hz = o.h - below;
+      o.cv.width = cv.width; o.cv.height = Math.round(o.h * r.dpr);
+      const x = o.cv.getContext('2d');
+      x.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
+      return x;
+    };
+    if (own) { ctx.fillStyle = FOG; ctx.fillRect(0, hz + below * 0.6, sw, H); }
+    r.roofLights = [];
+    midTowers(own ? strip('midRow', city) : ctx, r, sw, own ? r.midRow.hz : hz, below, city, k, mid);
+    nearRoofs(own ? strip('nearRow', city * 0.75) : ctx, sw, own ? r.nearRow.hz : hz, below, city, k);
+    r.skyW = sw; r.skyH = H; r.skyHz = hz; r.rows = own;
+    // (painted again: see pen.js drawImage)
+    r.sky.key = r.painted = (r.painted || 0) + 1;
+    if (own) r.midRow.cv.key = r.nearRow.cv.key = r.painted;
+  }
+
+  // the glow of the city in front of a row
+  function hazeOver(ctx, sw, y0, y1, col, a) { const g = ctx.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, hexA(col, 0)); g.addColorStop(1, hexA(col, a)); ctx.fillStyle = g; ctx.fillRect(0, y0, sw, 4000); }
+
+  // the towers across town: each a dark face, a paler side towards the moon
+  function midTowers(ctx, r, sw, hz, below, city, k, mid) {
+    const H = hz + below;
     for (let i = 0; i < mid; i++) {
       const w = (sw / mid) * (0.66 + hash(i * 2.1) * 0.6), x = (i / mid) * sw + hash(i * 8.8) * 5, h = city * (0.2 + hash(i * 3 + 0.4) ** 1.4 * 0.62), top = hz - h, step = hash(i * 6.6) > 0.6 ? w * 0.18 : 0;
       ctx.fillStyle = '#23123f';
@@ -746,24 +773,10 @@
       ctx.fillStyle = '#3a2162'; ctx.fillRect(x + w * 0.82, top, w * 0.18, H);
       ctx.fillStyle = '#6b3f94'; ctx.fillRect(x, top, w, Math.max(0.8, 1.1 * k));
       windows(ctx, x, top, w * 0.82, hz + 6, i + 11, 0.42, 1.5 * Math.max(1, k));
-      if (hash(i * 9.3) > 0.78) r.beacons.push([x + w / 2, top - 18 * k * (hash((i + 40) * 3.7) < 0.55 && hash((i + 40) * 3.7) >= 0.3 ? 1 : 0.1), i]);
+      if (hash(i * 9.3) > 0.78) r.roofLights.push([x + w / 2, top - hz - 18 * k * (hash((i + 40) * 3.7) < 0.55 && hash((i + 40) * 3.7) >= 0.3 ? 1 : 0.1), i]);
     }
-    haze(hz - city * 0.2, hz + 4, '#5c2468', 0.6);
+    hazeOver(ctx, sw, hz - city * 0.2, hz + 4, '#5c2468', 0.6);
     ctx.fillStyle = FOG; ctx.fillRect(0, hz + below * 0.6, sw, H);
-    // the near roofs, on their own strip
-    const nh = Math.ceil(city * 0.75 + below), own = r.quality > 0;
-    let n = ctx, y0 = hz;
-    if (own) {
-      const nc = r.nearSky || (r.nearSky = document.createElement('canvas'));
-      nc.width = cv.width; nc.height = Math.round(nh * r.dpr);
-      n = nc.getContext('2d'); n.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
-      y0 = nh - below;
-    }
-    nearRoofs(n, sw, y0, below, city, k);
-    r.skyW = sw; r.skyH = H; r.skyHz = hz; r.nearH = own ? nh : 0; r.nearHz = y0;
-    // (painted again: see pen.js drawImage)
-    r.sky.key = r.painted = (r.painted || 0) + 1;
-    if (own) r.nearSky.key = r.painted;
   }
 
   // a few big shapes to know the skyline by
@@ -845,11 +858,19 @@
     if (oy + r.skyH < r.H) { ctx.fillStyle = FOG; ctx.fillRect(0, oy + r.skyH - 1, r.W, r.H); }
     const x0 = slices(r, pan);
     for (let x = x0; x < r.W; x += sw) ctx.drawImage(r.sky, x, oy, sw, r.skyH);
-    const now = performance.now() / 1000, put = (x, y, w, h) => { for (let q = x0 + x; q < r.W; q += sw) if (q + w > 0) ctx.fillRect(q, y, w, h); };
+    // a nearer row: it slides the other way as you move, and stands taller
+    // from lower down. How far it has moved, across and down
+    const moved = (away) => [-((c.x * c.R.x + c.y * c.R.y) * c.f) / away, -((6.4 - c.z) * c.f) / away];
+    const row = (o, [dx, dy]) => { const y = horizon - o.hz + dy; for (let x = slices(r, pan + dx); x < r.W; x += sw) ctx.drawImage(o.cv, x, y, sw, o.h); return y + o.h; };
+    const mid = r.rows ? moved(MID_AWAY) : [0, 0];
+    if (r.rows) row(r.midRow, mid);
+    const now = performance.now() / 1000, put = (x, y, w, h, from = x0) => { for (let q = from + x; q < r.W; q += sw) if (q + w > 0) ctx.fillRect(q, y, w, h); };
     if (r.quality) {
       // warning lights on the tallest roofs
       ctx.fillStyle = '#ff4a5e';
       for (const [x, y, i] of r.beacons) if (CT.CALM || Math.sin(now * 1.7 + i * 1.3) > 0) put(x - 1.2, oy + y - 1.2, 2.4, 2.4);
+      const x1 = slices(r, pan + mid[0]);
+      for (const [x, y, i] of r.roofLights) if (CT.CALM || Math.sin(now * 1.7 + i * 1.3) > 0) put(x - 1.2, horizon + mid[1] + y - 1.2, 2.4, 2.4, x1);
       // traffic in the air, far off
       if (!CT.CALM) for (let i = 0; i < 15; i++) {
         const d = i % 2 ? 1 : -1, lane = Math.floor(i / 5), sp = 7 + hash(i * 3.1) * 5, x = (((hash(i * 7.3) * sw + now * sp * d) % sw) + sw) % sw;
@@ -858,11 +879,9 @@
         ctx.fillStyle = d > 0 ? 'rgba(255,140,150,0.85)' : 'rgba(255,238,200,0.85)'; put(x - 1, y - 0.4, 2, 1.8);
       }
     }
-    if (!r.nearH) return;
-    // (nearer things slide the other way as you move, and stand taller from lower down)
-    const slide = -((c.x * c.R.x + c.y * c.R.y) * c.f) / NEAR_AWAY, ny = horizon - r.nearHz - ((6.4 - c.z) * c.f) / NEAR_AWAY;
-    for (let x = slices(r, pan + slide); x < r.W; x += sw) ctx.drawImage(r.nearSky, x, ny, sw, r.nearH);
-    if (ny + r.nearH < r.H) { ctx.fillStyle = FOG; ctx.fillRect(0, ny + r.nearH - 1, r.W, r.H); }
+    if (!r.rows) return;
+    const foot = row(r.nearRow, moved(NEAR_AWAY));
+    if (foot < r.H) { ctx.fillStyle = FOG; ctx.fillRect(0, foot - 1, r.W, r.H); }
   }
 
   // ---------------- under the billboard ----------------
