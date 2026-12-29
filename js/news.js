@@ -12,6 +12,13 @@
       ]
     },
     {
+      "v": "1.16.2",
+      "date": "2026-12-29",
+      "notes": [
+        "When the scoreboard is hidden, the 1P button and Record move up to the top corner."
+      ]
+    },
+    {
       "v": "1.16.1",
       "date": "2026-12-29",
       "notes": [
