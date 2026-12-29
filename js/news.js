@@ -10,7 +10,6 @@
       "notes": [
         "Concrete 3D is now played late in the afternoon, with a low sun, long shadows and the city by day. Rain 3D stays at night.",
         "Its court is a deeper blue, so the ball stands out.",
-        "There's a red tennis ball too, and Settings > Display shows the balls themselves to pick from.",
         "Fixed a small stutter early in the first rally in the 3D themes."
       ]
     },

@@ -568,9 +568,8 @@
     return dist;
   }
 
-  // Settings' Ball: 'neon' (glowing, with a bright tail), or felt with a seam
-  // and no glow, in yellow ('real') or red ('red')
-  function setBall(r, look) { r.realBall = look !== 'neon'; r.redBall = look === 'red'; BALL_LOOK.neon = !r.realBall; BALL_LOOK.red = r.redBall; }
+  // Settings' Ball: 'neon' (glowing, with a bright tail) or 'real' (felt, a seam, no glow)
+  function setBall(r, look) { r.realBall = look === 'real'; BALL_LOOK.neon = !r.realBall; }
 
   // The 3D view is a separate module (and three.js), fetched the first time
   // it's picked. Until it's ready, or if the phone has no WebGL, the flat
@@ -1000,7 +999,7 @@
       if (pl) inkWord(ctx, ping, cx, H * 0.83, 30, pingCol, tw);
       const half = inkWord(ctx, cur.text, cx, pl ? H * 0.52 : cur.label ? H * 0.62 : H / 2, big, cur.color, serve ? tw - 60 : tw) / 2;
       // a ball by the score of whoever serves (yours on the left)
-      if (serve) inkBall(ctx, cur.server === 0 ? cx - half - 30 : cx + half + 30, pl ? H * 0.52 : H * 0.62, 11, { ...BALL_LOOK, neon: false, red: false, long: 0, flat: 0, roll: 0.6, ax: 0.6, ay: 0.8, az: 0 });
+      if (serve) inkBall(ctx, cur.server === 0 ? cx - half - 30 : cx + half + 30, pl ? H * 0.52 : H * 0.62, 11, { ...BALL_LOOK, neon: false, long: 0, flat: 0, roll: 0.6, ax: 0.6, ay: 0.8, az: 0 });
       return;
     }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1781,7 +1780,7 @@
       }
       ctx.fillStyle = col; ctx.fill();
     };
-    if (r.realBall) { const c = r.redBall ? 'rgba(255,140,110,0.2)' : 'rgba(225,232,170,0.16)'; ribbon(0, 1, 1, c); ribbon(0.5, 1, 0.8, c); return; }   // only a faint streak
+    if (r.realBall) { ribbon(0, 1, 1, 'rgba(225,232,170,0.16)'); ribbon(0.5, 1, 0.8, 'rgba(225,232,170,0.16)'); return; }   // only a faint streak
     if (heat > 0) {   // a power shot's burns from magenta through orange to yellow
       const k = 0.45 + 0.4 * heat;
       ribbon(0, 1, 1.15, `rgba(255,70,150,${0.7 * k})`); ribbon(0.3, 1, 1.1, `rgba(255,138,70,${k})`); ribbon(0.62, 1, 1, `rgba(255,236,84,${k})`);
@@ -1790,11 +1789,11 @@
     ribbon(0, 1, 1, 'rgba(198,255,46,0.3)'); ribbon(0.45, 1, 0.8, 'rgba(236,255,110,0.5)');
   }
 
-  // A tennis ball drawn like the players: ink round it, flat yellow (or red) with one
+  // A tennis ball drawn like the players: ink round it, flat yellow with one
   // step of shade, and its seam. rad: radius in px. o: long, flat (how far
   // it's stretched along dir, and pressed down), roll about the axis ax, ay, az
   // (across, up, towards you), neon (with a halo).
-  const BALL_LOOK = { long: 0, flat: 0, dir: 0, roll: 0, ax: 1, ay: 0, az: 0, neon: true, red: false };
+  const BALL_LOOK = { long: 0, flat: 0, dir: 0, roll: 0, ax: 1, ay: 0, az: 0, neon: true };
   const SEAM = Array.from({ length: 33 }, (_, i) => { const t = (i / 32) * Math.PI * 2; return [0.72 * Math.cos(t) + 0.28 * Math.cos(3 * t), 0.72 * Math.sin(t) - 0.28 * Math.sin(3 * t), 0.898 * Math.sin(2 * t)]; });
   function inkBall(ctx, x, y, rad, o) {
     const TAU = Math.PI * 2;
@@ -1806,9 +1805,9 @@
     if (o.long) { ctx.rotate(o.dir); ctx.scale(1 + o.long, 1 - o.long * 0.45); ctx.rotate(-o.dir); }
     const ink = CT.clamp(rad * 0.17, 0.6, 2);
     ctx.fillStyle = '#0c0720'; ctx.beginPath(); ctx.arc(0, 0, rad + ink, 0, TAU); ctx.fill();
-    ctx.fillStyle = o.neon ? '#a6d61e' : o.red ? '#a81c1c' : '#8fa51c'; ctx.beginPath(); ctx.arc(0, 0, rad, 0, TAU); ctx.fill();
+    ctx.fillStyle = o.neon ? '#a6d61e' : '#8fa51c'; ctx.beginPath(); ctx.arc(0, 0, rad, 0, TAU); ctx.fill();
     // (the light is above, to the left)
-    ctx.fillStyle = o.neon ? '#ecff52' : o.red ? '#ff4a36' : '#dcec45';
+    ctx.fillStyle = o.neon ? '#ecff52' : '#dcec45';
     ctx.beginPath(); ctx.arc(0, 0, rad, 2.55, 6.05); ctx.quadraticCurveTo(rad * 0.62, rad * 0.75, Math.cos(2.55) * rad, Math.sin(2.55) * rad); ctx.fill();
     if (rad >= 3) {
       const { ax, ay, az } = o, co = Math.cos(o.roll), si = Math.sin(o.roll), k = 1 - co;

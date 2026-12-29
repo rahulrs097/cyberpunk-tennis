@@ -127,12 +127,3 @@ test('Settings > About has Credits, with the motion dataset\'s own line and the 
   assert.ok(credits.replace(/<[^>]+>/g, '').includes('The used tennis motion capture dataset was obtained from https://tennisdb.cs.pollub.pl at the Lublin University of Technology.'));
   for (const [, f] of credits.matchAll(/href="((?:vendor|fonts)\/[^"]+)"/g)) assert.ok(fs.existsSync(path.join(root, f)), `${f} is linked from Credits`);
 });
-
-test("Settings' Ball row shows the balls themselves, each with a name for screen readers", () => {
-  const row = /<div class="srow balls">[\s\S]*?<\/div>/.exec(read('index.html'))[0];
-  const picks = [...row.matchAll(/<button data-ball-look="(\w+)"[^>]*aria-label="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)];
-  assert.deepEqual(picks.map((m) => m[1]), ['real', 'red', 'neon']);
-  for (const [, look, , inside] of picks) assert.match(inside, /^<svg [\s\S]*<\/svg>$/, `${look}: a picture and no words`);
-  // main.js has to know every look that can be saved
-  for (const look of ['real', 'red']) assert.ok(read('js/main.js').includes(`v === '${look}'`), `a saved '${look}' ball is lost on the next visit`);
-});

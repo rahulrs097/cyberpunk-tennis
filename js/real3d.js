@@ -68,15 +68,8 @@ export function setLamps(lamps, V) {
 // The light on something small at `at` (the ball): from which way and how
 // much, into dir and col, the floodlight last. All of it together is the same
 // wherever it flies (above the lamps too), or it would be lost in the dark.
-// By day it is the sun and the sky.
 export const NLIGHT = NL + 1;
-export function lightAt(at, dir, col, day) {
-  if (day) {
-    dir[0].copy(SUN); col[0].setRGB(...DAY.sun).multiplyScalar(BALL_SUN);
-    dir[1].set(0, 1, 0); col[1].setRGB(...DAY.sky).multiplyScalar(BALL_SUN * 3);
-    for (let i = 2; i < NLIGHT; i++) col[i].setRGB(0, 0, 0);
-    return;
-  }
+export function lightAt(at, dir, col) {
   let sum = 0;
   for (let i = 0; i < NLIGHT; i++) {
     const d = dir[i], c = col[i];
@@ -90,7 +83,7 @@ export function lightAt(at, dir, col, day) {
   }
   for (const c of col) c.multiplyScalar(BALL / sum);
 }
-const BALL = 0.94, BALL_SUN = 0.26;
+const BALL = 0.94;
 
 // once a frame, before drawing; flash: how bright the lightning is (0..1)
 // height: the picture's, in pixels

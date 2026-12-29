@@ -108,7 +108,7 @@
   let shadowsOn = true;
   try { shadowsOn = localStorage.getItem('ct.shadows') !== '0'; } catch (e) { /* storage is optional */ }
   let ballLook = 'neon';
-  try { const v = localStorage.getItem('ct.ball'); if (v === 'real' || v === 'red') ballLook = v; } catch (e) { /* storage is optional */ }
+  try { if (localStorage.getItem('ct.ball') === 'real') ballLook = 'real'; } catch (e) { /* storage is optional */ }
   const THEME_NAME = { cyberpunk: 'Cyberpunk', concrete: 'Concrete 3D', rain: 'Rain 3D' };
   let theme = null;   // (none saved: Rain 3D for a new player, see below)
   try {
@@ -2761,6 +2761,7 @@
   function setBall(value) {
     ballLook = value;
     try { localStorage.setItem('ct.ball', value); } catch (e) { /* storage is optional */ }
+    document.querySelectorAll('[data-ball]').forEach((b) => b.setAttribute('aria-pressed', String(value === 'real')));
     document.querySelectorAll('[data-ball-look]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ballLook === value)));
     CT.setBall(renderer, value);
   }
@@ -3075,6 +3076,7 @@
       setTheme(order[(order.indexOf(theme) + 1) % order.length]);
     });
     setTheme(theme);
+    document.querySelectorAll('[data-ball]').forEach((b) => b.addEventListener('click', () => setBall(ballLook === 'real' ? 'neon' : 'real')));
     setBall(ballLook);
     document.querySelectorAll('[data-storm]').forEach((b) => b.addEventListener('click', () => setStorm(!stormOn)));
     setStorm(stormOn);

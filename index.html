@@ -525,12 +525,6 @@
   .srow.choice { cursor: pointer; }
   .srow.choice .seg { display: none; }
   .srow.choice.na { opacity: 0.45; cursor: default; }
-  /* Ball: the balls themselves, side by side, no names */
-  .srow.balls .seg { gap: 4px; }
-  .srow.balls button { flex: none; width: 46px; min-height: 40px; padding: 0; border: 1px solid transparent; background: transparent; cursor: pointer; }
-  .srow.balls button[aria-pressed="true"] { border-color: var(--gold); background: rgba(255, 194, 61, 0.1); }
-  .srow.balls svg { display: block; width: 32px; height: 32px; margin: 0 auto; }
-  .srow.balls path { fill: none; stroke: #fbfff0; stroke-width: 2.4; stroke-linecap: round; }
   .pickval { display: flex; align-items: center; }
   .pickval b { min-width: 96px; text-align: center; color: var(--gold); font-weight: 600; letter-spacing: 0.06em; }
   .pickval button { width: 36px; height: 40px; border: 0; background: transparent; color: var(--cyan); font: 600 24px var(--ui); line-height: 1; padding: 0; }
@@ -819,11 +813,10 @@
           <button data-gfx="max" aria-pressed="false">Max</button>
         </div>
       </div>
-      <div class="srow balls"><span>Ball</span>
+      <div class="srow choice"><span>Ball</span>
         <div class="seg">
-          <button data-ball-look="real" aria-pressed="false" aria-label="Yellow tennis ball"><svg viewBox="0 0 40 40" aria-hidden="true"><defs><radialGradient id="ballY" cx="0.36" cy="0.3" r="0.8"><stop offset="0" stop-color="#eef25e"/><stop offset="0.55" stop-color="#cdd631"/><stop offset="1" stop-color="#7d8a14"/></radialGradient></defs><circle cx="20" cy="20" r="15" fill="url(#ballY)"/><path d="M10.5 8.4Q19 20 10.5 31.6M29.5 8.4Q21 20 29.5 31.6"/></svg></button>
-          <button data-ball-look="red" aria-pressed="false" aria-label="Red tennis ball"><svg viewBox="0 0 40 40" aria-hidden="true"><defs><radialGradient id="ballR" cx="0.36" cy="0.3" r="0.8"><stop offset="0" stop-color="#ff6a50"/><stop offset="0.55" stop-color="#ea2f22"/><stop offset="1" stop-color="#8a1010"/></radialGradient></defs><circle cx="20" cy="20" r="15" fill="url(#ballR)"/><path d="M10.5 8.4Q19 20 10.5 31.6M29.5 8.4Q21 20 29.5 31.6"/></svg></button>
-          <button data-ball-look="neon" aria-pressed="true" aria-label="Cyberpunk ball, glowing"><svg viewBox="0 0 40 40" aria-hidden="true"><defs><radialGradient id="ballN"><stop offset="0.45" stop-color="#c6ff2e" stop-opacity="0.75"/><stop offset="1" stop-color="#c6ff2e" stop-opacity="0"/></radialGradient></defs><circle cx="20" cy="20" r="20" fill="url(#ballN)"/><circle cx="20" cy="20" r="11.5" fill="#efff6a"/></svg></button>
+          <button data-ball-look="real" aria-pressed="false">Real</button>
+          <button data-ball-look="neon" aria-pressed="true">Cyberpunk</button>
         </div>
       </div>
       <div class="seg toggles list">

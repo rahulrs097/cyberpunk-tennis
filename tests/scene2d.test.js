@@ -123,15 +123,14 @@ test('the ball is drawn at any size, spin and speed, in both looks', () => {
   assert.ok(calls[true] > calls[false], 'only the Cyberpunk ball has a halo');
 });
 
-for (const look of ['real', 'red']) test(`the ball draws in a match with the ${look} look too, and its seam rolls`, () => {
+test('the ball draws in a match with the real look too, and its seam rolls', () => {
   const c = flatCourt();
-  c.CT.setBall(c.r, look);
+  c.CT.setBall(c.r, 'real');
   c.look(2, 'chase'); c.play(8, 0);
   const roll = c.r.roll;
   c.play(3, 0);
   assert.notEqual(c.r.roll, roll);
   assert.equal(c.CT.R2D.BALL_LOOK.neon, false);
-  assert.equal(c.CT.R2D.BALL_LOOK.red, look === 'red');
   assert.deepEqual(c.made.flatMap((s) => s.bad).slice(0, 5), []);
 });
 
