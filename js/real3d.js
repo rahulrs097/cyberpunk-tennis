@@ -8,20 +8,35 @@
 // night sky and the city's glow to their own material, nothing else in the
 // scene pays for it. They shine as they did on the baked ground
 // (tools/rooftop-bake/scene.py: narrow cones straight down, the pink and
-// cyan ones dimmer), so what stands in a dark bay is dark too;
+// cyan ones dimmer), so what stands in a dark bay is dark too. By day
+// (Concrete 3D) the lamps are off and a low sun lights it all instead (DAY);
 // 2) LampShadows draws each player's outline as the two strongest lamps throw
-// it on the ground into one small picture, laid on the court.
+// it (by day, the sun) on the ground into one small picture, laid on the court.
 // Nothing here feeds back into the game.
 import * as THREE from 'three';
-import { LOOK, SUN_DIR } from './day3d.js';
 
 export const LAMP_H = 7.37;     // the lamp heads' height (m)
 const LAMP_I = 190;             // how bright an amber lamp is
-const FLOOD = LOOK ? [0, 0, 0] : [1.2, 1.14, 1.06];   // the floodlight, from straight above (off by day: js/day3d.js)
+const FLOOD = [1.2, 1.14, 1.06];   // the floodlight, from straight above
 export const CONE = [0.46, 0.89];  // a lamp's light: none this far off straight down (cosine), all of it from here in
 const AMBIENT = 1.15;           // what else lights the ground, against the lamps: no shadow is black
-const DRY_LAMPS = 0.2;          // how much of the lamps' light is taken off in the dry (Concrete 3D)
 const NL = 6;
+
+// Late afternoon, for Concrete 3D. el, az: where the sun stands, in degrees
+// (az 0 = straight down the court from the near end, 90 = to the right), as
+// in tools/rooftop-bake/day.py and skyline_day.py. sun: its light on what
+// faces it; sky, deck: what comes from above and up from the ground.
+const DAY = { el: 17, az: -62, sun: [6.2, 4.2, 2.5], sky: [0.72, 0.74, 0.86], deck: [0.5, 0.4, 0.32] };
+// towards the sun (three.js's axes)
+export const SUN = (() => {
+  const [el, az] = [DAY.el, DAY.az].map(THREE.MathUtils.degToRad);
+  return new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
+})();
+const vec3 = (v) => `vec3(${v.map((x) => x.toFixed(4)).join(', ')})`;
+// for shaders: the sun's direction and light, the sky's and the deck's
+export const SUN_GLSL = `
+const vec3 SUN = ${vec3(SUN.toArray())}, SUN_C = ${vec3(DAY.sun)}, DAY_SKY = ${vec3(DAY.sky)}, DAY_DECK = ${vec3(DAY.deck)};
+`;
 
 // one set for every lit material: the lamps where the camera sees them
 const U = {
@@ -30,10 +45,9 @@ const U = {
   rUp: { value: new THREE.Vector3(0, 1, 0) },
   rCity: { value: new THREE.Vector3(0, 0, -1) },
   rFlash: { value: 0 },
-  rDry: { value: 0 },    // 1: the court is dry (Concrete 3D)
+  rDay: { value: 0 },    // 1: by day
+  rSunV: { value: new THREE.Vector3(0, 1, 0) },   // towards the sun, as the camera sees it
   rPx: { value: 600 },   // how many pixels a metre covers, a metre away
-  rSunV: { value: new THREE.Vector3(0, 1, 0) },   // towards the sun, in the view's axes (by day)
-  rSunC: { value: new THREE.Color(...(LOOK ? LOOK.sun : [0, 0, 0])) },
 };
 let lampsAt = [], power = [];
 
@@ -44,29 +58,26 @@ const coneAt = (c) => { const t = Math.min(1, Math.max(0, (c - CONE[0]) / (CONE[
 // lamps: render.js LAMPS, [x, y, colour]; V turns game metres into three's
 export function setLamps(lamps, V) {
   lampsAt = lamps.map(([x, y]) => V(x * 0.75, y, LAMP_H));
-  power = lamps.map(([, , c]) => (LOOK ? 0 : LAMP_I * lampPower(c)));
+  power = lamps.map(([, , c]) => LAMP_I * lampPower(c));
   lamps.forEach(([, , c], i) => {
     // (amber as baked; the pink and cyan paled, as their pools on the ground are)
     const k = new THREE.Color(c);
-    U.rLampC.value[i].copy(/ffb04a/i.test(c) ? k.lerp(new THREE.Color(1, 0.94, 0.85), 0.45) : k.lerp(new THREE.Color(1, 1, 1), 0.5)).multiplyScalar(LOOK ? 0 : LAMP_I * lampPower(c));
+    U.rLampC.value[i].copy(/ffb04a/i.test(c) ? k.lerp(new THREE.Color(1, 0.94, 0.85), 0.45) : k.lerp(new THREE.Color(1, 1, 1), 0.5)).multiplyScalar(LAMP_I * lampPower(c));
   });
 }
 // The light on something small at `at` (the ball): from which way and how
 // much, into dir and col, the floodlight last. All of it together is the same
 // wherever it flies (above the lamps too), or it would be lost in the dark.
+// By day it is the sun and the sky.
 export const NLIGHT = NL + 1;
-export function lightAt(at, dir, col) {
-  let sum = 0;
-  if (LOOK) {   // by day: the sun, and the sky from above
-    for (let i = 0; i < NLIGHT; i++) {
-      if (i === 0) dir[i].copy(SUN_DIR), col[i].setRGB(...LOOK.sun);
-      else if (i === 1) dir[i].set(0, 1, 0), col[i].setRGB(...LOOK.sky).multiplyScalar(2.2);
-      else col[i].setRGB(0, 0, 0);
-      sum += (col[i].r + col[i].g + col[i].b) / 3;
-    }
-    for (const c of col) c.multiplyScalar(BALL_DAY / sum);
+export function lightAt(at, dir, col, day) {
+  if (day) {
+    dir[0].copy(SUN); col[0].setRGB(...DAY.sun).multiplyScalar(BALL_SUN);
+    dir[1].set(0, 1, 0); col[1].setRGB(...DAY.sky).multiplyScalar(BALL_SUN * 3);
+    for (let i = 2; i < NLIGHT; i++) col[i].setRGB(0, 0, 0);
     return;
   }
+  let sum = 0;
   for (let i = 0; i < NLIGHT; i++) {
     const d = dir[i], c = col[i];
     if (i < NL) {
@@ -79,17 +90,17 @@ export function lightAt(at, dir, col) {
   }
   for (const c of col) c.multiplyScalar(BALL / sum);
 }
-const BALL = 0.94, BALL_DAY = 1.25;
+const BALL = 0.94, BALL_SUN = 0.26;
 
 // once a frame, before drawing; flash: how bright the lightning is (0..1)
-// height: the picture's, in pixels; wet: is it the rain theme
-export function lightFrame(cam, flash, height, wet) {
-  U.rDry.value = wet ? 0 : 1;
+// height: the picture's, in pixels
+export function lightFrame(cam, flash, height, day) {
+  U.rDay.value = day ? 1 : 0;
   cam.updateMatrixWorld();
   U.rPx.value = cam.projectionMatrix.elements[5] * height / 2;
   lampsAt.forEach((p, i) => U.rLamp.value[i].copy(p).applyMatrix4(cam.matrixWorldInverse));
   U.rUp.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
-  if (SUN_DIR) U.rSunV.value.copy(SUN_DIR).transformDirection(cam.matrixWorldInverse);
+  U.rSunV.value.copy(SUN).transformDirection(cam.matrixWorldInverse);
   U.rFlash.value = flash;
   U.rCity.value.set(0, 0, -1).transformDirection(cam.matrixWorldInverse);
   for (const b of bodies) if (b.root.parent) b.frame(cam); else bodies.delete(b);   // (that model is gone)
@@ -141,10 +152,8 @@ float rOpen(vec3 at, vec3 l) {
 };
 
 const LAMPS = `
-uniform vec3 rLamp[${NL}]; uniform vec3 rLampC[${NL}]; uniform vec3 rUp; uniform float rDry; uniform vec3 rSunV, rSunC;
-// dry, the pale ground throws light back up (rNight), and the lamps are
-// turned down to match, so nothing is as dark or as bright
-#define LAMP_K (1.0 - ${DRY_LAMPS} * rDry)
+uniform vec3 rLamp[${NL}]; uniform vec3 rLampC[${NL}]; uniform vec3 rUp, rSunV; uniform float rDay;
+${SUN_GLSL}
 // where a point the camera sees is on the roof
 vec3 rWorld(vec3 at) { return at * mat3(viewMatrix) + cameraPosition; }
 // the lamps shine down in a cone, the floodlight only on the court (0..1)
@@ -154,18 +163,18 @@ const vec3 rFlood = vec3(${FLOOD.join(', ')});
 `;
 const HEAD = `
 uniform vec3 rCity; uniform float rFlash; uniform vec3 rRim;
+// how strongly it all is mirrored: more than life at night, when there is little of it
+#define SHEEN (rDay > 0.5 ? 0.7 : 1.9)
 // the night round the rooftop, blurred by r: dark sky, the city's glow
 // along the horizon (most of it from where the city is), and the ground
 // below, dark but for the lit court (court: 0..1). k: how much of it all
 // gets here; lightning gets everywhere
-vec3 rNight(vec3 d, float r, float court, float k) {
-  float y = dot(d, rUp);${LOOK ? `
-  // by day: the sky above, the sunlit deck below, a brighter haze round the sun
-  vec3 dc = mix(vec3(${LOOK.deck.join(', ')}), vec3(${LOOK.sky.join(', ')}), smoothstep(-0.3 - r, 0.3 + r, y));
-  dc += rSunC * 0.05 * pow(max(dot(d, rSunV), 0.0), 1.0 + 6.0 * (1.0 - r));
-  return dc * mix(1.0, k, 0.5);` : ''}
-  vec3 deck = mix(vec3(0.02, 0.017, 0.016), vec3(0.07, 0.058, 0.055), rDry), lit = vec3(0.14, 0.145, 0.19) * (1.0 + 0.45 * rDry);
-  vec3 c = mix(mix(deck, lit, court), vec3(0.03, 0.032, 0.07) * (1.0 + 0.6 * rDry), smoothstep(-0.25 - r, 0.25 + r, y));
+// by day: the sky, brighter round the sun, and the sunlit deck below
+vec3 rAround(vec3 d, float r, float court, float k) {
+  float y = dot(d, rUp);
+  if (rDay > 0.5) return (mix(DAY_DECK, DAY_SKY, smoothstep(-0.3 - r, 0.3 + r, y))
+    + SUN_C * 0.05 * pow(max(dot(d, rSunV), 0.0), 1.0 + 6.0 * (1.0 - r))) * mix(1.0, k, 0.5);
+  vec3 c = mix(mix(vec3(0.02, 0.017, 0.016), vec3(0.14, 0.145, 0.19), court), vec3(0.03, 0.032, 0.07), smoothstep(-0.25 - r, 0.25 + r, y));
   float w = 0.09 + 0.5 * r;
   c += vec3(0.22, 0.15, 0.32) * exp(-y * y / (w * w)) * (0.16 / w) * (0.55 + 0.45 * dot(d, rCity));
   return c * k + rFlash * vec3(0.75, 0.8, 1.1) * smoothstep(-0.4, 1.0, y);
@@ -194,24 +203,22 @@ const LIGHT = `
 #include <lights_fragment_begin>
 vec3 w = rWorld(geometryPosition);
 float court = rCourt(w), night = SKY(w);
-for (int i = 0; i < ${NL}; i++) {
+directLight.visible = true;
+if (rDay < 0.5) for (int i = 0; i < ${NL}; i++) {
   vec3 l = rLamp[i] - geometryPosition;
   float d2 = dot(l, l);
   directLight.direction = l / sqrt(d2);
-  directLight.color = rLampC[i] * (GAIN * LAMP_K) / (d2 + 4.0) * rCone(directLight.direction) * OPEN(geometryPosition, directLight.direction);
-  directLight.visible = true;
+  directLight.color = rLampC[i] * GAIN / (d2 + 4.0) * rCone(directLight.direction) * OPEN(geometryPosition, directLight.direction);
   RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
 }
-directLight.direction = rUp;
-directLight.color = rFlood * (GAIN * LAMP_K) * court * OPEN(geometryPosition, rUp);
+// the floodlight, or the sun
+directLight.direction = rDay > 0.5 ? rSunV : rUp;
+directLight.color = (rDay > 0.5 ? SUN_C : rFlood * GAIN * court) * OPEN(geometryPosition, directLight.direction);
 RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
-${LOOK ? `directLight.direction = rSunV;
-directLight.color = rSunC * OPEN(geometryPosition, rSunV);
-RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);` : ''}
 {
-  reflectedLight.indirectDiffuse += rNight(geometryNormal, 0.9, court, night) * 1.1 * material.diffuseColor;
+  reflectedLight.indirectDiffuse += rAround(geometryNormal, 0.9, court, night) * 1.1 * material.diffuseColor;
   vec3 sp = EnvironmentBRDF(geometryNormal, geometryViewDir, material.specularColor, material.specularF90, material.roughness);
-  reflectedLight.indirectSpecular += rNight(reflect(-geometryViewDir, geometryNormal), material.roughness, court, night) * 1.9 * sp;
+  reflectedLight.indirectSpecular += rAround(reflect(-geometryViewDir, geometryNormal), material.roughness, court, night) * SHEEN * sp;
 }
 `;
 // The light models' cheaper way (Smooth and Balanced): the lamps are summed
@@ -222,23 +229,20 @@ const SOFT_V = `
 {
   vec3 n = normalize(vNormal);
   vLit = vSum = vFrom = vec3(0.0);
-  for (int i = 0; i < ${NL}; i++) {
+  if (rDay < 0.5) for (int i = 0; i < ${NL}; i++) {
     vec3 l = rLamp[i] - mvPosition.xyz;
     float d2 = dot(l, l);
     l /= sqrt(d2);
-    vec3 c = rLampC[i] * (GAIN * LAMP_K) / (d2 + 4.0) * rCone(l) * OPEN(mvPosition.xyz, l);
+    vec3 c = rLampC[i] * GAIN / (d2 + 4.0) * rCone(l) * OPEN(mvPosition.xyz, l);
     vLit += c * max(dot(n, l), 0.0);
     vSum += c;
     vFrom += l * (c.r + c.g + c.b);
   }
-  vec3 f = rFlood * (GAIN * LAMP_K) * rCourt(rWorld(mvPosition.xyz)) * OPEN(mvPosition.xyz, rUp);
-  vLit += f * max(dot(n, rUp), 0.0);
+  vec3 l = rDay > 0.5 ? rSunV : rUp;   // the sun, or the floodlight
+  vec3 f = (rDay > 0.5 ? SUN_C : rFlood * GAIN * rCourt(rWorld(mvPosition.xyz))) * OPEN(mvPosition.xyz, l);
+  vLit += f * max(dot(n, l), 0.0);
   vSum += f;
-  vFrom += rUp * (f.r + f.g + f.b);${LOOK ? `
-  vec3 sc = rSunC * OPEN(mvPosition.xyz, rSunV);
-  vLit += sc * max(dot(n, rSunV), 0.0);
-  vSum += sc;
-  vFrom += rSunV * (sc.r + sc.g + sc.b);` : ''}
+  vFrom += l * (f.r + f.g + f.b);
 }`;
 const SOFT = `
 {
@@ -246,9 +250,9 @@ const SOFT = `
   float r = max(surf.x, 0.06), a2 = min(r * r * r * r + 2.0 * rTurn(normal), 1.0), nh = max(dot(normal, h), 0.0), lh = max(dot(l, h), 0.1), d = nh * nh * (a2 - 1.0) + 1.0;
   vec3 dif = diffuseColor.rgb * (1.0 - surf.y), f0 = mix(vec3(0.04), diffuseColor.rgb, surf.y);
   float nv = 1.0 - rFacing(normal, vViewPosition), nv2 = nv * nv, court = rCourt(w), night = SKY(w);
-  reflectedLight.directDiffuse += dif * (vLit * RECIPROCAL_PI + rNight(normal, 0.9, court, night) * 1.1)
+  reflectedLight.directDiffuse += dif * (vLit * RECIPROCAL_PI + rAround(normal, 0.9, court, night) * 1.1)
     + f0 * vSum * max(dot(normal, l), 0.0) * a2 / (PI * d * d * 4.0 * lh * lh * (r + 0.5))
-    + (f0 + max(vec3(1.0 - r) - f0, 0.0) * nv2 * nv2 * nv) * rNight(reflect(-v, normal), r, court, night) * 1.9 * (1.0 - 0.45 * r);
+    + (f0 + max(vec3(1.0 - r) - f0, 0.0) * nv2 * nv2 * nv) * rAround(reflect(-v, normal), r, court, night) * SHEEN * (1.0 - 0.45 * r);
 }
 `;
 // Fine grain (warts, pores) tiled over a body from three sides, by where
@@ -372,7 +376,7 @@ export function glowMat(unit, params) {
 // ground from the lamp's position, seen from straight above, into one cell of
 // a 2 x 2 picture.
 const CELL = 256, BACK = 1.4, WIDE = 3.8;
-const at4 = new THREE.Vector4(), ball = new THREE.Sphere();
+const at4 = new THREE.Vector4(), ball = new THREE.Sphere(), FAR = new THREE.Vector3();
 // how far the shape reaches from each bone that carries it (m; -1: nothing hangs on it)
 function reach({ geometry: { attributes: { position, skinIndex, skinWeight } }, skeleton: { boneInverses } }) {
   const out = boneInverses.map(() => -1), v = new THREE.Vector3();
@@ -396,6 +400,7 @@ const PATCH = (() => {   // metres across x, 0..1 along z (the shader stretches 
 export class LampShadows {
   constructor(scene) {
     this.soft = true;              // softer edges (not at Smooth and Balanced)
+    this.day = false;              // is it the sun that throws them
     this.rt = new THREE.WebGLRenderTarget(CELL * 2, CELL * 2, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
     this.rt.scissorTest = true;
     this.cam = new THREE.Camera();
@@ -482,9 +487,14 @@ export class LampShadows {
   hide(pi) { for (let j = 0; j < 2; j++) this.cells[pi * 2 + j].mesh.visible = false; }
 
   // where player pi's shadows fall this frame, feet at pos (three.js
-  // metres): from the two strongest lamps there
+  // metres): from the two strongest lamps there, or from the sun
   place(pi, pos) {
-    if (LOOK) return this.placeSun(pi, pos);
+    if (this.day) {
+      // (a lamp very far off that way)
+      this.cells[pi * 2 + 1].mesh.visible = false;
+      this.cast(this.cells[pi * 2], pos, FAR.copy(SUN).multiplyScalar(4000).add(pos), 0.66, 2.4 / SUN.y * Math.hypot(SUN.x, SUN.z), 0.013);
+      return;
+    }
     // each lamp's light on the ground at the feet. A shadow fades out as the
     // third brightest lamp catches up, so it never jumps between lamps
     const e = lampsAt.map((p, i) => {
@@ -492,60 +502,40 @@ export class LampShadows {
       const c = p.y / Math.sqrt(d2);
       return { p, e: power[i] * c * coneAt(c) / (d2 + 4) };
     }).sort((a, b) => b.e - a.e);
-    const sum = e.reduce((a, b) => a + b.e, 0) + AMBIENT * (1 + 0.5 * U.rDry.value);
+    const sum = e.reduce((a, b) => a + b.e, 0) + AMBIENT;
     for (let j = 0; j < 2; j++) {
-      const c = this.cells[pi * 2 + j], { p, e: el } = e[j];
+      const { p, e: el } = e[j];
       const fade = Math.min(1, Math.max(0, (el - e[2].e) / (0.25 * el)));
-      c.mesh.material.uniforms.k.value = Math.min(0.85, 2.1 * el / sum) * fade;
-      c.mesh.material.uniforms.soft.value = this.soft ? 1 : 0;
-      c.mesh.visible = fade > 0.01;
-      const len = BACK + Math.min(5, 1.7 + 0.5 * Math.hypot(pos.x - p.x, pos.z - p.z));
-      c.mesh.material.uniforms.len.value = len;
-      const yaw = Math.atan2(pos.x - p.x, pos.z - p.z);   // +z of the patch points away from the lamp
-      c.mesh.position.set(pos.x, 0.013 - j * 0.001, pos.z);
-      c.mesh.rotation.y = yaw;
-      // thrown from the lamp on to the ground (y = 0), then into the patch's own frame
-      const M = c.view, s = Math.sin(yaw), k = Math.cos(yaw), h = p.y;
-      // ground point g = (q - o) of world q: X = (h x - y lx) / (h - y), the same for Z
-      // patch: a = X' cos - Z' sin (across), b = X' sin + Z' cos (along), from the feet
-      const fx = pos.x, fz = pos.z;
-      M.set(
-        k * h, -(k * p.x - s * p.z) + (k * fx - s * fz), -s * h, -h * (k * fx - s * fz),
-        s * h, -(s * p.x + k * p.z) + (s * fx + k * fz), k * h, -h * (s * fx + k * fz),
-        0, 0, 0, 0,
-        0, -1, 0, h);
-      // across -WIDE/2..WIDE/2, along -BACK..len - BACK, to -1..1
-      c.proj.set(
-        2 / WIDE, 0, 0, 0,
-        0, 2 / len, 0, -1 + 2 * BACK / len,
-        0, 0, 0, 0,
-        0, 0, 0, 1);
+      this.cast(this.cells[pi * 2 + j], pos, p, Math.min(0.85, 2.1 * el / sum) * fade, Math.min(5, 1.7 + 0.5 * Math.hypot(pos.x - p.x, pos.z - p.z)), 0.013 - j * 0.001);
     }
   }
 
-  // by day: one shadow, thrown by the sun (a lamp very far off that way)
-  placeSun(pi, pos) {
-    const far = 4000, p = SUN_DIR.clone().multiplyScalar(far).add(new THREE.Vector3(pos.x, 0, pos.z));
-    const save = lampsAt, savePow = power;
-    lampsAt = [p, p, p]; power = [1, 0, 0];
-    const c = this.cells[pi * 2], other = this.cells[pi * 2 + 1];
-    other.mesh.visible = false;
-    c.mesh.material.uniforms.k.value = LOOK.el < 30 ? 0.62 : 0.7;
-    c.mesh.material.uniforms.soft.value = this.soft ? 1 : 0;
-    c.mesh.visible = true;
-    const len = BACK + Math.min(8, 2.1 / Math.tan(THREE.MathUtils.degToRad(LOOK.el)) + 0.4);
-    c.mesh.material.uniforms.len.value = len;
-    const yaw = Math.atan2(pos.x - p.x, pos.z - p.z);
-    c.mesh.position.set(pos.x, 0.013, pos.z);
+  // one shadow, k dark, thrown from a light at p, up to `far` metres past
+  // the feet at pos
+  cast(c, pos, p, k, far, up) {
+    const u = c.mesh.material.uniforms, len = BACK + far;
+    u.k.value = k;
+    u.soft.value = this.soft ? 1 : 0;
+    u.len.value = len;
+    c.mesh.visible = k > 0.005;
+    const yaw = Math.atan2(pos.x - p.x, pos.z - p.z);   // +z of the patch points away from the lamp
+    c.mesh.position.set(pos.x, up, pos.z);
     c.mesh.rotation.y = yaw;
-    const M = c.view, s = Math.sin(yaw), k = Math.cos(yaw), h = p.y, fx = pos.x, fz = pos.z;
-    M.set(
-      k * h, -(k * p.x - s * p.z) + (k * fx - s * fz), -s * h, -h * (k * fx - s * fz),
-      s * h, -(s * p.x + k * p.z) + (s * fx + k * fz), k * h, -h * (s * fx + k * fz),
+    // thrown from the lamp on to the ground (y = 0), then into the patch's own frame
+    const s = Math.sin(yaw), o = Math.cos(yaw), h = p.y, fx = pos.x, fz = pos.z;
+    // ground point g = (q - o) of world q: X = (h x - y lx) / (h - y), the same for Z
+    // patch: a = X' cos - Z' sin (across), b = X' sin + Z' cos (along), from the feet
+    c.view.set(
+      o * h, -(o * p.x - s * p.z) + (o * fx - s * fz), -s * h, -h * (o * fx - s * fz),
+      s * h, -(s * p.x + o * p.z) + (s * fx + o * fz), o * h, -h * (s * fx + o * fz),
       0, 0, 0, 0,
       0, -1, 0, h);
-    c.proj.set(2 / WIDE, 0, 0, 0, 0, 2 / len, 0, -1 + 2 * BACK / len, 0, 0, 0, 0, 0, 0, 0, 1);
-    lampsAt = save; power = savePow;
+    // across -WIDE/2..WIDE/2, along -BACK..len - BACK, to -1..1
+    c.proj.set(
+      2 / WIDE, 0, 0, 0,
+      0, 2 / len, 0, -1 + 2 * BACK / len,
+      0, 0, 0, 0,
+      0, 0, 0, 1);
   }
 
   // draw the outlines (after the models have moved, before the view)

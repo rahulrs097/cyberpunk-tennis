@@ -1,7 +1,7 @@
 # The game's rooftop parking-lot court at night, built to the same layout as js/render.js.
 # Game coordinates: x across the court, y along it (net at y=0, the player's baseline at -HL), z up.
 # Usage: python court.py SAMPLES player|aerial|ground|all
-import bpy, bmesh, math, random, sys
+import bpy, bmesh, math, os, random, sys
 from mathutils import Vector, Matrix
 sys.path.insert(0, __import__("os").path.dirname(__file__))
 from rlib import setup_cycles, cam, render
@@ -118,6 +118,9 @@ base = mix(N, L, base, (0.004, 0.004, 0.005, 1), math_(N, L, 'MULTIPLY', jm, 0.8
 smear = node(N, L, "ShaderNodeMapRange", {"Value": node(N, L, "ShaderNodeTexNoise", {"Vector": tc, "Scale": 0.9, "Detail": 3.0}).outputs["Fac"],
              "From Min": 0.58, "From Max": 0.75, "To Min": 0.0, "To Max": 0.35}).outputs[0]
 base = mix(N, L, base, (0.006, 0.006, 0.007, 1), smear)
+# (by day, dry concrete: paler and warmer; day.py)
+DAY = bool(os.environ.get("DAY"))
+if DAY: base = node(N, L, "ShaderNodeMix", {"A": base, "B": (2.6, 2.4, 2.0, 1), "Factor": 1.0}, data_type='RGBA', blend_type='MULTIPLY').outputs[2]
 L.new(base, p.inputs["Base Color"])
 ASPHALT_BASE = base
 L.new(node(N, L, "ShaderNodeMapRange", {"Value": wet, "To Min": 0.5, "To Max": 0.05}).outputs[0], p.inputs["Roughness"])
@@ -130,7 +133,7 @@ conc, N, L, p = M("Concrete")
 tc = N.new("ShaderNodeTexCoord").outputs["Object"]
 cn = node(N, L, "ShaderNodeTexNoise", {"Vector": tc, "Scale": 3.0, "Detail": 12.0}).outputs["Fac"]
 streak = node(N, L, "ShaderNodeTexNoise", {"Vector": node(N, L, "ShaderNodeMapping", {"Vector": tc, "Scale": (2.0, 2.0, 0.08)}).outputs[0], "Scale": 4.0}).outputs["Fac"]
-L.new(mix(N, L, srgb("#3a3a42"), srgb("#1e1e24"), math_(N, L, 'MULTIPLY', cn, streak)), p.inputs["Base Color"])
+L.new(mix(N, L, srgb("#6a655f" if DAY else "#3a3a42"), srgb("#3b3835" if DAY else "#1e1e24"), math_(N, L, 'MULTIPLY', cn, streak)), p.inputs["Base Color"])
 p.inputs["Roughness"].default_value = 0.85
 L.new(node(N, L, "ShaderNodeBump", {"Height": cn, "Strength": 0.25}).outputs["Normal"], p.inputs["Normal"])
 
@@ -179,10 +182,12 @@ by = math_(N, L, 'ABSOLUTE', xyz.outputs["Y"])
 foot = node(N, L, "ShaderNodeMapRange", {"Value": by, "From Min": HL - 3.0, "From Max": HL - 0.2, "To Min": 0.0, "To Max": 0.18}).outputs[0]
 cover = node(N, L, "ShaderNodeMapRange", {"Value": math_(N, L, 'SUBTRACT', wear, foot), "From Min": 0.34, "From Max": 0.5, "To Min": 0.0, "To Max": 1.0}).outputs[0]
 fleck = node(N, L, "ShaderNodeTexNoise", {"Vector": tc, "Scale": 60.0, "Detail": 2.0}).outputs["Fac"]
-blue = mix(N, L, srgb("#1a2e4a"), srgb("#213a5e"), fleck)
+# (by day, day.py: a deeper blue and less worn, so that warm sunlight
+# doesn't turn it brown and the ball stands out)
+blue = mix(N, L, srgb("#081f4a" if DAY else "#1a2e4a"), srgb("#0b2858" if DAY else "#213a5e"), fleck)
 painted = node(N, L, "ShaderNodeMix", {"A": under, "B": blue, "Factor": 0.62}, data_type='RGBA', blend_type='MULTIPLY').outputs[2]
 painted = mix(N, L, under, mix(N, L, blue, painted, 0.5), 1.0)
-L.new(mix(N, L, under, painted, math_(N, L, 'MULTIPLY', cover, float(os.environ.get("PAINT", "0.7")))), p.inputs["Base Color"])
+L.new(mix(N, L, under, painted, math_(N, L, 'MULTIPLY', cover, float(os.environ.get("PAINT", "0.95" if DAY else "0.7")))), p.inputs["Base Color"])
 box("CourtPaint", (-DW, -HL, 0.003), (DW, HL, 0.0035), paint)
 line_m, N, L, p = M("CourtLine")
 p.inputs["Base Color"].default_value = (0.85, 0.95, 1.0, 1); p.inputs["Roughness"].default_value = 0.3

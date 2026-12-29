@@ -1956,7 +1956,7 @@
       drawLoading(out, r, now);
     }
     else if (loading3d(r)) {
-      // the 3D theme is still loading: a plain night sky, not the flat theme
+      // the 3D theme is still loading: a plain sky, not the flat theme
       // or the 3D view's stand-in scenery (render3d.js `complete`); the 3D
       // view draws out of sight meanwhile once it can, to build its shaders
       if (r.three && r.three.ready) r.three.draw(r, g, human, now);
@@ -1989,21 +1989,23 @@
     return !!r.want3d && !r.threeFailed && !r.late && !(r.three && r.three.ready && r.three.loaded() && !r.calib);
   }
 
-  // what shows while the 3D theme loads: the night sky's colours and a thin
+  // what shows while the 3D theme loads: its sky's colours (Concrete 3D is
+  // played by day, Rain 3D at night) and a thin
   // bar along the horizon that fills as the files come in
   function drawLoading(ctx, r, now) {
     const W = r.W, H = r.H, hz = H * 0.62;
     const sky = ctx.createLinearGradient(0, 0, 0, H);
-    sky.addColorStop(0, '#02030a'); sky.addColorStop(0.5, '#0a0d26'); sky.addColorStop(0.62, '#2b1645'); sky.addColorStop(1, '#07070b');
+    const cols = r.wet ? ['#02030a', '#0a0d26', '#2b1645', '#07070b'] : ['#1d3f6b', '#4f7596', '#a08468', '#2b2724'];
+    [0, 0.5, 0.62, 1].forEach((at, i) => sky.addColorStop(at, cols[i]));
     ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
     const p = r.three && r.three.ready ? r.three.progress() : 0;
     const bw = Math.min(220, W * 0.5), x = (W - bw) / 2;
-    ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(x, hz, bw, 2);
+    ctx.fillStyle = r.wet ? 'rgba(255,255,255,0.12)' : 'rgba(20,24,40,0.45)'; ctx.fillRect(x, hz, bw, 2);
     // (creeps on a little while a file is on its way, so it never looks stuck)
     const shown = r.loadShown = Math.max(r.loadShown || 0, Math.min(p + 0.15, (r.loadShown || 0) + 0.002), p);
     ctx.fillStyle = '#7ef9ff'; ctx.fillRect(x, hz, bw * Math.min(1, shown), 2);
     ctx.font = '600 11px Tektur, sans-serif'; ctx.textAlign = 'center';
-    ctx.fillStyle = `rgba(200,220,255,${0.45 + 0.2 * Math.sin(now / 300)})`;
+    ctx.fillStyle = r.wet ? `rgba(200,220,255,${0.45 + 0.2 * Math.sin(now / 300)})` : `rgba(255,255,255,${0.8 + 0.2 * Math.sin(now / 300)})`;
     ctx.fillText(r.calib && p >= 1 ? 'TUNING THE GRAPHICS' : 'LOADING THE ROOFTOP', W / 2, hz - 10);
   }
 

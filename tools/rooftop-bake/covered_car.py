@@ -2,7 +2,7 @@
 covered car (CC0).
 
   python3 covered_car.py <dir with covered_car_1k.gltf from Poly Haven>
-  python3 covered_car.py --props    # only step 2
+  python3 covered_car.py --props [FOLDER]   # only step 2 (on FOLDER/props.glb)
 
 1. models/rooftop/car.glb + car.jpg + car_nor.jpg: the car's five meshes
    merged into one (positions, normals, uvs), its colour with the ambient
@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image
 
 SRC = sys.argv[1]
-OUT = os.path.join(os.path.dirname(__file__), '..', '..', 'models', 'rooftop')
+OUT = sys.argv[2] if SRC == '--props' and len(sys.argv) > 2 else os.path.join(os.path.dirname(__file__), '..', '..', 'models', 'rooftop')
 
 def read_glb(path):
     b = open(path, 'rb').read()
@@ -126,7 +126,7 @@ new, views, accs = b'', [], []
 for n, a in [*arrays.items(), ('indices', np.searchsorted(used, keep).astype('<u2').ravel())]:
     old = j['accessors'][pr['indices'] if n == 'indices' else pr['attributes'][n]]
     views.append({**j['bufferViews'][old['bufferView']], 'byteOffset': len(new), 'byteLength': a.nbytes})
-    accs.append({**old, 'bufferView': len(views) - 1, 'byteOffset': 0, 'count': len(a), **({'min': a.min(0).tolist(), 'max': a.max(0).tolist()} if n == 'POSITION' else {})})
+    accs.append({**old, **({'componentType': 5123} if n == 'indices' else {}), 'bufferView': len(views) - 1, 'byteOffset': 0, 'count': len(a), **({'min': a.min(0).tolist(), 'max': a.max(0).tolist()} if n == 'POSITION' else {})})
     new += a.tobytes() + b'\0' * (-a.nbytes % 4)
 pr['attributes'], pr['indices'] = {n: i for i, n in enumerate(arrays)}, len(arrays)
 j['bufferViews'], j['accessors'], j['buffers'] = views, accs, [{'byteLength': len(new)}]

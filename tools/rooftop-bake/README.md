@@ -1,7 +1,7 @@
-# Rooftop bake (3D graphics level)
+# Rooftop bake (the 3D themes)
 
-Makes `models/rooftop/`, the scenery the 3D graphics level (js/render3d.js)
-draws, in the style of three.js's "Littlest Tokyo" example: low-poly shapes
+Makes `models/rooftop/` (at night, for Rain 3D) and `models/day/` (late
+afternoon, for Concrete 3D), the scenery js/render3d.js draws, in the style of three.js's "Littlest Tokyo" example: low-poly shapes
 with all their light baked into textures in Blender, so the phone draws them
 with no live lights.
 
@@ -21,6 +21,11 @@ with no live lights.
 Glossy light is left out (roughness 1 everywhere): a bake is seen from every
 angle, so only diffuse light holds up.
 
+- `day.py`, run by `bake.py` when `DAY=1` is set, turns it into a late
+  afternoon: a low sun instead of the lamps, no lamp posts, string lights or
+  oil stains. (`scene.py` also makes the concrete paler and the court a
+  deeper blue, so that the ball stands out.)
+
 ## Run
 
 Needs Blender's Python module (`pip install bpy`, Python 3.11).
@@ -28,6 +33,7 @@ Needs Blender's Python module (`pip install bpy`, Python 3.11).
 ```
 python bake.py OUT GROUND_WIDTH_PX PROPS_ATLAS_PX SAMPLES
 python bake.py out 4096 4096 64   # what models/rooftop uses (about 40 min on 4 cores)
+DAY=1 EXPOSE=9 python bake.py out 4096 4096 32   # what models/day uses
 ```
 
 Then convert the two PNGs to JPEG (quality ~85) and copy them with
@@ -44,9 +50,29 @@ Also save half-size copies of the two pictures as `ground_2k.jpg` and
 `props_2k.jpg` (quality ~88). The Smooth and Balanced graphics levels load
 those: a quarter of the GPU memory.
 
-## skyline_city.png (the 3D themes' skyline)
+For `models/day`, don't run `decimate.py`: copy `props.glb` there and run
+`python3 covered_car.py --props ../../models/day` (see car.glb below), which
+leaves about 6k triangles.
 
-`models/rooftop/skyline_city.png` is cut from the **Shanghai Bund** HDRI on Poly Haven (https://polyhaven.com/a/shanghai_bund), licensed CC0, using its tonemapped 8K JPG. To remake it, run `skyline_city.py` from the folder that holds `shanghai_bund.jpg`. It is a 360° strip covering latitude -4..14° at 4096 x 205; render3d.js's `loadSkyline` wraps it on a far band round the court, so if LAT0/LAT1 change, change them there too. (An earlier Blender-rendered skyline, `skyline.py`, was removed in Dec 2026; it is in git history.)
+## skyline.jpg (Concrete 3D's city)
+
+`models/day/skyline.jpg` is the view all round the roof by day, -20..14° at
+4096 x 387. Above the horizon it is cut from the **Shanghai Riverside** HDRI
+on Poly Haven (https://polyhaven.com/a/shanghai_riverside), licensed CC0,
+from its tonemapped 8K JPG; below it, `skyline_day.py` builds and renders the
+streets and roofs in the same sunlight:
+
+```
+python skyline_day.py shanghai_riverside.jpg ../../models/day/skyline.jpg
+```
+
+The sun's place (`SUN_EL`, `SUN_AZ`) is the same in `day.py`,
+`skyline_day.py` and js/real3d.js (`DAY`), and LAT0/LAT1 in `skyline_day.py`
+match `DAY_BAND` in js/render3d.js. A test checks both.
+
+## skyline_city.png (Rain 3D's skyline)
+
+`models/rooftop/skyline_city.png` is cut from the **Shanghai Bund** HDRI on Poly Haven (https://polyhaven.com/a/shanghai_bund), licensed CC0, using its tonemapped 8K JPG. To remake it, run `skyline_city.py` from the folder that holds `shanghai_bund.jpg`. It is a 360° strip covering latitude -4..14° at 4096 x 205; render3d.js's `buildCity` wraps it on a far band round the court, so if LAT0/LAT1 change, change `NIGHT_BAND` there too. (An earlier Blender-rendered skyline, `skyline.py`, was removed in Dec 2026; it is in git history.)
 
 ## car.glb (the covered cars)
 
@@ -57,4 +83,4 @@ python3 covered_car.py <folder with covered_car_1k.gltf>   # car.glb, car.jpg (c
 npm i meshoptimizer@0.21.0 && node car_lod.mjs 2000 160    # 12.6k -> ~4.1k triangles (cover, each wheel)
 ```
 
-`loadCars` in js/render3d.js draws them as one instanced mesh, lit in its shader by the six lamps (the roof has no live lights).
+`loadCars` in js/render3d.js draws them as one instanced mesh, lit in its shader by the six lamps or the sun (the roof has no live lights).

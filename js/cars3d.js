@@ -14,7 +14,7 @@ const KINDS = ['sedan', 'hatch', 'suv', 'coupe', 'city', 'van', 'pickup'];
 const PAINTS = ['#6f767e', '#15191d', '#3f474f', '#66101a', '#12274c', '#7d8389', '#0c302d', '#2c1b40', '#583a16', '#1f242a'];
 const OWN = { coupe: ['#7a0f16', '#0d3f86', '#8a4a0c', '#15191d'], city: ['#5e2f10', '#1d5a57', '#7d8389', '#66101a'], van: ['#525a63', '#12274c', '#3f474f'] };
 
-const U = { sky: { value: null }, skyOn: { value: 0 }, wet: { value: 0 }, beads: { value: null } };
+const U = { sky: { value: null }, skyOn: { value: 0 }, skyBand: { value: new THREE.Vector3(-4, 18, 2.4) }, wet: { value: 0 }, beads: { value: null } };
 
 // rain standing on the paint: beads of many sizes as a picture of slopes
 function beadPicture(hash) {
@@ -58,7 +58,7 @@ function carMat(map, mat, light) {
     lit(s);
     Object.assign(s.uniforms, { carMat: { value: mat } }, U);
     s.vertexShader = 'attribute vec2 beside;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position; vAtN = normal; vBeside = beside;');
-    s.fragmentShader = `uniform sampler2D carMat, sky, beads; uniform float skyOn, wet;
+    s.fragmentShader = `uniform sampler2D carMat, sky, beads; uniform float skyOn, wet; uniform vec3 skyBand;
       vec4 cm; float paint;
       ` + s.fragmentShader
       .replace('#include <color_fragment>', `cm = texture2D(carMat, vMapUv);
@@ -78,24 +78,27 @@ function carMat(map, mat, light) {
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * cm.b * 2.6;')
       .replace('#include <opaque_fragment>', `{
         // the clear coat (and the glass): a sharp mirror over the paint. It
-        // shows the lamp heads, the city round the roof and the dark ground
+        // shows the lamp heads (or the sun), the city round the roof and the ground
         float gloss = max(paint, 1.0 - smoothstep(0.05, 0.35, cm.g));
         vec3 v = normalize(vViewPosition), r = reflect(-v, normal);
         float f = 0.045 + 0.955 * pow(1.0 - rFacing(dry, vViewPosition), 5.0);
         float turn = 4.0 * rTurn(normal), k1 = 1.0 / (1.0 + 1400.0 * turn), k2 = 1.0 / (1.0 + 90.0 * turn);   // (highlights spread, and dimmed to match)
         vec3 rw = inverseTransformDirection(r, viewMatrix);
-        vec3 env = rNight(r, 0.02, 0.0, 1.4);
+        vec3 env = rAround(r, 0.02, 0.0, 1.4);
         if (skyOn > 0.5) {
-          vec2 su = vec2(atan(rw.x, -rw.z) / 6.2831853 + 0.5, (degrees(asin(clamp(rw.y, -1.0, 1.0))) + 4.0) / 18.0);
-          if (su.y > 0.0 && su.y < 1.0) { vec4 c = textureLod(sky, su, 2.5); env = mix(env, c.rgb * 2.4, c.a); }
+          vec2 su = vec2(atan(rw.x, -rw.z) / 6.2831853 + 0.5, (degrees(asin(clamp(rw.y, -1.0, 1.0))) - skyBand.x) / skyBand.y);
+          if (su.y > 0.0 && su.y < 1.0) { vec4 c = textureLod(sky, su, 2.5); env = mix(env, c.rgb * skyBand.z, c.a); }
         }
         vec3 hot = vec3(0.0);
-        for (int i = 0; i < 6; i++) {
+        if (rDay > 0.5) {
+          float a = max(dot(r, rSunV), 0.0);
+          hot = SUN_C * (pow(a, 1400.0 * k1) * 34.0 * k1 + pow(a, 90.0 * k2) * 0.3 * k2);
+        } else for (int i = 0; i < 6; i++) {
           vec3 l = rLamp[i] + vViewPosition; float d2 = dot(l, l); l /= sqrt(d2);
           float a = dot(r, l);
           if (a > 0.9) hot += rLampC[i] / 190.0 * (pow(a, 1400.0 * k1) * 34.0 * k1 + pow(a, 90.0 * k2) * 0.55 * k2) * smoothstep(0.1, 0.4, dot(l, rUp));
         }
-        outgoingLight = rCap(outgoingLight + gloss * f * (env * 1.5 + hot));
+        outgoingLight = rCap(outgoingLight + gloss * f * (env * (rDay > 0.5 ? 0.8 : 1.5) + hot));
       }
       #include <opaque_fragment>`);
   };
@@ -200,7 +203,9 @@ export function buildRealCars(cars, lot, V, hash, light) {
   };
   return grp;
 }
-// once a frame: the city's picture to mirror (null until it has loaded), and how wet it is
-export function carFrame(sky, wet) {
+// once a frame: the city's picture to mirror (null until it has loaded; band:
+// the lowest degree it shows, how many it spans, and how bright it is), and how wet it is
+export function carFrame(sky, band, wet) {
   U.sky.value = sky; U.skyOn.value = sky ? 1 : 0; U.wet.value = wet;
+  if (sky) U.skyBand.value.fromArray(band);
 }
