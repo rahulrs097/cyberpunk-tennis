@@ -140,7 +140,7 @@ async function loadShapes() {
 // Behind the baseline, right under the chase camera: only low, dark ones
 const LOW = ['sedan', 'coupe', 'hatch'], DARK = ['#15191d', '#0c302d', '#2c1b40', '#1f242a'];
 // Which car stands in each bay, and its paint: never two alike close together
-function deal(cars, hash) {
+export function deal(cars, hash) {
   const out = [];
   for (const q of cars) {
     const near = out.filter((o) => Math.hypot(o.x - q.x, o.y - q.y) < 6.5);

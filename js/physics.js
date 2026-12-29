@@ -125,7 +125,8 @@
         ev = 'net';
       }
     }
-    if (p.z < PHYS.R && v.z < 0) {
+    // (past the parapet there's no deck under the ball: it drops off the roof)
+    if (p.z < PHYS.R && v.z < 0 && onDeck(p.x, p.y)) {
       p.z = PHYS.R;
       if (-v.z < PHYS.SETTLE) {
         // Too slow to leave the ground again: it rolls. Without this a dead
@@ -219,6 +220,101 @@
     return past - PHYS.R;
   }
 
+  // ---------------- the rooftop round the court ----------------
+  // The deck ends in a 1 m concrete parapet on all four sides (the drawings
+  // in render.js / scene2d.js and the 3D bake put it in the same place along
+  // the court; the 3D roof is wider). The parked cars stand on the deck. The
+  // court being drawn tells the physics where they are (setScenery), so the
+  // ball rebounds off what you see. Only the live ball hits them (hitScenery):
+  // the shot solver's flights never get that far.
+  const ROOF = { EDGE: 17.5, BACK: -21.5, X: 28, WALL: 1.0, THICK: 0.3 };
+  // how much of its speed into a thing the ball keeps (e), and along it (f)
+  const STUFF = { wall: { e: 0.72, f: 0.85 }, car: { e: 0.5, f: 0.8 } };
+  let SCENE = null;
+
+  // A box with a profile along x for its top: { x, y, len, wid, face, prof }.
+  // prof is [[u, z], ...], u metres from the end at x - face * len / 2 (a
+  // car's nose, which points at the court), z the height of the top there.
+  function shape(o, what) {
+    const hl = o.len / 2, hw = o.wid / 2;
+    return { what, x: o.x, y: o.y, face: o.face || 1, len: o.len, prof: o.prof,
+      x0: o.x - hl, x1: o.x + hl, y0: o.y - hw, y1: o.y + hw, z1: Math.max(...o.prof.map((q) => q[1])) };
+  }
+  // the height of a shape's top above x, and its slope (dz/dx)
+  function topAt(s, x) {
+    const u = (x - s.x) * s.face + s.len / 2, P = s.prof;
+    if (u <= P[0][0]) return { z: P[0][1], k: 0 };
+    for (let i = 1; i < P.length; i++) {
+      if (u <= P[i][0]) {
+        const [a, b] = [P[i - 1], P[i]], k = (b[1] - a[1]) / (b[0] - a[0] || 1);
+        return { z: a[1] + k * (u - a[0]), k: k * s.face };
+      }
+    }
+    return { z: P[P.length - 1][1], k: 0 };
+  }
+
+  // cars: [{ x, y, face, len, wid, prof }]; x: the roof's half width, to the
+  // inside of its side walls
+  function setScenery(o) {
+    const X = (o && o.x) || ROOF.X, E = ROOF.EDGE, B = ROOF.BACK, T = ROOF.THICK, W = ROOF.WALL;
+    const wall = (x0, y0, x1, y1) => shape({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, len: x1 - x0, wid: y1 - y0, prof: [[0, W]] }, 'wall');
+    SCENE = {
+      x: X,
+      things: [
+        wall(-X - T, E, X + T, E + T), wall(-X - T, B - T, X + T, B),
+        wall(-X - T, B - T, -X, E + T), wall(X, B - T, X + T, E + T),
+        ...((o && o.cars) || []).map((c) => shape(c, 'car')),
+      ],
+    };
+  }
+
+  function onDeck(x, y) {
+    const X = SCENE ? SCENE.x : ROOF.X;
+    return y >= ROOF.BACK - ROOF.THICK && y <= ROOF.EDGE + ROOF.THICK && Math.abs(x) <= X + ROOF.THICK;
+  }
+
+  // After a step of the live ball from `from` (its position before the
+  // step): did it run into a wall or a car? If so it rebounds off it, and
+  // this says what it hit and how hard ({ what, speed, x, y, z }).
+  function hitScenery(b, from) {
+    if (!SCENE) setScenery(null);
+    const p = b.pos, v = b.vel, R = PHYS.R;
+    // (all of it is well away from the court)
+    if (Math.abs(p.x) < 7.5 && p.y > -16 && p.y < 16) return null;
+    for (const s of SCENE.things) {
+      if (p.x < s.x0 - R || p.x > s.x1 + R || p.y < s.y0 - R || p.y > s.y1 + R || p.z > s.z1 + R) continue;
+      const top = topAt(s, CT.clamp(p.x, s.x0, s.x1));
+      if (p.z >= top.z + R) continue;
+      // which way it came in: down onto the top, or through a side or an end
+      const was = topAt(s, CT.clamp(from.x, s.x0, s.x1));
+      const outX = from.x < s.x0 - R * 0.5 || from.x > s.x1 + R * 0.5, outY = from.y < s.y0 - R * 0.5 || from.y > s.y1 + R * 0.5;
+      let n;
+      if (from.z >= was.z + R - 1e-6 || (!outX && !outY)) {
+        const l = Math.sqrt(1 + top.k * top.k);
+        n = { x: -top.k / l, y: 0, z: 1 / l };
+        p.z = top.z + R;
+      } else if (outY && (!outX || Math.abs(v.y) * (s.x1 - s.x0) > Math.abs(v.x) * (s.y1 - s.y0))) {
+        n = { x: 0, y: from.y < s.y ? -1 : 1, z: 0 };
+        p.y = n.y < 0 ? s.y0 - R : s.y1 + R;
+      } else {
+        n = { x: from.x < s.x ? -1 : 1, y: 0, z: 0 };
+        p.x = n.x < 0 ? s.x0 - R : s.x1 + R;
+      }
+      const vn = v.x * n.x + v.y * n.y + v.z * n.z;
+      if (vn >= 0) return null;
+      const m = STUFF[s.what];
+      const tx = v.x - vn * n.x, ty = v.y - vn * n.y, tz = v.z - vn * n.z;
+      v.x = tx * m.f - m.e * vn * n.x; v.y = ty * m.f - m.e * vn * n.y; v.z = tz * m.f - m.e * vn * n.z;
+      b.spin *= 0.3; b.side = 0;
+      return { what: s.what, speed: -vn, x: p.x, y: p.y, z: p.z };
+    }
+    return null;
+  }
+
+  CT.ROOF = ROOF;
+  CT.setScenery = setScenery;
+  CT.hitScenery = hitScenery;
+  CT.onDeck = onDeck;
   CT.COURT = COURT;
   CT.PHYS = PHYS;
   CT.netHeight = netHeight;

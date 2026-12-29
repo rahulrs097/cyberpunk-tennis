@@ -1730,7 +1730,8 @@
     const b = g.ball;
     if (!b.active) return;
     const sh = ballShadow(b.pos.z, 0.09);
-    drawShadow(ctx, r, b.pos.x, b.pos.y, sh.rad, sh.alpha);
+    // (no shadow on the deck once it's gone over the edge of the roof)
+    if (CT.onDeck(b.pos.x, b.pos.y)) drawShadow(ctx, r, b.pos.x, b.pos.y, sh.rad, sh.alpha);
     const p = proj(r, b.pos.x, b.pos.y, b.pos.z);
     if (p.behind) return;
     drawTrail(ctx, r, g);
@@ -1959,6 +1960,9 @@
     const d3 = r.want3d && r.three && r.three.ready && r.three.loaded() ? r.three : null;
     const pen = d3 || loading3d(r) ? null : flatPen(r);
     show(r, d3 ? '3d' : pen ? 'pen' : '');
+    // the ball bounces off the cars and walls of the roof in view
+    const lot = d3 ? d3 : CT.scene2d;
+    if (r.lot !== lot && lot && lot.scenery) { r.lot = lot; CT.setScenery(lot.scenery()); }
     let out = ctx;
     if (d3 && r.calib) {
       // Auto graphics is testing the finished 3D view (watchFrameRate): it

@@ -2,8 +2,16 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.18.1";
+  CT.VERSION = "1.18.2";
   CT.NEWS = [
+    {
+      "v": "1.18.2",
+      "date": "2026-12-29",
+      "notes": [
+        "The ball now bounces off parked cars and the low wall round the roof instead of passing through them.",
+        "A ball that clears the wall drops off the roof instead of bouncing on thin air."
+      ]
+    },
     {
       "v": "1.18.1",
       "date": "2026-12-29",

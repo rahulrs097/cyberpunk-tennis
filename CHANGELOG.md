@@ -23,6 +23,11 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.18.2 - 2026-12-29
+
+- The ball now bounces off parked cars and the low wall round the roof instead of passing through them.
+- A ball that clears the wall drops off the roof instead of bouncing on thin air.
+
 ## 1.18.1 - 2026-12-29
 
 - Aces are back: players no longer lunge at a serve.
