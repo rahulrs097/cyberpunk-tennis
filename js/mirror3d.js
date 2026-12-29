@@ -87,7 +87,7 @@ export class PuddleMirror {
       const w = Math.min(W, Math.ceil(b.z * gl.domElement.width)), h = Math.min(H, Math.ceil(b.w * gl.domElement.height));
       u.mirrorFit.value[i].set(w / W, h / H);
       rt.viewport.set(i * W, 0, w, h); rt.scissor.copy(rt.viewport);
-      lightFrame(this.cam, flash, h, true);   // (it moves the models' parts too)
+      lightFrame(this.cam, flash, h);   // (it moves the models' parts too)
       gl.setRenderTarget(rt);
       gl.render(scene, this.cam);
       for (const r of roots) if (r) r.visible = true;

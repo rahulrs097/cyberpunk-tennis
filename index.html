@@ -179,6 +179,9 @@
   #msg[data-tone="bad"] .big { text-shadow: 0 0 22px var(--pink); color: #ffe1f3; }
   #msg[data-tone="warn"] .big { text-shadow: 0 0 22px var(--gold); color: #fff3d6; }
   #msg .sub { margin-top: 8px; font-size: 15px; color: var(--muted); letter-spacing: 0.05em; }
+  /* Concrete 3D is played by day: the message needs a dark edge against its bright sky */
+  body.byday #msg .big { filter: drop-shadow(0 1px 2px rgba(14,18,48,0.8)); }
+  body.byday #msg .sub { color: #fff; text-shadow: 0 1px 3px rgba(14,18,48,0.95), 0 0 9px rgba(14,18,48,0.8); }
   #msg.pop { animation: pop 0.35s ease-out; }
   /* in a lesson: lower down, over the player, where the eyes are, and smaller
      so it covers less of the court */
@@ -858,7 +861,7 @@
 
       <div class="shead">About</div>
       <!-- the game's version: tools/bump.js changes it (tests/version.test.js checks it matches package.json) -->
-      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.17.3</span></small></span></button>
+      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.18.0</span></small></span></button>
       <button class="srow link" id="creditsBtn"><span>Credits<small>Motion data, sounds, art, code and fonts</small></span></button>
       <a class="srow link" href="privacy.html"><span>Privacy policy</span></a>
     </div>
@@ -891,7 +894,7 @@
       </ul></section>
       <section class="rel"><h3>3D art</h3><ul>
         <li>Philosopher's body and skin: MakeHuman, by Data Collection AB, Joel Palmius and Jonas Hauquier (CC0)</li>
-        <li>From Poly Haven (CC0): Asphalt Floor by eye-candy.xyz, Rusty Metal 04 by Amal Kumar, the Shanghai Bund sky by Greg Zaal and the Covered Car by MP</li>
+        <li>From Poly Haven (CC0): Asphalt Floor by eye-candy.xyz, Rusty Metal 04 by Amal Kumar, the Shanghai Bund sky by Greg Zaal, the Shanghai Riverside sky by Alex Radosnov and the Covered Car by MP</li>
       </ul></section>
       <section class="rel"><h3>Code and fonts</h3><ul>
         <li><a href="vendor/three/LICENSE" target="_blank" rel="noopener">three.js</a> (MIT)</li>

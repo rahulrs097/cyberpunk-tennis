@@ -13,9 +13,10 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildPerson, loadPeople, personReady } from './people3d.js';
 import { buildRealCars, carFrame, carsReady, loadRealCars } from './cars3d.js';
-import { CONE, lampPower, LampShadows, lightAt, lightFrame, NLIGHT, setLamps } from './real3d.js';
+import { CONE, lampPower, LampShadows, lightAt, lightFrame, litMat, NLIGHT, setLamps, SUN, SUN_GLSL } from './real3d.js';
 import { Picture } from './glow3d.js';
 import { MIRRORED, PuddleMirror } from './mirror3d.js';
 
@@ -49,14 +50,18 @@ const isLightAcross = (r) => LITE || !r.max;
 // ?3d=plain: the simple lit scenery instead of the baked rooftop
 const PLAIN = /[?&]3d=plain\b/.test(location.search);
 // The baked rooftop (made in Blender: art/rooftop-bake/). Its light is in
-// the textures, so it needs no live lights.
-const BAKED = 'models/rooftop/';
+// the textures, so it needs no live lights: one set at night (Rain 3D), one
+// late in the afternoon (Concrete 3D).
+const BAKED = 'models/rooftop/', BAKED_DAY = 'models/day/';
+// The air and the picture's exposure, at night and by day
+const NIGHT_AIR = { fog: 0x140a24, thick: 0.011, exposure: 0.9 }, DAY_AIR = { fog: 0xb7aa98, thick: 0.0035, exposure: 0.95 };
 // The festoon lights strung between the far lamp posts (tools/rooftop-bake/
 // bake.py: 6 m up at y 16.6, sagging to 5.2 m). An online guest's chase
 // camera stands right among them, where the bulbs filled the view as big
 // white blobs, so for a guest they are left out (the posts and their end
 // bulbs stay).
 const FESTOON = { on: { value: 0 }, box: new THREE.Box3(V(-7.55, 16.9, 4.95), V(7.55, 16.3, 6.25)) };
+const DAY_PROPS = 0.5;   // how bright the props' daytime bake is drawn
 // the longest the view waits for its files before showing what it has (ms)
 const LOAD_WAIT = 12000;
 // the ground picture's extent in game metres (bake.py GX0.. GY1)
@@ -92,14 +97,13 @@ export function create3d(r, R) {
   const gl = new THREE.WebGLRenderer({ canvas, antialias: ownAA, powerPreference: 'high-performance', preserveDrawingBuffer: false });
   gl.info.autoReset = false;
   gl.toneMapping = THREE.ACESFilmicToneMapping;
-  gl.toneMappingExposure = 0.9;
   gl.shadowMap.enabled = !LITE && PLAIN;   // only the plain scenery has live shadows
   gl.shadowMap.type = THREE.PCFShadowMap;
   gl.shadowMap.autoUpdate = false;   // the scenery that casts shadows never moves
   gl.shadowMap.needsUpdate = true;
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x140a24, 0.011);
+  scene.fog = new THREE.FogExp2(NIGHT_AIR.fog, NIGHT_AIR.thick);
   {
     const pm = new THREE.PMREMGenerator(gl);
     scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -107,7 +111,7 @@ export function create3d(r, R) {
     pm.dispose();
   }
 
-  const sky = buildSky(scene, hash), moon = sky.moon;
+  const sky = buildSky(scene, hash), moon = sky.moon, daySky = buildDaySky(scene);
   const skyline = buildSkyline(scene, hash);
   // the simple lit scenery, until (or unless) the baked rooftop has loaded
   const plain = new THREE.Group();
@@ -117,39 +121,63 @@ export function create3d(r, R) {
   buildCars(plain, R.CARS, hash);
   const court = buildCourt(scene, C);
   const net = buildNet(scene, C);
-  buildLampGlows(scene, R.LAMPS);
-  // the Rain 3D theme (r.wet): falling rain, and the baked ground and lines
-  // swapped for wet ones once the bake has loaded
-  const rain = buildRain(scene);
-  let baked = null, skyTex = null, wet = null;
+  const lampGlows = buildLampGlows(scene, R.LAMPS);
+  const rain = buildRain(scene);   // (Rain 3D, r.wet)
+  // The baked rooftop and its city that are up (loadRoof): Rain 3D's at night
+  // or Concrete 3D's by day. They are the biggest pictures by far, so only
+  // one set is kept, and a change of theme loads the other.
+  let roof = null, asked = null, cars = null;
   // Until the whole look has loaded (the baked rooftop, its cars, the city,
   // the scanned asphalt and rust) the view isn't shown: render.js draws a
-  // plain night sky meanwhile, so the simple stand-in scenery and the flat
+  // plain sky meanwhile, so the simple stand-in scenery and the flat
   // theme never flash up before it (Rahul, 2026-11-27). After LOAD_WAIT
   // it shows whatever has come, so a slow network still gets a picture.
-  const loads = [];
   let complete = PLAIN, warm = false, self3dProgress = () => 1;
-  if (!PLAIN) {
+  function load(day) {
+    const first = asked === null;
+    asked = day; complete = warm = false; r.loadShown = 0;
     // the lower graphics levels (and Auto on a modest phone) load the 2048 px bake: a quarter of the memory
-    small = LITE || (!r.max && r.quality < 2);
-    loads.push(loadBaked(scene, small, R).then((b) => {
-      baked = b;
+    if (first) small = LITE || (!r.max && r.quality < 2);
+    const loads = [loadRoof(small, day)
+      // (no network, and it was never here: the other theme's will do, if that is)
+      .catch((e) => { if (roof) throw e; return loadRoof(small, !day); })
+      .then((b) => (asked === day ? putUp(b) : b.dispose()))   // (or the theme has changed again)
+      .catch((e) => console.warn('baked rooftop unavailable', e))];
+    if (first) {
+      loads.push(loadCars(scene, R, small).then((m) => { cars = m; }).catch((e) => console.warn('cars unavailable', e)));
+      for (const f of ['asphalt.jpg', 'asphalt_nor.jpg', 'post_rust.jpg']) loads.push(fileTex('models/rain/' + f).loaded);
+      loads.push(loadRealCars(small));
+      if (r.chars3d) for (const light of new Set([isLight(r), isLightAcross(r)])) loads.push(loadPeople(light));
+    }
+    let left = loads.length;
+    for (const l of loads) l.then(() => { left--; });
+    const total = loads.length;
+    self3dProgress = () => 1 - left / total;
+    Promise.race([Promise.all(loads), new Promise((res) => setTimeout(res, LOAD_WAIT))]).then(() => { if (asked === day) complete = true; });
+  }
+  function putUp(b) {
+    if (roof) scene.remove(roof.group), roof.dispose();
+    else {
       scene.remove(plain);
       dispose(plain);   // free its meshes and textures on the GPU too
       gl.shadowMap.enabled = false;
       if (scene.environment) scene.environment.dispose();
       scene.environment = null;   // (only the plain cars' paint used it)
-    }).catch((e) => console.warn('baked rooftop unavailable', e)));
-    loads.push(loadSkyline(scene).then((t) => { skyTex = t; scene.remove(skyline, moon); dispose(skyline); dispose(moon); })
-      .catch((e) => console.warn('baked skyline unavailable', e)));
-    for (const f of ['asphalt.jpg', 'asphalt_nor.jpg', 'post_rust.jpg']) loads.push(fileTex('models/rain/' + f).loaded);
-    loads.push(loadRealCars(small));
-    if (r.chars3d) for (const light of new Set([isLight(r), isLightAcross(r)])) loads.push(loadPeople(light));
-    let left = loads.length;
-    for (const l of loads) l.then(() => { left--; });
-    const total = loads.length;
-    self3dProgress = () => 1 - left / total;
-    Promise.race([Promise.all(loads), new Promise((res) => setTimeout(res, LOAD_WAIT))]).then(() => { complete = true; });
+    }
+    roof = b;
+    scene.add(b.group);
+    if (b.city && skyline.parent) { scene.remove(skyline, moon); dispose(skyline); dispose(moon); }
+    air();
+  }
+  // everything that goes with the time of day
+  function air() {
+    const day = !!roof && roof.day, a = day ? DAY_AIR : NIGHT_AIR;
+    scene.fog.color.set(a.fog); scene.fog.density = a.thick;
+    gl.toneMappingExposure = a.exposure;
+    for (const o of [sky.dome, sky.stars, moon, skyline, lampGlows]) o.visible = !day;
+    daySky.visible = day;
+    lampShadows.day = day;
+    board.setDay(day);
   }
   const board = buildBoard(scene, R);
   setLamps(R.LAMPS, V);
@@ -157,27 +185,28 @@ export function create3d(r, R) {
   const mirror = new PuddleMirror(scene);       // the 3D players in Rain 3D's puddles
   const players = [0, 1].map((i) => buildPlayer(scene, R.LAMPS, lampShadows, i)), palm = new THREE.Vector3();
   const ball = buildBall(scene);
+  air();
 
   const cam = new THREE.PerspectiveCamera(50, 1, 0.3, 2400);
   const storm = buildStorm(scene, cam, hash);
   let picture = null;   // how the scene gets to the screen (js/glow3d.js); null: straight there
 
-  // dry or wet; when wet, what the puddles mirror this frame
   // the open cars (js/cars3d.js), in every bay loadCars leaves without a covered one
   let realCars = null;
-  function parkCars(wet, light) {   // (after lightFrame: it needs the camera's matrices)
-    if (!baked) return;
+  function parkCars(light) {   // (after lightFrame: it needs the camera's matrices)
+    if (!roof) return;
     if (!carsReady(light)) loadRealCars(light);
     if (!realCars && carsReady(light)) scene.add(realCars = buildRealCars(openCars(R), parkedCars(R), V, hash, light));
     if (!realCars) return;
-    carFrame(skyTex, wet ? 1 : 0);
+    carFrame(roof.city, roof.day ? DAY_BAND : NIGHT_BAND, roof.day ? 0 : 1);
     realCars.userData.place(cam, light);
   }
 
   const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1), UP = new THREE.Vector3(0, 1, 0);
   // Concrete 3D and Rain 3D share the scanned asphalt, worn lines, steel net
-  // posts and wire net once the bake has loaded; Rain adds water and glow
-  const look = {};
+  // posts and wire net once the bake has loaded; Rain adds water and glow,
+  // Concrete the sun. on: is it Rain 3D; what the puddles mirror this frame
+  let posts = null;
   function makeWet(on, now, r) {
     rain.visible = on;
     // Auto steps the graphics level down on a phone that can't keep up (and
@@ -188,31 +217,32 @@ export function create3d(r, R) {
     rain.geometry.setDrawRange(0, 2 * Math.round(RAIN_N * pour * (r.quality === 0 ? 0.45 : r.quality === 1 ? 0.7 : 1)));
     if (on) rain.material.uniforms.time.value = (now / 1000) % 1000, rain.material.uniforms.cam.value.copy(cam.position);
     board.setWet(on);
-    if (!baked) return;
-    if (baked.cars) {
-      const d = baked.cars.material.userData;
-      d.wet.value = on ? 1 : 0;
+    if (cars) {
+      const d = cars.material.userData;
+      cars.visible = !!roof;   // (the simple scenery has its own)
+      d.day.value = roof && roof.day ? 1 : 0;
       if (d.cam) d.cam.value.copy(cam.position);
     }
-    const k = on ? 'wet' : 'dry';
-    if (!look[k]) {
-      const ground = groundMaterial(baked.ground, baked.grain, R.LAMPS, on, mirror.uniforms);
-      look[k] = { ground, lines: wornLines(court.mat, baked.grain, ground.uniforms.asphalt.value, on), net: wireNetMaterial(C, on) };
+    if (!roof) return;
+    if (!roof.look) {
+      const { day } = roof, ground = day ? dayGround(roof.ground) : groundMaterial(roof.ground, R.LAMPS, mirror.uniforms);
+      roof.look = { ground, lines: wornLines(court.mat, ground.uniforms.asphalt.value, day && roof.ground), net: wireNetMaterial(C, day) };
+      roof.deck.material = ground;
+      for (const m of court.meshes) m.material = roof.look.lines;
+      net.mesh.material = roof.look.net;
+      net.tape.color.setRGB(...(day ? [1.25, 1.15, 1.05] : [0.82, 0.86, 0.9]));
+      if (!posts) {
+        posts = buildMetalPosts(scene, C);
+        for (const p of net.posts) p.visible = false;
+      }
+      posts.userData.setDay(day);
     }
-    if (!look.posts) {
-      look.posts = buildMetalPosts(scene, C);
-      for (const p of net.posts) p.visible = false;
-    }
-    wet = look[k];
-    baked.deck.material = wet.ground;
-    for (const m of court.meshes) m.material = wet.lines;
-    net.mesh.material = wet.net;
-    const u = wet.ground.uniforms;
+    const u = roof.look.ground.uniforms;
     u.camPos.value.copy(cam.position);
-    if (!on) return;
+    if (roof.day) return;
     u.time.value = (now / 1000) % 1000;
     u.rainAmt.value = r.storm ? r.storm.pour : 1;
-    u.sky.value = skyTex; u.skyOn.value = skyTex ? 1 : 0;
+    u.sky.value = roof.city; u.skyOn.value = roof.city ? 1 : 0;
     board.sign.updateWorldMatrix(true, false);
     u.board.value = board.tex; u.boardInv.value.copy(board.sign.matrixWorld).invert();
     // (at the lite levels the puddles mirror only the sky and city: no billboard, players or ball)
@@ -250,10 +280,12 @@ export function create3d(r, R) {
   // graphics level or theme needs other shaders.
   let primed = '';
   function prime(r) {
-    const k = [!!picture, !!r.wet, !!r.realBall].join();
+    const k = [!!picture, asked, !!r.realBall].join();
     if (!complete || PLAIN || primed === k) return;
     primed = k;
     const mine = new Set([...ball.parts, ...(r.wet ? storm.parts : [])]), was = [];
+    // (and the sun or the moon, which can be out of view until the camera first turns)
+    (r.wet ? moon : daySky).traverse((o) => mine.add(o));
     const set = (o, on) => { was.push([o, o.visible, o.frustumCulled]); o.visible = on; if (on) o.frustumCulled = false; };
     for (const o of scene.children) if (!mine.has(o)) set(o, o === cam);
     for (const o of mine) set(o, true);
@@ -269,7 +301,7 @@ export function create3d(r, R) {
     ready: true, canvas, refresh,
     // everything loaded, and drawn once out of sight (so the shaders are
     // built before it is seen): render.js shows the view only then
-    loaded: () => complete && warm,
+    loaded: () => complete && warm && (PLAIN || asked === !r.wet),
     // the models this graphics level draws are all here (Auto's test waits)
     settled: (r) => !r.chars3d || (carsReady(isLight(r)) && ['philosopher', 'octopus'].every((id) => personReady(id, isLight(r)) && personReady(id, isLightAcross(r)))),
     progress: () => (complete ? 1 : self3dProgress()),
@@ -292,20 +324,22 @@ export function create3d(r, R) {
     },
     draw(r, g, human, now) {
       gl.info.reset();   // counted over all the passes (?prof)
+      if (!PLAIN && asked !== !r.wet) load(!r.wet);
+      const day = !!roof && roof.day, wet = !!r.wet && !day;
       // Auto graphics steps r.quality down (or back) while playing
       if (levelKey !== key(r)) self.resize(r);
       setCamera(cam, r);
       const f = human === 1 ? -1 : 1;
-      FESTOON.on.value = f < 0 ? 1 : 0;
+      FESTOON.on.value = f < 0 && !day ? 1 : 0;
       board.update(r, f);
       for (const p of g.players) players[p.side].update(r, g, p, r.view === 'first' && p.side === human, cam, p.side !== human);
-      ball.update(r, g, cam, players[g.server].holding(g, palm));
-      makeWet(!!r.wet, now, r);
-      storm.update(r, now, f, sky.stars, !!r.wet);
-      if (r.wet && baked && r.quality > 0) mirror.render(gl, cam, players.map((p) => p.body), puddleAt, storm.flash());
+      ball.update(r, g, cam, players[g.server].holding(g, palm), day);
+      makeWet(wet, now, r);
+      storm.update(r, now, f, sky.stars, wet);
+      if (wet && roof && r.quality > 0) mirror.render(gl, cam, players.map((p) => p.body), puddleAt, storm.flash());
       else mirror.uniforms.mirrorOn.value = 0;
-      lightFrame(cam, storm.flash(), gl.domElement.height, !!r.wet);
-      parkCars(!!r.wet, isLight(r));
+      lightFrame(cam, storm.flash(), gl.domElement.height, day);
+      parkCars(isLight(r));
       if (r.chars3d && r.lampShadows) lampShadows.render(gl);
       prime(r);
       if (picture) picture.render(scene, cam); else gl.render(scene, cam);
@@ -313,6 +347,7 @@ export function create3d(r, R) {
     },
   };
   self.resize(r);
+  if (!PLAIN) load(!r.wet);
   return self;
 }
 
@@ -443,6 +478,28 @@ function buildSky(scene, hash) {
   const g = new THREE.Group(); g.add(moon, halo);
   scene.remove(moon, halo); scene.add(g);
   return { moon: g, dome, stars };
+}
+
+// Late in the afternoon (Concrete 3D): deep blue overhead, pale and warm low
+// down (where the city's picture takes over: buildCity), and a low sun
+function buildDaySky(scene) {
+  const g = new THREE.Group();
+  g.visible = false;
+  const tex = canvasTex(16, 512, (c) => {
+    const gr = c.createLinearGradient(0, 0, 0, 512);
+    gr.addColorStop(0, '#2c5f9e'); gr.addColorStop(0.25, '#5288bd'); gr.addColorStop(0.42, '#93aab4'); gr.addColorStop(0.5, '#d8b48c'); gr.addColorStop(1, '#8c7a68');
+    c.fillStyle = gr; c.fillRect(0, 0, 16, 512);
+  });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1100, 32, 16), new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(DAY_CITY, DAY_CITY, DAY_CITY), side: THREE.BackSide, fog: false, depthWrite: false }));
+  dome.renderOrder = 2;   // (as the night's)
+  g.add(dome);
+  for (const [color, size, opacity] of [[new THREE.Color(0xff9a50), 900, 0.5], [hdr(0xffe2b0, 3), 42, 1]]) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: radial, color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    s.position.copy(SUN).multiplyScalar(1000); s.scale.setScalar(size);
+    g.add(s);
+  }
+  scene.add(g);
+  return g;
 }
 
 // ---------------- Rain 3D's storm ----------------
@@ -612,27 +669,28 @@ function buildStorm(scene, cam, hash) {
 
 // a soft glow round each lamp head, which bloom can't make on its own on a small screen
 function buildLampGlows(scene, LAMPS) {
+  const g = new THREE.Group();
   for (const [x, y, col] of LAMPS) {
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: radial, color: new THREE.Color(col), transparent: true, opacity: /ffb04a/i.test(col) ? 0.4 : 0.22, blending: THREE.AdditiveBlending, depthWrite: false }));
     glow.position.copy(V(x * 0.75, y, 7.3)); glow.scale.set(2.4, 1.4, 1);
-    scene.add(glow);
+    g.add(glow);
   }
+  scene.add(g);
+  return g;
 }
 
 // ---------------- the baked rooftop ----------------
 // A baked texture shown as it is, a little brighter, and its brightest
 // parts (lamp lenses, neon strips, car lights, bulbs) pushed above white
 // so the bloom catches them.
-// detail = { map, repeat: [u, v], amount }: a tiling grain multiplied over the
-// bake, so a smooth bake reads as rough concrete close up instead of glass
 // cut = { on, box }: while on.value is 1, nothing inside box (a THREE.Box3)
 // is drawn (the festoon over the far baseline, for an online guest: FESTOON)
-function bakedMaterial(map, gain = 1.0, hot = 3, detail = null, cut = null) {
+function bakedMaterial(map, gain = 1.0, hot = 3, cut = null) {
   const m = new THREE.MeshBasicMaterial({ map });
   // (three.js shares one shader between materials whose onBeforeCompile reads
   // the same, whatever numbers it closes over: on some loads the props were
   // drawn with the ground's, and their lamps and bulbs didn't glow)
-  m.customProgramCacheKey = () => `baked ${gain} ${hot} ${cut ? 'cut' : ''} ${detail ? [detail.repeat, detail.amount, detail.desat] : ''}`;
+  m.customProgramCacheKey = () => `baked ${gain} ${hot} ${cut ? 'cut' : ''}`;
   m.onBeforeCompile = (sh) => {
     let head = `#define BAKE_GAIN ${gain.toFixed(2)}\n#define BAKE_HOT ${hot.toFixed(2)}\n`;
     if (cut) {
@@ -645,25 +703,17 @@ function bakedMaterial(map, gain = 1.0, hot = 3, detail = null, cut = null) {
       sh.fragmentShader = sh.fragmentShader.replace('void main() {', `void main() {
       if (cutOn > 0.5 && all(greaterThan(vCutAt, cutMin)) && all(lessThan(vCutAt, cutMax))) discard;`);
     }
-    let grain = '';
-    if (detail) {
-      sh.uniforms.detailMap = { value: detail.map };
-      head += `uniform sampler2D detailMap;\n`;
-      grain = `
-      vec3 dt = texture2D(detailMap, vMapUv * vec2(${detail.repeat[0].toFixed(2)}, ${detail.repeat[1].toFixed(2)})).rgb;
-      diffuseColor.rgb *= 1.0 + (dt.r - 0.5) * ${(detail.amount * 2).toFixed(2)};
-      float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lum), ${(detail.desat || 0).toFixed(2)});`;
-    }
     sh.fragmentShader = head + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
       float peak = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
-      diffuseColor.rgb *= BAKE_GAIN + BAKE_HOT * smoothstep(0.8, 1.0, peak);${grain}`);
+      diffuseColor.rgb *= BAKE_GAIN + BAKE_HOT * smoothstep(0.8, 1.0, peak);`);
   };
   return m;
 }
 
 // a tiling concrete grain: blotches, fine sand, pits and pale aggregate, mean 0.5
+let concrete = null;
 function concreteTex(size = 512) {
+  if (concrete) return concrete;
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const v = new Float32Array(size * size);
@@ -683,7 +733,7 @@ function concreteTex(size = 512) {
     const i = Math.floor(rnd() * v.length), d = rnd() < 0.6 ? -0.35 : 0.25;
     v[i] += d; if (rnd() < 0.5) v[(i + 1) % v.length] += d * 0.6;
   }
-  return canvasTex(size, size, (g) => {
+  concrete = canvasTex(size, size, (g) => {
     const id = g.createImageData(size, size);
     for (let i = 0; i < v.length; i++) {
       const c = Math.max(0, Math.min(255, 128 + v[i] * 255));
@@ -691,36 +741,44 @@ function concreteTex(size = 512) {
     }
     g.putImageData(id, 0, 0);
   }, false);
+  concrete.wrapS = concrete.wrapT = THREE.RepeatWrapping;
+  concrete.anisotropy = 4;
+  return concrete;
 }
 
-async function loadBaked(scene, small, R) {
-  const tl = new THREE.TextureLoader();
-  const tex = (f) => tl.loadAsync(BAKED + f).then((t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; });
-  const [ground, atlas, gltf] = await Promise.all([tex(small ? 'ground_2k.jpg' : 'ground.jpg'), tex(small ? 'props_2k.jpg' : 'props.jpg'), new GLTFLoader().loadAsync(BAKED + 'props.glb')]);
+// One set of the baked scenery: { group, day, deck, ground (its picture),
+// city (the city's picture, null if that didn't come), dispose }
+async function loadRoof(small, day) {
+  const at = day ? BAKED_DAY : BAKED, tl = new THREE.TextureLoader(), group = new THREE.Group();
+  const tex = (f) => tl.loadAsync(at + f).then((t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; });
+  const [ground, atlas, gltf, city] = await Promise.all([tex(small ? 'ground_2k.jpg' : 'ground.jpg'), tex(small ? 'props_2k.jpg' : 'props.jpg'), new GLTFLoader().loadAsync(at + 'props.glb'),
+    tex(day ? 'skyline.jpg' : 'skyline_city.png').catch((e) => { console.warn('baked skyline unavailable', e); return null; })]);
   atlas.flipY = false;   // glTF's UVs run top-down
   const G = GROUND;
-  const grain = concreteTex();
-  grain.wrapS = grain.wrapT = THREE.RepeatWrapping;
-  grain.anisotropy = 4;
-  // (shown until the scanned ground is ready: groundMaterial)
-  const dry = bakedMaterial(ground, 0.85, 0, { map: grain, repeat: [(G.x1 - G.x0) / 2.5, (G.y1 - G.y0) / 2.5], amount: 0.4, desat: 0.15 });
-  const deck = flat(new THREE.PlaneGeometry(G.x1 - G.x0, G.y1 - G.y0), dry, (G.x0 + G.x1) / 2, (G.y0 + G.y1) / 2, 0);
-  // the roof beyond the baked part, dark
+  const deck = flat(new THREE.PlaneGeometry(G.x1 - G.x0, G.y1 - G.y0), new THREE.MeshBasicMaterial({ map: ground }), (G.x0 + G.x1) / 2, (G.y0 + G.y1) / 2, 0);   // (its material: makeWet)
+  // the roof beyond the baked part, plain
   // (only either side of the bake: a plane under the whole deck fought it for
   // depth, as dark bands flickering past the net where the screen's depth
   // buffer is coarse, as it is on phones at Smooth, which draws straight to it)
-  const dark = new THREE.MeshBasicMaterial({ color: 0x07070b });
-  const side = 45 + G.x0, beyond = new THREE.Group();
-  for (const x of [-45 + side / 2, 45 - side / 2]) beyond.add(flat(new THREE.PlaneGeometry(side, G.y1 - G.y0), dark, x, (G.y0 + G.y1) / 2, 0));
-  const mat = bakedMaterial(atlas, 1.0, 3, null, { on: FESTOON.on, box: FESTOON.box });
+  const rest = new THREE.MeshBasicMaterial({ color: day ? 0x5d5a57 : 0x07070b });
+  const side = 45 + G.x0;
+  for (const x of [-45 + side / 2, 45 - side / 2]) group.add(flat(new THREE.PlaneGeometry(side, G.y1 - G.y0), rest, x, (G.y0 + G.y1) / 2, 0));
+  const mat = bakedMaterial(atlas, day ? DAY_PROPS : 1.0, day ? 0 : 3, { on: FESTOON.on, box: FESTOON.box });
   gltf.scene.traverse((o) => { if (o.isMesh) o.material = mat; });
   // the ground is the dearest thing to draw, so it comes after all that
   // stands in front of it, and only what shows of it is worked out
   deck.renderOrder = 1;
-  scene.add(beyond, deck, gltf.scene);
-  const out = { deck, dry, ground, grain, props: gltf.scene, cars: null };
-  // (the roof is ready with or without the cars)
-  await loadCars(scene, R, small).then((m) => { out.cars = m; }).catch((e) => console.warn('cars unavailable', e));
+  group.add(deck, gltf.scene);
+  if (city) buildCity(group, city, day);
+  const out = { group, day, deck, ground, city, look: null, dispose() {
+    dispose(group);
+    ground.dispose();
+    if (!out.look) return;
+    const { ground: g, lines, net } = out.look;
+    if (g.uniforms.puddles) g.uniforms.puddles.value.dispose();
+    net.map.dispose();
+    for (const m of [g, lines, net]) m.dispose();
+  } };
   return out;
 }
 
@@ -741,7 +799,7 @@ const openCars = (R) => parkedCars(R).filter((c) => !c.covered);
 
 // Poly Haven's scanned covered car (CC0, tools/rooftop-bake/README.md) in a
 // third of the bays (js/cars3d.js fills the rest). One instanced draw. The roof has no live lights, so its
-// shader lights the tarp itself from the six lamps.
+// shader lights the tarp itself from the six lamps, or the sun.
 async function loadCars(scene, R, small) {
   const tl = new THREE.TextureLoader();
   const [gltf, map, nor] = await Promise.all([new GLTFLoader().loadAsync(BAKED + 'car.glb'), tl.loadAsync(BAKED + 'car.jpg'), tl.loadAsync(BAKED + 'car_nor.jpg')]);
@@ -750,13 +808,13 @@ async function loadCars(scene, R, small) {
   let geo = null;
   gltf.scene.traverse((o) => { if (o.isMesh) geo = o.geometry; });
   const { hash } = R, covered = parkedCars(R).filter((c) => c.covered);
-  const wet = { value: 0 };
+  const day = { value: 0 };
   const m = new THREE.MeshBasicMaterial({ map });
-  m.userData.wet = wet;
+  m.userData.day = day;
   const lamps = R.LAMPS.map(([x, y]) => V(x * 0.75, y, 7.37));
   const cols = R.LAMPS.map(([, , c]) => new THREE.Color(c).multiplyScalar(lampPower(c)));
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { norMap: { value: nor }, lampPos: { value: lamps }, lampCol: { value: cols }, wet, camPos2: { value: new THREE.Vector3() } });
+    Object.assign(sh.uniforms, { norMap: { value: nor }, lampPos: { value: lamps }, lampCol: { value: cols }, day, camPos2: { value: new THREE.Vector3() } });
     m.userData.cam = sh.uniforms.camPos2;
     sh.vertexShader = 'varying vec3 vWP, vWN;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
       mat4 wm = modelMatrix;
@@ -766,7 +824,8 @@ async function loadCars(scene, R, small) {
       vWP = (wm * vec4(transformed, 1.0)).xyz;
       vWN = normalize(mat3(wm) * normal);`);
     sh.fragmentShader = `varying vec3 vWP, vWN;
-      uniform sampler2D norMap; uniform vec3 lampPos[${lamps.length}], lampCol[${lamps.length}], camPos2; uniform float wet;
+      uniform sampler2D norMap; uniform vec3 lampPos[${lamps.length}], lampCol[${lamps.length}], camPos2; uniform float day;
+      ${SUN_GLSL}
       ` + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
       // the tarp's folds: its normal map in a frame built from the screen derivatives (no tangents)
       vec3 n = normalize(vWN) * (gl_FrontFacing ? 1.0 : -1.0);
@@ -779,17 +838,21 @@ async function loadCars(scene, R, small) {
         n = normalize(t * s * tn.x + b * s * tn.y + n * tn.z);
       }
       vec3 v = normalize(camPos2 - vWP);
-      vec3 alb = diffuseColor.rgb * mix(1.0, 0.6, wet);
-      // night sky and the glow of the city from above, the dark deck from below
-      // (dry, the pale deck throws the lamps' light back up)
-      vec3 lit = mix(mix(vec3(0.17, 0.14, 0.135), vec3(0.03, 0.025, 0.04), wet), vec3(0.3, 0.29, 0.42) * mix(1.5, 1.0, wet), n.y * 0.5 + 0.5);
-      vec3 spec = vec3(0.0);
-      for (int i = 0; i < ${lamps.length}; i++) {
-        vec3 L = lampPos[i] - vWP; float d2 = dot(L, L); L *= inversesqrt(d2);
-        vec3 c = lampCol[i] * (mix(48.0, 60.0, wet) / (d2 + 6.0)) * smoothstep(${CONE[0]}, ${CONE[1]}, L.y);
-        lit += c * max(dot(n, L), 0.0);
-        // a wet tarp catches the lamps
-        spec += c * pow(max(dot(n, normalize(L + v)), 0.0), mix(12.0, 60.0, wet)) * mix(0.04, 0.5, wet);
+      vec3 alb = diffuseColor.rgb, lit, spec = vec3(0.0);
+      if (day > 0.5) {
+        lit = mix(DAY_DECK, DAY_SKY, n.y * 0.5 + 0.5) * 2.2 + SUN_C * 0.8 * max(dot(n, SUN), 0.0);
+        spec = SUN_C * 0.03 * pow(max(dot(n, normalize(SUN + v)), 0.0), 12.0);
+      } else {
+        alb *= 0.6;   // (wet)
+        // night sky and the glow of the city from above, the dark deck from below
+        lit = mix(vec3(0.03, 0.025, 0.04), vec3(0.3, 0.29, 0.42), n.y * 0.5 + 0.5);
+        for (int i = 0; i < ${lamps.length}; i++) {
+          vec3 L = lampPos[i] - vWP; float d2 = dot(L, L); L *= inversesqrt(d2);
+          vec3 c = lampCol[i] * (60.0 / (d2 + 6.0)) * smoothstep(${CONE[0]}, ${CONE[1]}, L.y);
+          lit += c * max(dot(n, L), 0.0);
+          // a wet tarp catches the lamps
+          spec += c * pow(max(dot(n, normalize(L + v)), 0.0), 60.0) * 0.5;
+        }
       }
       diffuseColor.rgb = alb * lit + spec;`);
   };
@@ -840,45 +903,47 @@ function buildSkyline(scene, hash) {
   return grp;
 }
 
-// The skyline (tools/rooftop-bake/skyline_city.py): an equirectangular
-// strip from LAT0 to LAT1 degrees round the court, its centre straight down
-// the court (+y), on a band of a big sphere.
-function loadSkyline(scene) {
-  const LAT0 = -4, LAT1 = 14, R = 1000, NU = 96, NV = 6, DIM = 0.7;   // must match tools/rooftop-bake/skyline_city.py
-  // a real city at night: Poly Haven's Shanghai Bund HDRI (CC0), its Pudong
-  // skyline cut into the same strip (tools/rooftop-bake/README.md)
-  return new THREE.TextureLoader().loadAsync(BAKED + 'skyline_city.png').then((t) => {
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 4;
-    const pos = [], uv = [], idx = [];
-    for (let j = 0; j <= NV; j++) {
-      const lat = THREE.MathUtils.degToRad(LAT0 + ((LAT1 - LAT0) * j) / NV);
-      for (let i = 0; i <= NU; i++) {
-        const a = (i / NU - 0.5) * Math.PI * 2;   // + is to the right (+x)
-        const p = V(Math.sin(a) * Math.cos(lat) * R, Math.cos(a) * Math.cos(lat) * R, Math.sin(lat) * R + 5);
-        pos.push(p.x, p.y, p.z); uv.push(i / NU, j / NV);
-      }
+// The city round the roof: an equirectangular strip from LAT0 to LAT1
+// degrees, its centre straight down the court (+y), on a band of a big
+// sphere. At night (tools/rooftop-bake/skyline_city.py) Poly Haven's
+// Shanghai Bund HDRI (CC0), its Pudong skyline cut into the strip; by day
+// (skyline_day.py) its Shanghai Riverside one, over streets and roofs that
+// go further down, for the higher cameras. LAT0 and LAT1 must match those.
+// NIGHT_CITY, DAY_CITY: how bright; the bands: LAT0, how many degrees, and how
+// bright js/cars3d.js mirrors it
+const NIGHT_CITY = 0.7, DAY_CITY = 1.15, NIGHT_BAND = [-4, 18, 2.4], DAY_BAND = [-20, 34, DAY_CITY];
+function buildCity(group, t, day) {
+  const [LAT0, span] = day ? DAY_BAND : NIGHT_BAND, R = 1000, NU = 96, NV = day ? 34 : 6, k = day ? DAY_CITY : NIGHT_CITY;
+  const pos = [], uv = [], col = [], idx = [];
+  for (let j = 0; j <= NV; j++) {
+    const deg = LAT0 + (span * j) / NV, lat = THREE.MathUtils.degToRad(deg);
+    for (let i = 0; i <= NU; i++) {
+      const a = (i / NU - 0.5) * Math.PI * 2;   // + is to the right (+x)
+      const p = V(Math.sin(a) * Math.cos(lat) * R, Math.cos(a) * Math.cos(lat) * R, Math.sin(lat) * R + 5);
+      pos.push(p.x, p.y, p.z); uv.push(i / NU, j / NV);
+      col.push(1, 1, 1, day ? Math.min(1, (14 - deg) / 5) : 1);   // (by day it has its own sky, which fades into ours above the towers)
     }
-    for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
-      const a = j * (NU + 1) + i, b = a + NU + 1;
-      idx.push(a, a + 1, b, a + 1, b + 1, b);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.setIndex(idx);
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: t, color: new THREE.Color(DIM, DIM, DIM), transparent: true, fog: false, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
-    m.renderOrder = -1;
-    scene.add(m);
-    // the dark streets carry on below the strip, so from the higher chase camera
-    // the city never floats on sky
-    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(R * Math.cos(LAT0 * Math.PI / 180), R * 0.1, R * 0.99, NU, 1, true),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(26 / 255 * DIM, 17 / 255 * DIM, 34 / 255 * DIM, THREE.SRGBColorSpace), transparent: true, fog: false, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));   // transparent: drawn after the sky, like the strip
-    skirt.position.y = 5 + R * Math.sin(LAT0 * Math.PI / 180) - R * 0.495;
-    skirt.renderOrder = -1;
-    scene.add(skirt);
-    return t;
-  });
+  }
+  for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
+    const a = j * (NU + 1) + i, b = a + NU + 1;
+    idx.push(a, a + 1, b, a + 1, b + 1, b);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  if (day) geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+  geo.setIndex(idx);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: t, vertexColors: day, color: new THREE.Color(k, k, k), transparent: true, fog: false, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
+  m.renderOrder = -1;
+  group.add(m);
+  // the streets carry on below the strip, so from the higher chase camera
+  // the city never floats on sky
+  const low = day ? [96, 82, 72] : [26, 17, 34], down = Math.sin(LAT0 * Math.PI / 180);
+  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(R * Math.cos(LAT0 * Math.PI / 180), R * 0.1, R * 0.99, NU, 1, true),
+    new THREE.MeshBasicMaterial({ color: day ? new THREE.Color().setRGB(...low.map((c) => c / 255), THREE.SRGBColorSpace).multiplyScalar(k) : new THREE.Color().setRGB(...low.map((c) => c / 255 * k), THREE.SRGBColorSpace), transparent: true, fog: false, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));   // transparent: drawn after the sky, like the strip
+  skirt.position.y = 5 + R * down - R * 0.495;
+  skirt.renderOrder = -1;
+  group.add(skirt);
 }
 
 // ---------------- the roof ----------------
@@ -968,7 +1033,7 @@ function buildNet(scene, C) {
     scene.add(p);
     posts.push(p);
   }
-  return { posts, mesh, dry: mesh.material };
+  return { posts, mesh, tape: tapeMat };
 }
 
 function buildLamps(scene, LAMPS, lite) {
@@ -1033,36 +1098,49 @@ function buildCars(scene, CARS, hash) {
 // windows going down to the street. In the billboard's own frame: x along
 // the sign, z out of its face (towards the court), the roof's top at -drop.
 function buildNextDoor(w, d, drop) {
-  const g = new THREE.Group();
+  const g = new THREE.Group(), parts = [];   // (parts: [mesh, its colour by day])
   const H = 60;
   let seed = 23;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const win = canvasTex(128, 256, (c) => {
-    c.fillStyle = '#0d0e14'; c.fillRect(0, 0, 128, 256);
+  const wallTex = (plaster, lit, dark) => canvasTex(128, 256, (c) => {
+    c.fillStyle = plaster; c.fillRect(0, 0, 128, 256);
     for (let y = 4; y < 256; y += 9) for (let x = 3; x < 128; x += 8) {
       const h = rnd();
-      c.fillStyle = h > 0.93 ? '#ffcf8a' : h > 0.9 ? '#9fc8ff' : '#14161e';
+      c.fillStyle = h > 0.93 ? lit[0] : h > 0.9 ? lit[1] : dark;
       c.fillRect(x, y, 5, 5);
     }
   });
-  win.wrapS = win.wrapT = THREE.RepeatWrapping;
-  win.repeat.set(w / 12, H / 12);
+  const win = wallTex('#0d0e14', ['#ffcf8a', '#9fc8ff'], '#14161e'), winDay = wallTex('#8d8276', ['#6f7f8c', '#4b545e'], '#33383f');
+  for (const t of [win, winDay]) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(w / 12, H / 12);
+  }
   const wall = new THREE.MeshBasicMaterial({ map: win });
   const body = new THREE.Mesh(new THREE.BoxGeometry(w, H, d), [wall, wall, new THREE.MeshBasicMaterial({ color: 0x24252b }), wall, wall, wall]);
   body.position.set(0, -drop - H / 2, 0);
   g.add(body);
+  parts.push([body, 0x8a8178]);
   // the parapet round its roof, and a couple of roof boxes
   const lip = new THREE.MeshBasicMaterial({ color: 0x2c2d34 });
   for (const [bw, bd, x, z] of [[w, 0.25, 0, d / 2], [w, 0.25, 0, -d / 2], [0.25, d, w / 2, 0], [0.25, d, -w / 2, 0]]) {
     const p = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.9, bd), lip);
     p.position.set(x, -drop + 0.45, z);
     g.add(p);
+    parts.push([p, 0x9a9085]);
   }
   for (const [bw, bh, bd, x, z] of [[2.4, 1.4, 1.8, -w * 0.38, -d * 0.25], [1.6, 1.0, 1.6, w * 0.4, d * 0.2]]) {
     const b = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), new THREE.MeshBasicMaterial({ color: 0x1b1c22 }));
     b.position.set(x, -drop + bh / 2, z);
     g.add(b);
+    parts.push([b, 0x7d7f82]);
   }
+  // by day the sun lights it, as it does the cars
+  const wallDay = litMat({ map: winDay }, { light: true });
+  const skins = parts.map(([m, color]) => {
+    const one = litMat({ color }, { light: true });
+    return [m, m.material, m === body ? [wallDay, wallDay, one, wallDay, wallDay, wallDay] : one];
+  });
+  g.userData.setDay = (day) => { for (const [m, night, sunny] of skins) m.material = day ? sunny : night; };
   return g;
 }
 
@@ -1075,14 +1153,16 @@ function buildBoard(scene, R) {
   const mat = new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(BOARD_DIM, BOARD_DIM, BOARD_DIM), transparent: true, fog: false, side: THREE.DoubleSide, forceSinglePass: true });
   // a real LED panel: a fine grid of diodes, a little less saturated, and a
   // faint sheen on its glass from the sky
+  const veil = { value: 0 };   // (by day its black face catches the light)
   mat.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+    sh.uniforms.veil = veil;
+    sh.fragmentShader = 'uniform float veil;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
       vec2 g = vMapUv * vec2(${(B.w / 0.06).toFixed(0)}.0, ${(B.h / 0.06).toFixed(0)}.0);
       // (the grid fades out once its cells shrink towards a pixel, so it never shimmers)
       float fade = 1.0 - smoothstep(0.25, 0.5, max(fwidth(g).x, fwidth(g).y));
       float diode = 1.0 - smoothstep(0.25, 0.5, length(fract(g) - 0.5)) * 0.45 * fade;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), 0.2) * diode;
-      diffuseColor.rgb += vec3(0.02, 0.025, 0.035) * smoothstep(0.4, 1.0, vMapUv.y);`);
+      diffuseColor.rgb += vec3(0.02, 0.025, 0.035) * smoothstep(0.4, 1.0, vMapUv.y) + vec3(0.05, 0.05, 0.055) * veil;`);
   };
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(B.w, B.h), mat);
   sign.position.y = B.z + B.h / 2;
@@ -1094,7 +1174,8 @@ function buildBoard(scene, R) {
   const wetGrp = new THREE.Group();
   wetGrp.visible = false;
   grp.add(wetGrp);
-  let wetBuilt = false, wet = false;
+  let wetBuilt = false, wet = false, day = false, next = null, sunny = null;
+  const bars = [];
   const cy = B.z + B.h / 2;
   const glowU = { map: { value: tex }, k: { value: 1 } };
   {
@@ -1108,9 +1189,11 @@ function buildBoard(scene, R) {
       const bar = new THREE.Mesh(new THREE.BoxGeometry(w, h, D * (h < 0.1 ? 2.5 : 1)), m);
       bar.position.set(x, y, -0.06);
       grp.add(bar);
+      bars.push(bar);
     }
+    grp.add(sunny = signSteel(B, T, D, NEXT));
     post.visible = false;   // (the legs hold it now)
-    grp.add(buildNextDoor(B.w + 8, 14, NEXT));
+    grp.add(next = buildNextDoor(B.w + 8, 14, NEXT));
   }
   function buildWet() {
     wetBuilt = true;
@@ -1153,6 +1236,7 @@ function buildBoard(scene, R) {
       wet = on;
       wetGrp.visible = on;
     },
+    setDay(on) { day = on; veil.value = on ? 1 : 0; next.userData.setDay(on); sunny.visible = on; for (const b of bars) b.visible = !on; },
     update(r, f) {
       grp.position.copy(V(f * B.x, f * B.y, 0));
       // the sign's left end is at (u = 0) and it turns by B.turn, far end to the right
@@ -1163,7 +1247,7 @@ function buildBoard(scene, R) {
         lastSrc = src; lastKey = src.key;
       }
       // brighter in the rain: neon on a wet night
-      mat.color.setScalar((wet ? 1.15 : BOARD_DIM) * on);
+      mat.color.setScalar((day ? 1.3 : wet ? 1.15 : BOARD_DIM) * on);
       glowU.k.value = on;
       lit = on;
     },
@@ -1280,15 +1364,18 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
       card.quaternion.copy(q);
       shadow.position.copy(V(p.x, p.y, 0.015));
       const by = lamps.map((l) => ({ l, d: Math.hypot(l.x - p.x, l.y - p.y) })).sort((a, b) => a.d - b.d);
+      if (lampShadows.day) casts[1].pivot.visible = false;
       casts.forEach(({ pivot, m }, i) => {
-        const { l, d } = by[i], len = Math.min(4, Math.max(0.7, BODY_H * d / (LAMP_H - BODY_H)));
+        // (by day, one from the sun)
+        const { l, d } = lampShadows.day ? { l: { x: p.x + SUN.x, y: p.y - SUN.z }, d: 0 } : by[i];
+        const len = lampShadows.day ? BODY_H * Math.hypot(SUN.x, SUN.z) / SUN.y : Math.min(4, Math.max(0.7, BODY_H * d / (LAMP_H - BODY_H)));
         pivot.position.copy(V(p.x, p.y, 0.013 - i * 0.001));
         // (+z of the pivot points away from the lamp, along the ground)
         pivot.rotation.y = Math.atan2(p.x - l.x, -(p.y - l.y));
         m.position.set(0, 0, len * 0.5 - 0.05);
         m.scale.set(0.9, len, 1);
         // darker from the nearer lamp, and the shorter the shadow
-        m.material.opacity = Math.min(1, (i ? 0.75 : 1.1) * Math.min(1, 2.2 / len) + 0.15);
+        m.material.opacity = Math.min(1, lampShadows.day ? 0.7 : (i ? 0.75 : 1.1) * Math.min(1, 2.2 / len) + 0.15);
       });
       ring.position.copy(V(p.x, p.y, 0.016));
       ring.material.color.set(p.ch.colors.glow);
@@ -1298,10 +1385,11 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
 
 // ---------------- ball ----------------
 const TRAIL_MAX = 40;
+const TRAIL_DAY = 1.8;   // how much brighter the neon ball's tail is by day
 const UP3 = new THREE.Vector3(0, 1, 0);
 // Settings' Ball: Neon (glowing, with a bright tail) or Real (r.realBall):
 // optic-yellow felt with its white seam, lit from where the lamps are as it
-// flies under them, turning with its spin, no glow, only a faint motion
+// flies under them (by day by the sun, with a shaded side), turning with its spin, no glow, only a faint motion
 // streak so it still reads at pace (the flat view's is render.js drawRealBall).
 function feltTex() {
   const W = 256, H = 128;
@@ -1328,27 +1416,41 @@ function feltTex() {
 }
 
 function buildBall(scene) {
-  const felt = new THREE.MeshBasicMaterial({ map: feltTex() }), lit = { dir: { value: Array.from({ length: NLIGHT }, () => new THREE.Vector3(0, 1, 0)) }, col: { value: Array.from({ length: NLIGHT }, () => new THREE.Color(0)) }, small: { value: 0 } };
+  const felt = new THREE.MeshBasicMaterial({ map: feltTex() }), lit = { dir: { value: Array.from({ length: NLIGHT }, () => new THREE.Vector3(0, 1, 0)) }, col: { value: Array.from({ length: NLIGHT }, () => new THREE.Color(0)) }, small: { value: 0 }, day: { value: 0 } };
   felt.onBeforeCompile = (sh) => {
-    sh.uniforms.lightDir = lit.dir; sh.uniforms.lightCol = lit.col; sh.uniforms.small = lit.small;
+    sh.uniforms.lightDir = lit.dir; sh.uniforms.lightCol = lit.col; sh.uniforms.small = lit.small; sh.uniforms.byDay = lit.day;
     // (worked out at the ball's corners: it is small and round, so the pixels
     // between them need no lamps of their own)
-    sh.vertexShader = `uniform vec3 lightDir[${NLIGHT}], lightCol[${NLIGHT}]; uniform float small; varying vec3 vLit;\n` + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+    sh.vertexShader = `${SUN_GLSL} uniform vec3 lightDir[${NLIGHT}], lightCol[${NLIGHT}]; uniform float small, byDay; varying vec3 vLit; varying vec2 vSun;\n` + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
       {
         vec3 n = normalize(mat3(modelMatrix) * normal);
-        // the night from above, the lit court's blue from below
-        vLit = mix(vec3(0.13, 0.135, 0.165), vec3(0.06, 0.06, 0.1), n.y * 0.5 + 0.5);
-        // (felt: the light creeps a little way round into the dark side, and
-        // its fuzz catches some at the edge)
-        for (int i = 0; i < ${NLIGHT}; i++) vLit += lightCol[i] * max(dot(n, lightDir[i]) + 0.2, 0.0) / 1.2;
+        if (byDay > 0.5) {
+          // a sunny side and a shaded one, with a clear edge between them. The
+          // sun is low and ahead of the near player, so its light is let well
+          // round the ball: they see more of the sunny side than of the shade.
+          // (the sun itself is added pixel by pixel, or up close the edge
+          // would follow the ball's corners)
+          vLit = 0.36 * mix(DAY_DECK, DAY_SKY, n.y * 0.5 + 0.5);
+          vSun = vec2(dot(n, SUN), 0.26);
+        } else {
+          vSun = vec2(0.0);
+          // the night from above, the lit court's blue from below
+          vLit = mix(vec3(0.13, 0.135, 0.165), vec3(0.06, 0.06, 0.1), n.y * 0.5 + 0.5);
+          // (felt: the light creeps a little way round into the dark side, and
+          // its fuzz catches some at the edge)
+          for (int i = 0; i < ${NLIGHT}; i++) vLit += lightCol[i] * max(dot(n, lightDir[i]) + 0.2, 0.0) / 1.2;
+        }
         float e = 1.0 - max(dot(n, normalize(cameraPosition - (modelMatrix * vec4(transformed, 1.0)).xyz)), 0.0);
-        vLit *= 1.0 + 0.35 * e * e * e;
+        e = 1.0 + 0.35 * e * e * e;
+        vLit *= e; vSun.y *= e;
         // (only a few pixels wide, a dark side just makes it half the size:
         // far off its shading is softer, so it stays easy to follow. Not
-        // brighter than this: Rahul found it the same as the neon ball)
-        vLit = mix(vLit, vec3(0.7), 0.55 * small);
+        // brighter than this: Rahul found it the same as the neon ball. By
+        // day the sunny side is bright enough to go by, so the shade stays)
+        float soft = (byDay > 0.5 ? 0.11 : 0.55) * small;
+        vLit = mix(vLit, vec3(0.7), soft); vSun.y *= 1.0 - soft;
       }`);
-    sh.fragmentShader = 'varying vec3 vLit;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb *= vLit;');
+    sh.fragmentShader = `${SUN_GLSL} varying vec3 vLit; varying vec2 vSun;\n` + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb *= vLit + SUN_C * vSun.y * smoothstep(-0.55, 0.15, vSun.x);');
   };
   const neon = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.95, 1.15, 0.3) });
   const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), neon);
@@ -1372,12 +1474,15 @@ function buildBall(scene) {
   return {
     mesh: ball, parts: [ball, glow, shadow, trail],
     // held: where it is in a 3D server's hand, if it is (before the toss)
-    update(r, g, cam, held) {
+    update(r, g, cam, held, day) {
       const b = g.ball, on = !!b.active || !!held;
       const real = !!r.realBall;
       ball.visible = shadow.visible = trail.visible = on;
       glow.visible = on && !real;
       ball.material = real ? felt : neon;
+      // (what glows has to be brighter against a sunlit court)
+      if (day) neon.color.setRGB(1.6, 1.95, 0.1); else neon.color.setRGB(0.95, 1.15, 0.3);
+      glow.material.opacity = day ? 0.4 : 0.22;
       const now = performance.now() / 1000, dt = Math.min(0.05, now - lastT);
       lastT = now;
       if (!on) { wasOn = wasHeld = false; return; }
@@ -1395,7 +1500,8 @@ function buildBall(scene) {
       wasHeld = !!held; wasOn = true;
       slipT = Math.max(0, slipT - dt / 0.12);
       ball.position.copy(at).addScaledVector(slip, slipT * slipT);
-      if (real) lightAt(ball.position, lit.dir.value, lit.col.value);
+      lit.day.value = day ? 1 : 0;
+      if (real && !day) lightAt(ball.position, lit.dir.value, lit.col.value);
       // turn with its travel, as if rolling forward (topspin), so the seam moves
       d.copy(ball.position).sub(was);
       const moved = d.length();
@@ -1437,7 +1543,7 @@ function buildBall(scene) {
         tpos[i * 6] = a.x + side.x * w; tpos[i * 6 + 1] = a.y + side.y * w; tpos[i * 6 + 2] = a.z + side.z * w;
         tpos[i * 6 + 3] = a.x - side.x * w; tpos[i * 6 + 4] = a.y - side.y * w; tpos[i * 6 + 5] = a.z - side.z * w;
         // (the real ball leaves a faint motion streak, the neon one a bright tail)
-        const c = (real ? fr * fr * (0.2 + 0.3 * heat) : fr * (0.45 + 0.4 * heat)) * (i < n ? 1 : 0);
+        const c = (real ? fr * fr * (0.2 + 0.3 * heat) : fr * (0.45 + 0.4 * heat)) * (i < n ? 1 : 0) * (day && !real ? TRAIL_DAY : 1);
         // (hot: magenta-orange at the tail to the ball's yellow at its head)
         const tc = real ? [0.88, 0.88, 0.5] : heat > 0 ? [1, 0.35 + 0.65 * fr * fr, 0.55 * (1 - fr) + 0.29 * fr] : [0.89, 1.0, 0.29];
         for (const o of [0, 3]) { tcol[i * 6 + o] = tc[0] * c; tcol[i * 6 + o + 1] = tc[1] * c; tcol[i * 6 + o + 2] = tc[2] * c; }
@@ -1448,11 +1554,11 @@ function buildBall(scene) {
   };
 }
 
-// ---------------- the scanned ground, dry or in the rain ----------------
+// ---------------- the scanned ground, by day or in the rain ----------------
 // The ground's light is baked, so the material look is a shader on top of
 // that bake: grit, bumps and gloss from a scanned asphalt (models/rain).
-// Dry (Concrete 3D) it is dull with a faint lamp sheen. In the rain (Rain
-// 3D) wet asphalt is darker and a little glossy,
+// By day (Concrete 3D, dayGround) it is dry and dull. In the rain (Rain
+// 3D, groundMaterial) wet asphalt is darker and a little glossy,
 // and puddles are dark mirrors. What they mirror is traced in the shader,
 // not drawn twice: the baked city (by direction), the billboard and the
 // players (a ray to their flat cards; the 3D ones are drawn mirrored,
@@ -1500,7 +1606,77 @@ function puddleTex(C) {
   return t;
 }
 
-function groundMaterial(ground, grain, LAMPS, wet, mirror) {
+// the scanned asphalt: Poly Haven's Asphalt Floor (CC0), 1k (models/rain/README.md)
+function asphaltTex(f) {
+  const { t } = fileTex('models/rain/' + f);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+  return t;
+}
+// how much of the sun gets past the net to the point w (0..1): the scene's
+// light is baked, but the game draws its own net. The tape and the posts
+// stop it all, the mesh a little.
+const NET_SUN = (C) => `
+      ${SUN_GLSL}
+      float netSun(vec3 w) {
+        float t = -w.z / SUN.z;
+        if (t < 0.0 || t > 6.0) return 1.0;
+        float x = abs(w.x + SUN.x * t), y = SUN.y * t, e = 0.004 + 0.012 * t;
+        float top = mix(${C.NET_C.toFixed(3)}, ${C.NET_P.toFixed(3)}, min(1.0, x / ${C.POST_X.toFixed(3)}));
+        float under = 1.0 - smoothstep(top - e, top + e, y), in_ = 1.0 - smoothstep(${C.POST_X.toFixed(3)} - e, ${C.POST_X.toFixed(3)} + e, x);
+        float post = (1.0 - smoothstep(0.08 - e, 0.08 + e, abs(x - ${C.POST_X.toFixed(3)}))) * (1.0 - smoothstep(1.17, 1.21, y));
+        return 1.0 - max(under * in_ * mix(0.3, 0.9, smoothstep(top - 0.06 - e, top - 0.06 + e, y)), post);
+      }
+      // the shade's own light is the sky's, so it is bluer
+      vec3 inShade(vec3 c, float sun) { return c * mix(vec3(0.3, 0.38, 0.52), vec3(1.0), sun); }
+`;
+// The court late in the afternoon: the bake's sunlight, the scan's grit
+// lit from the sun's side, and a little sheen towards it
+const GRIT = (G) => `vec2(${(0.02 / (G.x1 - G.x0)).toFixed(6)}, ${(0.02 / (G.y1 - G.y0)).toFixed(6)})`;
+function dayGround(ground) {
+  const G = GROUND, C = CT.R2D.COURT;
+  return new THREE.ShaderMaterial({
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), camPos: { value: new THREE.Vector3() }, map: { value: ground }, grain: { value: concreteTex() },
+      asphalt: { value: asphaltTex('asphalt.jpg') }, asphaltN: { value: asphaltTex('asphalt_nor.jpg') } },
+    fog: true,
+    vertexShader: `
+      varying vec2 vUv; varying vec3 vW;
+      #include <fog_pars_vertex>
+      void main() {
+        vUv = uv;
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vW = w.xyz;
+        vec4 mvPosition = viewMatrix * w;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `
+      uniform sampler2D map, grain, asphalt, asphaltN; uniform vec3 camPos;
+      varying vec2 vUv; varying vec3 vW;
+      #include <fog_pars_fragment>
+      ${NET_SUN(C)}
+      void main() {
+        // (the scan and the grain as in groundMaterial)
+        vec2 aUv = vW.xz / 2.35;
+        vec3 as = texture2D(asphalt, aUv).rgb;
+        float g0 = texture2D(grain, vUv * vec2(${((G.x1 - G.x0) / 10).toFixed(2)}, ${((G.y1 - G.y0) / 10).toFixed(2)})).r;
+        vec3 tn = texture2D(asphaltN, aUv, 1.0).xyz * 2.0 - 1.0, n = normalize(vec3(tn.x * 1.1, tn.z, -tn.y * 1.1));
+        // (looked up a few mm to the side with the grit, so that close up the edges of cracks and paint are gritty, not smooth)
+        vec3 base = texture2D(map, vUv + tn.xy * ${GRIT(G)}).rgb * (1.0 + (as.r / 0.51 - 1.0) * 1.1) * (1.0 + (g0 - 0.5) * 0.5);
+        float sun = netSun(vW);
+        vec3 col = inShade(base * DAY_GROUND, sun) * (0.6 + 0.4 * clamp(dot(n, SUN) / SUN.y, 0.0, 2.5));
+        vec3 v = normalize(camPos - vW), h = normalize(v + SUN);
+        float lit = smoothstep(0.08, 0.3, dot(base, vec3(0.3, 0.59, 0.11)));   // (none of it in the bake's shadows)
+        col += SUN_C * 0.014 * pow(max(dot(n, h), 0.0), 14.0) * (0.3 + pow(1.0 - max(v.y, 0.0), 3.0)) * sun * lit;
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+    defines: { DAY_GROUND: 'vec3(2.2, 2.0, 1.42)' },
+  });
+}
+
+function groundMaterial(ground, LAMPS, mirror) {
   const G = GROUND, C = CT.R2D.COURT;
   const lamps = LAMPS.map(([x, y]) => V(x * 0.75, y, 7.37));
   // the baked lamp colours: amber, and the pink and cyan paled half to white (scene.py)
@@ -1515,19 +1691,14 @@ function groundMaterial(ground, grain, LAMPS, wet, mirror) {
     cardInv: { value: [new THREE.Matrix4(), new THREE.Matrix4()] }, cardOn: { value: [0, 0] },
     ball: { value: new THREE.Vector4(0, -10, 0, 0.05) }, ballOn: { value: 0 },
   }]);
-  u.map = { value: ground }; u.grain = { value: grain };
-  // the scanned asphalt: Poly Haven's Asphalt Floor (CC0), 1k (models/rain/README.md)
-  for (const [k, f] of [['asphalt', 'asphalt.jpg'], ['asphaltN', 'asphalt_nor.jpg']]) {
-    const t = fileTex('models/rain/' + f).t;
-    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
-    u[k] = { value: t };
-  }
+  u.map = { value: ground }; u.grain = { value: concreteTex() };
+  u.asphalt = { value: asphaltTex('asphalt.jpg') }; u.asphaltN = { value: asphaltTex('asphalt_nor.jpg') };
   u.puddles = { value: puddleTex(CT.R2D.COURT) };
   Object.assign(u, mirror);
   const m = new THREE.ShaderMaterial({
     uniforms: u, fog: true,
-    defines: { WET: wet ? 1 : 0, DW: C.DW.toFixed(3), SW: C.SW.toFixed(3), HL: C.HL.toFixed(3), SL: C.SL.toFixed(3), NL: lamps.length, GX0: G.x0.toFixed(2), GW: (G.x1 - G.x0).toFixed(2), GY0: G.y0.toFixed(2), GH: (G.y1 - G.y0).toFixed(2),
-      CW: CARD_W.toFixed(2), CUP: CARD_UP.toFixed(2), CDN: CARD_DOWN.toFixed(2), SKY_DIM: '0.55', DRY_K: '0.68', BOARD_K: BOARD_DIM.toFixed(2) },
+    defines: { DW: C.DW.toFixed(3), SW: C.SW.toFixed(3), HL: C.HL.toFixed(3), SL: C.SL.toFixed(3), NL: lamps.length, GX0: G.x0.toFixed(2), GW: (G.x1 - G.x0).toFixed(2), GY0: G.y0.toFixed(2), GH: (G.y1 - G.y0).toFixed(2),
+      CW: CARD_W.toFixed(2), CUP: CARD_UP.toFixed(2), CDN: CARD_DOWN.toFixed(2), SKY_DIM: '0.55', BOARD_K: BOARD_DIM.toFixed(2) },
     vertexShader: `
       varying vec2 vUv; varying vec3 vW;
       #include <fog_pars_vertex>
@@ -1562,7 +1733,6 @@ function groundMaterial(ground, grain, LAMPS, wet, mirror) {
         return textureLod(tex, (q - lo) / (hi - lo), lod);
       }
       void main() {
-        // the baked ground, as the dry theme draws it (bakedMaterial: gain 0.85, grain 0.4, desat 0.15)
         // the scanned asphalt (models/rain: r = albedo, g = roughness, b = height;
         // a 2.35 m tile), over the baked light; the procedural grain at a
         // 10 m scale breaks up the tile's repeat in the distance
@@ -1574,8 +1744,8 @@ function groundMaterial(ground, grain, LAMPS, wet, mirror) {
         base = mix(base, vec3(dot(base, vec3(0.3, 0.59, 0.11))), 0.15);
         // how deep the water is here; the asphalt's low spots fill first
         float deep = texture2D(puddles, vUv).r - (as.b - 0.62) * 0.3;
-        float pud = WET > 0 ? smoothstep(0.64, 0.7, deep) : 0.0;
-        float damp = WET > 0 ? smoothstep(0.4, 0.66, deep) : 0.0;
+        float pud = smoothstep(0.64, 0.7, deep);
+        float damp = smoothstep(0.4, 0.66, deep);
         // the surface's tilt: the scan's normal map, flat water with rain rings
         // (a softer mip, so the grit doesn't sparkle and shimmer as the camera moves)
         vec3 tn = texture2D(asphaltN, aUv, 1.0).xyz * 2.0 - 1.0;
@@ -1591,29 +1761,28 @@ function groundMaterial(ground, grain, LAMPS, wet, mirror) {
           n = normalize(mix(n, nw, pud));
         }
         // water sits in the pits, so they are glossier than the stone tops
-        float rough = WET > 0 ? mix(mix(0.16, 0.36, smoothstep(0.5, 0.75, as.b)) * (0.8 + as.g * 0.25), 0.03, pud)
-          : 0.42 + as.g * 0.15;   // dry: a dull sheen, worn tops a little shinier
+        float rough = mix(mix(0.16, 0.36, smoothstep(0.5, 0.75, as.b)) * (0.8 + as.g * 0.25), 0.03, pud);
         // what the surface mirrors
         vec3 v = normalize(vW - camPos);
         vec3 rd = reflect(v, n);
         rd.y = max(rd.y, 0.002);
         float lod = rough * 9.0;
-        // the night sky, and the baked city where the strip is (loadSkyline: -4..14 degrees)
+        // the night sky, and the baked city where the strip is (NIGHT_BAND: -4..14 degrees)
         vec3 env = mix(vec3(0.02, 0.022, 0.05), vec3(0.09, 0.05, 0.11), exp(-rd.y * 6.0));
-        if (WET > 0 && skyOn > 0.5 && rd.y < 0.242) {   // (under 14 degrees)
+        if (skyOn > 0.5 && rd.y < 0.242) {   // (under 14 degrees)
           float lat = degrees(asin(min(rd.y, 1.0)));
           vec2 su = vec2(atan(rd.x, -rd.z) / (2.0 * PI) + 0.5, (lat + 4.0) / 18.0);
           if (su.y < 1.0) { vec4 s = textureLod(sky, su, lod); env = mix(env, s.rgb * SKY_DIM, s.a); }
         }
-        if (WET > 0 && boardOn > 0.0) {
+        if (boardOn > 0.0) {
           vec4 b = hitCard(boardInv, vW, rd, -boardSize * 0.5, boardSize * 0.5, board, lod);
           env = mix(env, b.rgb * BOARD_K * boardOn, b.a);
         }
-        if (WET > 0 && cardOn[0] > 0.5) { vec4 c = hitCard(cardInv[0], vW, rd, vec2(-CW * 0.5, -CDN), vec2(CW * 0.5, CUP), card0, lod * 0.5); env = mix(env, c.rgb, c.a); }
-        if (WET > 0 && cardOn[1] > 0.5) { vec4 c = hitCard(cardInv[1], vW, rd, vec2(-CW * 0.5, -CDN), vec2(CW * 0.5, CUP), card1, lod * 0.5); env = mix(env, c.rgb, c.a); }
+        if (cardOn[0] > 0.5) { vec4 c = hitCard(cardInv[0], vW, rd, vec2(-CW * 0.5, -CDN), vec2(CW * 0.5, CUP), card0, lod * 0.5); env = mix(env, c.rgb, c.a); }
+        if (cardOn[1] > 0.5) { vec4 c = hitCard(cardInv[1], vW, rd, vec2(-CW * 0.5, -CDN), vec2(CW * 0.5, CUP), card1, lod * 0.5); env = mix(env, c.rgb, c.a); }
         // the 3D players, drawn mirrored into a small picture (js/mirror3d.js);
         // the drops' rings bend it
-        if (WET > 0 && mirrorOn > 0.5 && pud > 0.0) {
+        if (mirrorOn > 0.5 && pud > 0.0) {
           vec4 q = mirrorVP * vec4(vW + vec3(n.x, 0.0, n.z) * 1.5, 1.0);
           for (int i = 0; i < 2; i++) {
             vec2 c = (q.xy / q.w * 0.5 + 0.5 - mirrorBox[i].xy) / max(mirrorBox[i].zw, 1e-4);
@@ -1624,7 +1793,7 @@ function groundMaterial(ground, grain, LAMPS, wet, mirror) {
             }
           }
         }
-        if (WET > 0 && ballOn > 0.5) {
+        if (ballOn > 0.5) {
           vec3 oc = vW - ball.xyz;
           float bb = dot(oc, rd), cc = dot(oc, oc) - ball.w * ball.w * mix(4.0, 1.0, pud);
           if (bb < 0.0 && bb * bb > cc) env = vec3(0.95, 1.15, 0.3) * mix(0.6, 1.0, pud);
@@ -1646,15 +1815,6 @@ function groundMaterial(ground, grain, LAMPS, wet, mirror) {
         float fr = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
         float k = mix(0.12 + 0.45 * fr, 0.35 + 0.65 * fr, pud);
         vec3 col = base * mix(0.62, 0.22, pud) * mix(1.0, 0.8, damp) * (1.0 - k * 0.5) + env * k + spec * mix(0.07 + 0.22 * fr, 1.0, pud);
-        if (WET == 0) {
-          // dry: the bake's light, the scan's grit and shading from its bumps, a little lamp sheen
-          // (the grit pushed harder than wet: dry, nothing glints to show it)
-          float shade = 0.55 + 0.6 * dot(n, normalize(vec3(0.25, 1.0, 0.35)));
-          col = base * (1.0 + (as.r / 0.51 - 1.0) * 1.2) * shade + spec * 0.12;
-          // a night exposure: the lit ground no brighter than it reads in the
-          // rain theme by much, and its dark corners lifted a little
-          col *= DRY_K * pow(max(dot(col, vec3(0.3, 0.59, 0.11)), 0.004) / 0.14, -0.22);
-        }
         // the glowing court lines: a cyan halo on the wet ground round each
         // line, and a longer smear of it where the water mirrors it
         vec2 c = vec2(vW.x, -vW.z), a = abs(c);
@@ -1665,7 +1825,7 @@ function groundMaterial(ground, grain, LAMPS, wet, mirror) {
         d = min(d, max(abs(a.y - SL), a.x - SW));
         d = min(d, max(a.x, a.y - SL));
         d = max(d, 0.0);
-        if (WET > 0 && d < 1.6) col += LINE_GLOW * (exp(-d / 0.06) * 0.45 + exp(-d / 0.22) * 0.07) * mix(0.8, 1.3, max(pud, damp * 0.5));
+        if (d < 1.6) col += LINE_GLOW * (exp(-d / 0.06) * 0.45 + exp(-d / 0.22) * 0.07) * mix(0.8, 1.3, max(pud, damp * 0.5));
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -1676,20 +1836,26 @@ function groundMaterial(ground, grain, LAMPS, wet, mirror) {
 }
 
 // worn court lines: patchy paint with the asphalt's grit showing through;
-// in the rain they glow pale cyan
-function wornLines(mat, grain, asphalt, wet) {
-  const m = mat.clone();
-  if (wet) m.color = new THREE.Color(0.95, 1.35, 1.5);   // pale cyan, a little above white so the glow pass just catches it
-  else m.color.multiplyScalar(0.84);   // (down with the ground)
+// in the rain they glow pale cyan, by day they are white in a warm light
+// (day: the daytime deck's picture; nothing at night)
+function wornLines(mat, asphalt, day) {
+  const m = mat.clone(), G = GROUND;
+  m.color = day ? new THREE.Color(1.75, 1.6, 1.4) : new THREE.Color(0.95, 1.35, 1.5);   // pale cyan, a little above white so the glow pass just catches it
+  m.customProgramCacheKey = () => 'lines' + (day ? ' day' + day.image.width : '');
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.grain = { value: grain };
+    sh.uniforms.grain = { value: concreteTex() };
     sh.uniforms.asphalt = { value: asphalt };
+    if (day) sh.uniforms.deck = { value: day };
     sh.vertexShader = 'varying vec3 vW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = 'uniform sampler2D grain, asphalt;\nvarying vec3 vW;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+    sh.fragmentShader = 'uniform sampler2D grain, asphalt;\nvarying vec3 vW;\n' + (day ? 'uniform sampler2D deck;\n' + NET_SUN(CT.R2D.COURT) : '') + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
       float patchy = smoothstep(0.38, 0.62, texture2D(grain, vW.xz / 7.0).r);
       // the asphalt's grit shows through the paint
       vec3 as = texture2D(asphalt, vW.xz / 2.35).rgb;
-      diffuseColor.rgb *= mix(0.4, 0.95, patchy) * mix(1.0, as.r / 0.51, 0.7) * smoothstep(0.3, 0.6, as.b + 0.15);`);
+      diffuseColor.rgb *= mix(0.4, 0.95, patchy) * mix(1.0, as.r / 0.51, 0.7) * smoothstep(0.3, 0.6, as.b + 0.15);${day ? `
+      // near by, the deck's cracks run through the paint (the bake has the lines too, white, so what is dark there is a crack)
+      vec3 under = texture2D(deck, vec2((vW.x - (${G.x0.toFixed(2)})) / ${(G.x1 - G.x0).toFixed(2)}, (-vW.z - (${G.y0.toFixed(2)})) / ${(G.y1 - G.y0).toFixed(2)}), -1.0).rgb;
+      diffuseColor.rgb *= mix(smoothstep(${day.image.width > 3000 ? '0.12, 0.8' : '0.05, 0.4'}, under.r), 1.0, smoothstep(9.0, 20.0, 1.0 / gl_FragCoord.w));
+      diffuseColor.rgb = inShade(diffuseColor.rgb, netSun(vW));` : ''}`);
   };
   return m;
 }
@@ -1740,6 +1906,7 @@ function buildRain(scene) {
 // for the net posts and the billboard's frame. The baked rooftop has no live
 // lights, so the shine is a painted matcap: amber from the lamps above, cyan
 // from the lines below.
+const METAL_NIGHT = 2.6;
 let metal = null;
 function metalMat() {
   if (metal) return metal;
@@ -1758,8 +1925,77 @@ function metalMat() {
     hot(70, 116, 30, 'rgba(110,230,255,0.55)');  // the lines' glow from below
   });
   // (brighter than white: the rust map is dark, and the rooftop is dim)
-  metal = new THREE.MeshMatcapMaterial({ matcap: cap, map: rust, color: new THREE.Color(2.6, 2.6, 2.6) });
+  metal = new THREE.MeshMatcapMaterial({ matcap: cap, map: rust, color: new THREE.Color(METAL_NIGHT, METAL_NIGHT, METAL_NIGHT) });
   return metal;
+}
+
+// By day the sun shows the steel for what it is: pale grey paint, gone to
+// rust at the joints and the feet, with streaks running down from them. The
+// same scan says where the paint has held; `wear` (0..1, worked out per
+// corner from where it is) how much of it is gone.
+let steel = null;
+function steelMat() {
+  if (steel) return steel;
+  const rust = metalMat().map, m = litMat({ color: 0xffffff, roughness: 0.6, metalness: 0 }, { round: 0.2 }), lit = m.onBeforeCompile;
+  m.onBeforeCompile = (s) => {
+    lit(s);
+    s.uniforms.rust = { value: rust };
+    s.vertexShader = 'attribute vec3 aSteel; varying vec3 vSteel;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSteel = aSteel;');
+    s.fragmentShader = 'uniform sampler2D rust; varying vec3 vSteel;\n' + s.fragmentShader
+      .replace('#include <color_fragment>', `
+        vec3 scan = texture2D(rust, vSteel.xy / 1.7).rgb, far = texture2D(rust, vSteel.xy * vec2(0.23, 0.16) + 0.37).rgb;
+        float bare = smoothstep(0.1, 0.75, 1.0 - scan.b / (scan.r + 0.01)) * 0.62 + smoothstep(0.1, 0.75, 1.0 - far.b / (far.r + 0.01)) * 0.38;
+        float run = texture2D(rust, vec2(vSteel.x * 0.9, vSteel.y * 0.045)).r;   // (stretched tall: the streaks)
+        float gone = clamp(vSteel.z * (0.6 + 1.6 * run), 0.0, 1.0), rusty = smoothstep(-0.2, 0.2, bare - 1.0 + gone);
+        float grit = dot(scan, vec3(0.4, 0.4, 0.2));
+        vec3 paint = vec3(0.27, 0.285, 0.28) * (0.75 + 0.9 * grit);
+        paint = mix(paint, vec3(0.2, 0.135, 0.09), 0.7 * smoothstep(0.1, 0.6, gone));   // (stained before it goes)
+        diffuseColor.rgb = mix(paint, mix(vec3(0.075, 0.036, 0.022), vec3(0.23, 0.105, 0.05), smoothstep(0.02, 0.2, grit)), rusty);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.5, 0.95, rusty);');
+  };
+  m.customProgramCacheKey = () => 'real3d-steel';
+  return steel = m;
+}
+// A steel part for steelMat: where each corner is on it, in metres (across
+// and up a flat side, or round and along a pipe), and its wear(x, y, z)
+function steelPart(geo, wear, girth = 0, len = 0) {
+  const { position: p, normal: n, uv } = geo.attributes, a = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)], [nx, ny, nz] = [n.getX(i), n.getY(i), n.getZ(i)].map(Math.abs);
+    a.set(girth ? [uv.getX(i) * girth, uv.getY(i) * len, wear(x, y, z)] : [nx > nz ? z : x, ny > 0.7 ? z : y, wear(x, y, z)], i * 3);
+  }
+  geo.setAttribute('aSteel', new THREE.BufferAttribute(a, 3));
+  return geo;
+}
+// a pipe from a to b, in short lengths so that its wear can change along it
+function pipe(a, b, r, wear, sides = 14) {
+  const d = new THREE.Vector3().subVectors(b, a), len = d.length();
+  const geo = new THREE.CylinderGeometry(r, r, len, sides, Math.max(1, Math.round(len / 0.45)), true)
+    .applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())).translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+  return steelPart(geo, wear, 2 * Math.PI * r, len);
+}
+// The billboard's steel by day, all one mesh: the frame, two stout pipes down
+// to the roof next door (down m below ours), cross pipes and braces between
+// them, with collars where they meet and plates at the feet
+function signSteel(B, T, D, down) {
+  const P = (x, y, z = -0.1) => new THREE.Vector3(x, y, z), top = B.z - T, X = B.w * 0.3, R = 0.21;
+  const hi = B.z - 1.0, lo = 0.35, joints = [top, hi, lo];
+  // (rust starts at a joint and runs down from it; the feet stand in the wet)
+  const legs = (x, y) => Math.max(0.1, 0.62 * Math.exp(-Math.max(0, y + down) / 0.6), ...joints.map((j) => (y > j + 0.12 ? 0 : 0.46 * Math.exp(-(j + 0.12 - y) / 0.8))));
+  const between = (x) => 0.1 + 0.36 * Math.exp(-(X - Math.min(X, Math.abs(x))) / 0.5);
+  const box = (w, h, d, x, y, z = -0.06) => new THREE.BoxGeometry(w, h, d, Math.max(1, Math.round(w / 0.5)), Math.max(1, Math.round(h / 0.5)), 1).translate(x, y, z);
+  const rim = (x, y) => 0.12 + 0.34 * Math.exp(-Math.hypot(B.w / 2 - Math.abs(x), y - B.z) / 1.1) + 0.2 * Math.exp(-Math.max(0, y - B.z) / 0.5) * (0.5 + 0.5 * Math.sin(x * 1.3 + Math.sin(x * 0.7) * 2));
+  const parts = [];
+  for (const [w, h, x, y] of [[B.w + 2 * T, T, 0, B.z + B.h + T / 2], [B.w + 2 * T, T, 0, B.z - T / 2], [T, B.h, -(B.w + T) / 2, B.z + B.h / 2], [T, B.h, (B.w + T) / 2, B.z + B.h / 2]]) parts.push(steelPart(box(w, h, D, x, y), rim));
+  for (const x of [-X, X]) {
+    parts.push(pipe(P(x, -down), P(x, top), R, legs, 18));
+    for (const y of [...joints.map((j) => j - (j === top ? 0.06 : 0)), -down + 0.42]) parts.push(steelPart(new THREE.CylinderGeometry(R + 0.07, R + 0.07, 0.11, 18).translate(x, y, -0.1), () => 0.4, 2 * Math.PI * R, 0.11));
+    parts.push(steelPart(box(1.15, 0.09, 1.15, x, -down + 0.045, -0.1), () => 0.55));
+    for (const [w, d] of [[0.95, 0.05], [0.05, 0.95]]) parts.push(steelPart(box(w, 0.34, d, x, -down + 0.24, -0.1), () => 0.5));
+  }
+  for (const y of [hi, lo]) parts.push(pipe(P(-X, y), P(X, y), 0.1, between));
+  for (const k of [-1, 1]) parts.push(pipe(P(-X * k, lo, -0.1 - 0.07 * k), P(X * k, hi, -0.1 - 0.07 * k), 0.055, between, 10));
+  return new THREE.Mesh(mergeGeometries(parts), steelMat());
 }
 
 // the net posts (both 3D themes): thick steel, a cap, a foot plate and a winder
@@ -1777,16 +2013,19 @@ function buildMetalPosts(scene, C) {
     // the winder on the side of the post
     const wind = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 0.08), mat);
     wind.position.set(x + Math.sign(x) * 0.08, h * 0.55, 0);
+    steelPart(pole.geometry, (_, y) => 0.2 + 0.7 * Math.exp(-(y + h / 2) / 0.16), 0.5, h);
+    for (const [m, girth] of [[top, 0.5], [foot, 1.1], [wind, 0]]) steelPart(m.geometry, () => (m === foot ? 0.85 : 0.4), girth, 0.05);
     grp.add(pole, top, foot, wind);
   }
   scene.add(grp);
+  grp.userData.setDay = (day) => { for (const m of grp.children) m.material = day ? steelMat() : mat; };
   return grp;
 }
 
 // the net: dark steel wire in square cells, lit from above, with rust at
 // some joints and, in the rain, drops caught on it. One texture holds 4 x 4
 // cells (6 cm each) so they don't repeat cell by cell.
-function wireNetMaterial(C, wet) {
+function wireNetMaterial(C, day) {
   const CELL = 0.06, K = 4, P = 32;   // P pixels a cell
   let seed = 5;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -1807,7 +2046,7 @@ function wireNetMaterial(C, wet) {
       const x = Math.floor(rnd() * K) * P, y = Math.floor(rnd() * K) * P;
       g.fillStyle = 'rgba(120,62,30,0.8)'; g.fillRect(x - 3, y - 3, 6, 6);
     }
-    for (let k = 0; k < (wet ? 7 : 0); k++) {
+    for (let k = 0; k < (day ? 0 : 7); k++) {
       const x = rnd() * w, y = Math.floor(rnd() * K) * P + 3.5;
       g.fillStyle = 'rgba(200,235,255,0.9)'; g.beginPath(); g.arc(x, y, 1.8, 0, Math.PI * 2); g.fill();
     }
@@ -1816,5 +2055,5 @@ function wireNetMaterial(C, wet) {
   tex.anisotropy = 4;
   tex.repeat.set((2 * C.POST_X) / (CELL * K), 1 / (CELL * K));
   // (the sheet's v runs 0..1 over its height, so one repeat a K-cell band)
-  return new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.25, 1.3, 1.4), transparent: true, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
+  return new THREE.MeshBasicMaterial({ map: tex, color: day ? new THREE.Color(1.6, 1.5, 1.4) : new THREE.Color(1.25, 1.3, 1.4), transparent: true, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
 }

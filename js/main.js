@@ -2725,6 +2725,7 @@
     document.querySelectorAll('[data-theme]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.theme === value)));
     $('courtPill').textContent = 'Court: ' + THEME_NAME[value];
     CT.setTheme(renderer, value);
+    document.body.classList.toggle('byday', value === 'concrete');
     updateRain();
     // settings that only a 3D theme uses are greyed out under the others
     document.querySelectorAll('[data-storm]').forEach((b) => { b.disabled = value !== 'rain'; });

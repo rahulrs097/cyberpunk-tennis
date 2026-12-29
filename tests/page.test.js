@@ -76,6 +76,19 @@ test('the 3D players and cars are there, and kept for offline once fetched', () 
   for (const f of ['people3d', 'real3d', 'cars3d', 'glow3d', 'mirror3d', 'render3d']) assert.match(`/js/${f}.js`, lazy);
 });
 
+test('Concrete 3D has its own daytime scenery, lit by the same sun as the players', () => {
+  const lazy = new RegExp(/const LAZY = \/(.+)\/;/.exec(read('sw.js'))[1]);
+  for (const f of ['ground.jpg', 'ground_2k.jpg', 'props.jpg', 'props_2k.jpg', 'props.glb', 'skyline.jpg']) {
+    assert.ok(fs.statSync(path.join(root, 'models/day', f)).size > 1000);
+    assert.match(`/models/day/${f}`, lazy);
+  }
+  // the bake, the city's picture and the live shading must agree on where the sun is
+  const [, el, az] = /const DAY = \{ el: (-?\d+), az: (-?\d+),/.exec(read('js/real3d.js'));
+  for (const f of ['day.py', 'skyline_day.py']) assert.match(read('tools/rooftop-bake/' + f), new RegExp(`^SUN_EL, SUN_AZ = ${el}, ${az}\\b`, 'm'));
+  const [, lat0, lat1] = /^LAT0, LAT1 = (-?\d+), (-?\d+)/m.exec(read('tools/rooftop-bake/skyline_day.py'));
+  assert.match(read('js/render3d.js'), new RegExp(`DAY_BAND = \\[${lat0}, ${lat1 - lat0},`));
+});
+
 test('a broken pixel never reaches the glow', () => {
   // (glow3d.js rewrites this line of three.js's shader: if an update of
   // three.js words it differently, the guard would quietly do nothing)
