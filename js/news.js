@@ -8,7 +8,7 @@
       "v": "1.18.2",
       "date": "2026-12-29",
       "notes": [
-        "The ball now bounces off parked cars and the low wall round the roof instead of passing through them.",
+        "The ball no longer passes through parked cars: a car stops it dead. It bounces off the low wall round the roof.",
         "A ball that clears the wall drops off the roof instead of bouncing on thin air."
       ]
     },

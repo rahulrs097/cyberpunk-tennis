@@ -225,7 +225,7 @@
   // in render.js / scene2d.js and the 3D bake put it in the same place along
   // the court; the 3D roof is wider). The parked cars stand on the deck. The
   // court being drawn tells the physics where they are (setScenery), so the
-  // ball rebounds off what you see. Only the live ball hits them (hitScenery):
+  // ball meets what you see. Only the live ball hits them (hitScenery):
   // the shot solver's flights never get that far.
   const ROOF = { EDGE: 17.5, BACK: -21.5, X: 28, WALL: 1.0, THICK: 0.3 };
   // how much of its speed into a thing the ball keeps (e), and along it (f)
@@ -274,8 +274,9 @@
   }
 
   // After a step of the live ball from `from` (its position before the
-  // step): did it run into a wall or a car? If so it rebounds off it, and
-  // this says what it hit and how hard ({ what, speed, x, y, z }).
+  // step): did it run into a wall or a car? A wall it rebounds off; a car
+  // swallows it (the ball goes out of play). This says what it hit and how
+  // hard ({ what, speed, x, y, z }).
   function hitScenery(b, from) {
     if (!SCENE) setScenery(null);
     const p = b.pos, v = b.vel, R = PHYS.R;
@@ -302,6 +303,14 @@
       }
       const vn = v.x * n.x + v.y * n.y + v.z * n.z;
       if (vn >= 0) return null;
+      // A car swallows the ball (Rahul): it's gone, wherever it struck. Each
+      // court parks its own kinds of car, so a rebound off one could fly
+      // where another court's car would have stopped it.
+      if (s.what === 'car') {
+        b.active = false;
+        v.x = v.y = v.z = 0;
+        return { what: 'car', speed: -vn, x: p.x, y: p.y, z: p.z };
+      }
       const m = STUFF[s.what];
       const tx = v.x - vn * n.x, ty = v.y - vn * n.y, tz = v.z - vn * n.z;
       v.x = tx * m.f - m.e * vn * n.x; v.y = ty * m.f - m.e * vn * n.y; v.z = tz * m.f - m.e * vn * n.z;

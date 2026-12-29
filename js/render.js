@@ -1728,7 +1728,9 @@
   function trailWidth(r) { return r.fx && r.fx.hero ? 1 - CT.clamp(r.fx.hero.w, 0, 1) : 1; }
   function drawBall(ctx, r, g) {
     const b = g.ball;
-    if (!b.active) return;
+    // (nor once it has gone over the edge of the roof and dropped below the
+    // deck: the flat court has no depth to hide it behind)
+    if (!b.active || b.pos.z < 0) return;
     const sh = ballShadow(b.pos.z, 0.09);
     // (no shadow on the deck once it's gone over the edge of the roof)
     if (CT.onDeck(b.pos.x, b.pos.y)) drawShadow(ctx, r, b.pos.x, b.pos.y, sh.rad, sh.alpha);
@@ -2066,9 +2068,15 @@
     sceneN++;
   }
 
+  // Bounce marks are only drawn inside the yellow parking lines and short of
+  // the cars behind the baselines: further out they would show through the
+  // parked cars in front of them.
+  const onCourtArea = (m) => Math.abs(m.x) < COURT.PARK && m.y > -16 && m.y < LOT_EDGE - 0.3;
+
   // Over the 3D view: what drawScene draws on the court that isn't scenery.
   function drawOverlay(ctx, r, g, human, info, land) {
     for (const m of g.marks) {
+      if (!onCourtArea(m)) continue;
       ctx.strokeStyle = `rgba(228,255,74,${(1 - m.age / 1.2) * 0.8})`;
       ctx.lineWidth = 1.5;
       if (groundEllipse(ctx, r, m.x, m.y, 0.12 + m.age * 0.5)) ctx.stroke();
@@ -2088,6 +2096,7 @@
     S.drawCourt(ctx, r);
 
     for (const m of g.marks) {
+      if (!onCourtArea(m)) continue;
       ctx.strokeStyle = `rgba(228,255,74,${(1 - m.age / 1.2) * 0.8})`;
       ctx.lineWidth = 1.5;
       if (groundEllipse(ctx, r, m.x, m.y, 0.12 + m.age * 0.5)) ctx.stroke();

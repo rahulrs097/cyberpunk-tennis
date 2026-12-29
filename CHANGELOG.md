@@ -25,7 +25,7 @@ makes a GitHub release from the same notes.
 
 ## 1.18.2 - 2026-12-29
 
-- The ball now bounces off parked cars and the low wall round the roof instead of passing through them.
+- The ball no longer passes through parked cars: a car stops it dead. It bounces off the low wall round the roof.
 - A ball that clears the wall drops off the roof instead of bouncing on thin air.
 
 ## 1.18.1 - 2026-12-29

@@ -2179,7 +2179,7 @@ function flyAtScenery(CT, pos, vel, secs = 1.5, cars = [CAR]) {
   const b = CT.makeBall();
   Object.assign(b, { pos: { ...pos }, vel: { ...vel }, active: true, inFlight: true });
   const hits = [], path = [];
-  for (let t = 0; t < secs; t += CT.PHYS.DT) {
+  for (let t = 0; t < secs && b.active; t += CT.PHYS.DT) {
     const from = { ...b.pos };
     CT.stepBall(b, CT.PHYS.DT);
     const h = CT.hitScenery(b, from);
@@ -2189,23 +2189,29 @@ function flyAtScenery(CT, pos, vel, secs = 1.5, cars = [CAR]) {
   return { b, hits, path };
 }
 
-test('a ball rebounds off a parked car instead of going through it, and off its roof when it drops on it', () => {
+test('a parked car swallows the ball, whether it strikes the nose, the flank or the roof', () => {
   const CT = loadEngine(1);
-  // low, at the car's nose: it knocks back towards the court and never gets inside
-  const side = flyAtScenery(CT, { x: 5, y: 0, z: 0.5 }, { x: 15, y: 0, z: 1 });
-  assert.equal(side.hits[0].what, 'car');
-  assert.ok(side.b.vel.x < 0 || side.b.pos.x < CAR.x - CAR.len / 2, 'back off the car: ' + side.b.vel.x);
-  assert.ok(side.path.every((p) => p.x < CAR.x - CAR.len / 2 + 0.01 || p.z > 0.5), 'never in the car');
+  const gone = (r, msg) => {
+    assert.equal(r.hits.length, 1, msg);
+    assert.equal(r.hits[0].what, 'car', msg);
+    assert.equal(r.b.active, false, msg);
+    const p = r.path[r.path.length - 1], h = r.hits[0];
+    assert.ok(Math.hypot(p.x - h.x, p.y - h.y, p.z - h.z) < 1e-9, msg + ': stays where it went in');
+  };
+  // low, at the car's nose
+  const nose = flyAtScenery(CT, { x: 5, y: 0, z: 0.5 }, { x: 15, y: 0, z: 1 });
+  gone(nose, 'nose');
+  assert.ok(nose.hits[0].x < CAR.x - CAR.len / 2, 'at the nose: ' + nose.hits[0].x);
   // along the bay, into its flank
   const flank = flyAtScenery(CT, { x: 10, y: -5, z: 0.4 }, { x: 0, y: 10, z: 1.5 });
-  assert.equal(flank.hits[0].what, 'car');
-  assert.ok(flank.path.every((p) => p.y < -CAR.wid / 2 + 0.01 || p.z > 1.45), 'never through its side');
-  // dropped on the roof: it bounces up off the roof, a little softer than off the deck
+  gone(flank, 'flank');
+  assert.ok(flank.hits[0].y < -CAR.wid / 2, 'at the side');
+  // dropped on the roof
   const roof = flyAtScenery(CT, { x: 10.5, y: 0, z: 4 }, { x: 0, y: 0, z: 0 }, 1.2);
-  const h = roof.hits[0];
-  assert.equal(h.what, 'car');
-  assert.ok(Math.abs(h.z - (1.4 + CT.PHYS.R)) < 0.02, 'on the roof: ' + h.z);
-  assert.ok(roof.path.every((p) => p.z > 1.4), 'stays on top');
+  gone(roof, 'roof');
+  assert.ok(Math.abs(roof.hits[0].z - (1.4 + CT.PHYS.R)) < 0.02, 'on the roof: ' + roof.hits[0].z);
+  // and a ball that misses it flies on
+  assert.equal(flyAtScenery(CT, { x: 5, y: 3, z: 0.5 }, { x: 15, y: 0, z: 1 }).hits.length, 0);
 });
 
 test('the parapet stops a low ball, a ball over it falls off the roof, and the deck stops at the edge', () => {
