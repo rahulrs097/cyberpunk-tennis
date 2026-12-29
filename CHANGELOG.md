@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.17.1 - 2026-12-29
+
+- Players now lunge for a ball just out of reach, then take a moment to recover, instead of reaching further while standing still.
+
 ## 1.17.0 - 2026-12-29
 
 - With the scoreboard off (Zen), both players' stamina shows as lights down each end of the billboard.

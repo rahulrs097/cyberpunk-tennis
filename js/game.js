@@ -87,15 +87,26 @@
   // net is on it before it has reacted, so only one hit at it comes back.
   const BLOCK_REACH = 0.5;
   const REACH_ARM = 0.2;
-  // A ball just past someone's reach isn't always clean past them: up to
-  // TOUCH m beyond it they still get a racket on it at full stretch (Rahul,
-  // 2026-12-28: too many points ended in winners, too few in forced errors).
-  // In the nearer TOUCH_SAVE share of that they dig it back, softly, through
-  // the middle; further out, or on the volley, it comes off the frame and
-  // goes out, a forced error. Which one is fixed by how far the ball is, not
-  // by chance.
-  const TOUCH = 0.25;
-  const TOUCH_SAVE = 0.45;
+  // The lunge: a ball about to pass just out of reach gets a last quick
+  // step at it (Rahul, 2026-12-29: a lunge, not extra reach standing still;
+  // it sends the player a little further faster but needs recovery time).
+  // In the last LUNGE_T s before the ball arrives, a player whose run would
+  // leave them up to LUNGE_D m short throws themselves the rest of the way
+  // sideways, and meets it at full stretch (LUNGE_AT of reach), which is
+  // hard to hit cleanly (LUNGE_BAL) and comes back soft. For LUNGE_RECOVER s after it they move
+  // at LUNGE_SLOW of their speed, getting their feet back, and it costs
+  // LUNGE_COST stamina.
+  const LUNGE_T = 0.25, LUNGE_D = 0.4, LUNGE_AT = 0.95;
+  const LUNGE_RECOVER = 0.35, LUNGE_COST = 2;
+  const LUNGE_BAL = 0.6, LUNGE_PACE = 0.5;
+  // The further the lunge had to make up, the less of the racket gets to the
+  // ball: past LUNGE_SAVE of LUNGE_D it comes off the frame and goes wide
+  // (a forced error), sideways at LUNGE_SPRAY m/s, from just past it to the
+  // far end. Fixed by the distance, not by chance. A volley, a stab with no
+  // time to set, only survives a short lunge (LUNGE_SAVE_VOLLEY).
+  const LUNGE_SAVE = 0.5, LUNGE_SAVE_VOLLEY = 0.2, LUNGE_SPRAY = [4, 9];
+  const LUNGE_SLOW = 0.6;       // share of their speed while recovering
+  const lunging = (g, p) => g.time < p.recoverUntil && g.time >= p.recoverUntil - LUNGE_RECOVER - LUNGE_T - 0.05;
   // Choosing its shot, the CPU allows for only this share of how awkward a
   // stretched, jammed or running ball is to hit, so at full stretch it
   // sometimes misses (a forced error) rather than always finding a safe reply.
@@ -105,7 +116,6 @@
   // and sometimes misses them (Rahul, 2026-12-28: the CPU should be more
   // aggressive).
   const ATTACK_GUARD = 0.1;
-  const TOUCH_SPRAY = [4, 9];   // m/s sideways off the frame: just past the save zone, and at the far edge
   const ACCEL = 8;              // m/s² from a standstill to top speed
   const AIM_FULL = 0.6;         // a swipe this many radians off straight aims at the sideline
   const NET_ZONE = 7.5;
@@ -371,7 +381,7 @@
     }
     for (const p of g.players) {
       p.tx = p.x; p.ty = p.y; p.swing = -1; p.pending = null; p.plan = null;
-      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.braking = false; p.atNet = false; p.netSpot = null; p.jumpAt = -1; p.gassedUntil = 0;
+      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.braking = false; p.atNet = false; p.netSpot = null; p.jumpAt = -1; p.gassedUntil = 0; p.lungeUntil = 0; p.recoverUntil = 0;
       p.pattern = null; p.shotN = 0; p.lastTx = 0; p.seenAtNet = false; p.parked = false;
       if (!fresh) p.stamina = Math.min(p.cap, p.stamina + (p.cap - p.stamina) * (changeover ? STAMINA_CHANGEOVER : STAMINA_POINT));
     }
@@ -402,7 +412,7 @@
     m.server = 0; m.firstServe = true;
     for (const p of g.players) {
       p.swing = -1; p.pending = null; p.plan = null; p.cross = null; p.prevRel = null;
-      p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.stamina = 100; p.cap = 100; p.jumpAt = -1; p.gassedUntil = 0;
+      p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.stamina = 100; p.cap = 100; p.jumpAt = -1; p.gassedUntil = 0; p.lungeUntil = 0; p.recoverUntil = 0;
     }
     F.x = 0; F.y = 11; F.tx = F.x; F.ty = F.y;
     g.server = g.drill.serve ? 0 : 1;
@@ -571,34 +581,6 @@
     return lerp(BLOCK_REACH, p.ch.reach, clamp((g.time - p.reactUntil) / REACH_ARM, 0, 1));
   }
 
-  // How far into the touch zone (0..1) the ball is for p, whose racket goes
-  // `reach` to the side, or null if it's in reach or out of touch.
-  function touchShare(g, p, reach) {
-    const b = g.ball, d = Math.abs(b.pos.x - p.x) - reach;
-    if (d <= 0 || d > TOUCH || b.pos.z > p.ch.maxZ || Math.abs(p.fwd * (b.pos.y - p.y)) > 2.8) return null;
-    return d / TOUCH;
-  }
-
-  // p gets a racket on a ball a share q into the touch zone (see TOUCH).
-  // `input` is the swing they meant: a save is only ever a soft dig back
-  // through the middle, and the timing still counts (err).
-  function touchShot(g, p, input, err, q) {
-    const dig = { ...input, memo: undefined, smash: undefined, lob: false, jump: false, pace: Math.min(input.pace, 0.25), over: 0,
-      depth: lerp(0.8, 0.45, q / TOUCH_SAVE), landX: 0, aim: 0, spinDir: -1, curve: 0, clear: 0.5 };
-    const shot = computeShot(g, p, dig, err);
-    shot.note = 'Stretched';
-    shot.touch = true;
-    // (a volley at full stretch can only be stabbed at: no dig back, it comes off the frame)
-    if (q > TOUCH_SAVE || g.ball.bounces === 0) {
-      // off the frame: away to the side the ball was going, and up
-      const b = g.ball, out = Math.sign(b.pos.x - p.x) || 1, k = (q - TOUCH_SAVE) / (1 - TOUCH_SAVE);
-      const fwdV = Math.max(2, Math.abs(b.vel.y) * 0.2);
-      shot.vel = { x: out * lerp(TOUCH_SPRAY[0], TOUCH_SPRAY[1], k), y: p.fwd * fwdV, z: 3 + 2 * (1 - k) };
-      shot.spin = 0; shot.side = 0; shot.framed = true;
-    }
-    return shot;
-  }
-
   function incomingTo(g, p) {
     const b = g.ball;
     return g.phase === 'rally' && b.active && b.inFlight && !b.netted &&
@@ -658,6 +640,10 @@
     const ch = p.ch, b = g.ball, f = staminaF(p), fwd = p.fwd;
     const pos = { x: b.pos.x, y: b.pos.y, z: Math.max(b.pos.z, 0.08) };
     const isServe = g.phase === 'toss';
+    // thrown at it in a lunge, there's no swinging through it: it comes back
+    // softer (LUNGE_PACE), whatever was meant
+    const lunged = !isServe && lunging(g, p);
+    if (lunged) input = { ...input, pace: Math.min(input.pace, LUNGE_PACE) };
     const localX = (pos.x - p.x) * fwd;
     const wing = isServe ? 'fh' : (localX >= -0.05 ? 'fh' : 'bh');
     let kind;
@@ -701,8 +687,11 @@
     // (input.seen: the CPU choosing its shot allows for only part of how
     // awkward the ball is to hit; see STRETCH_SEEN)
     if (Number.isFinite(input.seen)) balance *= input.seen;
+    // thrown at it in a lunge: off balance, and no way to allow for it
+    const lungeBal = lunged && !Number.isFinite(input.seen) ? LUNGE_BAL : 0;
+    if (lunged) note = 'Stretched';
     const e0 = err / W;
-    const e = clamp(e0 + (e0 < 0 ? -balance : balance), -OUTER, OUTER);
+    const e = clamp(e0 + (e0 < 0 ? -1 : 1) * (balance + lungeBal), -OUTER, OUTER);
     // Late forehands drift to the hitter's right, late backhands to the left.
     const drift = e * 0.085 * (wing === 'fh' ? 1 : -1);
     const powerF = Math.max(0.7, 1 - 0.1 * Math.pow(Math.abs(e), 1.5));
@@ -865,6 +854,13 @@
 
   function applyShot(g, p, shot) {
     const b = g.ball;
+    // a long lunge only gets the frame on it (see LUNGE_SAVE)
+    const save = b.bounces === 0 ? LUNGE_SAVE_VOLLEY : LUNGE_SAVE;
+    if (shot.kind !== 'serve' && !g.drill && lunging(g, p) && p.lungeQ > save) {
+      const out = Math.sign(b.pos.x - p.x) || 1, k = (p.lungeQ - save) / (1 - save);
+      shot = { ...shot, vel: { x: out * lerp(LUNGE_SPRAY[0], LUNGE_SPRAY[1], k), y: p.fwd * Math.max(2, Math.abs(b.vel.y) * 0.2), z: 3 + 2 * (1 - k) },
+        spin: 0, side: 0, note: 'Stretched' };
+    }
     b.pos = { ...shot.pos };
     b.vel = shot.vel; b.spin = shot.spin; b.side = shot.side;
     b.active = true; b.inFlight = true; b.bounces = 0; b.netted = false;
@@ -921,8 +917,6 @@
       // wide (past the singles sideline), and the opponent inside their
       // service line, i.e. at the net
       stretched: shot.note === 'Stretched',
-      // (a ball just past their reach that they only got a racket on: see TOUCH)
-      touch: !!shot.touch,
       wide: Math.abs(shot.pos.x) > COURT.SW,
       gassed,
       vsNet: Math.abs(g.players[1 - p.side].y) < COURT.SL,
@@ -975,8 +969,6 @@
   // missed by being late, not by being out of reach.
   function tryHit(g, p, input, err, at) {
     if (!canReach(g, p)) {
-      const q = g.drill ? null : touchShare(g, p, p.ch.reach);
-      if (q !== null) { applyShot(g, p, touchShot(g, p, input, err, q)); return true; }
       swingMiss(g, p, at && reachedAt(p, at) ? 'Too late' : 'Out of reach', at); return false;
     }
     const shot = computeShot(g, p, input, err);
@@ -1427,8 +1419,8 @@
       if (step % 2 || fwd * b.pos.y >= 0) continue;
       const z = b.pos.z;
       if (z > o.ch.maxZ || (bounces === 0 && (g.ball.isServe || z < 0.3)) || (bounces > 0 && z < 0.1)) continue;
-      // (a ball they could dig back from the touch zone isn't past them)
-      const lat = Math.max(0, Math.abs(b.pos.x - o.x) - o.ch.reach - TOUCH * TOUCH_SAVE);
+      // (nor one they could still lunge at)
+      const lat = Math.max(0, Math.abs(b.pos.x - o.x) - o.ch.reach - LUNGE_D);
       const dep = Math.max(0, Math.abs(b.pos.y - o.y) - 2.8);
       const dist = Math.hypot(lat, dep);
       const sp = speed * backF((b.pos.y - o.y) / Math.max(Math.hypot(b.pos.x - o.x, b.pos.y - o.y), 1e-6), fwd);
@@ -1929,18 +1921,53 @@
     pointTo(g, h, b.isServe ? 'Ace' : 'Winner');
   }
 
+  // Start a lunge (see LUNGE_T) if the ball is about to pass p just out of
+  // reach and running on wouldn't get them there.
+  function checkLunge(g, p) {
+    if (g.phase !== 'rally' || !incomingTo(g, p) || g.time < p.lungeUntil || g.time < p.recoverUntil) return;
+    if (g.time < p.reactUntil || jumping(g, p) || g.time < p.gassedUntil) return;
+    if (g.control[p.side] === 'cpu' && !c_hasPlan(p)) return;
+    const c = predictCross(g, p, LUNGE_T);
+    if (!c || c.z > p.ch.maxZ) return;
+    const reach = p.ch.reach * LUNGE_AT, gap = Math.abs(c.x - p.x) - reach;
+    if (gap <= 0) return;
+    // where running on (to where they're heading) gets them by then
+    const side = Math.sign(c.x - p.x), sp = moveSpeed(p);
+    const vx = p.moving ? p.v * p.dirX * side : 0, toward = Math.max(0, side * (p.tx - p.x));
+    const run = Math.min(toward, Math.max(0, Math.min(sp, vx + ACCEL * c.t) * c.t));
+    const short = gap - run;
+    if (short <= 0 || short > LUNGE_D) return;
+    p.lungeX = c.x - side * reach;
+    p.lungeV = Math.abs(p.lungeX - p.x) / c.t;
+    p.lungeQ = short / LUNGE_D;
+    p.lungeUntil = g.time + c.t + 0.05;
+    p.recoverUntil = p.lungeUntil + LUNGE_RECOVER;
+    p.stamina = Math.max(0, p.stamina - LUNGE_COST);
+  }
+
   function updatePlayers(g, dt) {
     for (const p of g.players) {
       p.anim += dt;
       if (p.swing >= 0) { p.swing += dt / 0.28; if (p.swing > 1.2) p.swing = -1; }
       const dx = p.tx - p.x, dy = p.ty - p.y;
       const d = Math.hypot(dx, dy);
-      const sp = moveSpeed(p);
+      // (getting their feet back under them after a lunge: slow to start again)
+      const sp = moveSpeed(p) * (g.time < p.recoverUntil ? LUNGE_SLOW : 1);
       if (g.time < p.gassedUntil && !jumping(g, p)) {
         // out of breath after a jump they couldn't afford: rooted to the
         // spot, getting it back
         p.v = 0; p.moving = false;
         if (g.phase === 'rally') p.stamina = Math.min(p.cap, p.stamina + STAMINA_STILL * dt);
+        continue;
+      }
+      if (g.time < p.lungeUntil) {
+        // lunging: a quick step straight across at the ball
+        const left = p.lungeX - p.x, step = Math.min(Math.abs(left), p.lungeV * dt);
+        p.x += Math.sign(left) * step;
+        p.dirX = Math.sign(left) || p.dirX; p.dirY = 0; p.v = step > 0 ? Math.min(p.lungeV, moveSpeed(p)) : 0;
+        p.moving = step > 0;
+        p.tx = p.x; p.ty = p.y;
+        if (g.phase === 'rally') { p.run += step; p.stamina = Math.max(0, p.stamina - step * p.ch.drain); }
         continue;
       }
       if (jumping(g, p)) {
@@ -2013,14 +2040,6 @@
     const b = g.ball;
     if (g.control[p.side] === 'cpu') {
       if (c_hasPlan(p) && canReach(g, p) && Math.abs(b.pos.x - p.x) <= cpuReach(g, p)) { cpuHit(g, p); return true; }
-      // just past its reach: a racket on it at full stretch (see TOUCH)
-      const q = c_hasPlan(p) && !g.drill ? touchShare(g, p, cpuReach(g, p)) : null;
-      if (q !== null) {
-        const input = { aim: 0, pace: 0.25, spinDir: -1, depth: 0.6 };
-        const wing = (b.pos.x - p.x) * p.fwd >= -0.05 ? 'fh' : 'bh';
-        applyShot(g, p, touchShot(g, p, input, cpuTimingError(g, p, wing, 0.25) * (Math.random() < CPU_EARLY ? -1 : 1), q));
-        return true;
-      }
       // got there a step too late: lunge for it anyway
       if (c_hasPlan(p) && Math.abs(b.pos.x - p.x) <= p.ch.reach + 1.2 && b.pos.z <= p.ch.maxZ + 0.5) swingMiss(g, p, 'Out of reach');
     } else if (p.pending) {
@@ -2062,6 +2081,7 @@
     if (g.remote) { stepRemote(g, dt); return; }
     g.time += dt;
     cpuAnticipate(g);
+    for (const p of g.players) checkLunge(g, p);
     updatePlayers(g, dt);
     const b = g.ball;
     if (g.ballWait > 0) g.ballWait -= dt;   // the guest's shot waiting on the racket (SHOT_SHARE)
@@ -2312,7 +2332,7 @@
       side: d.side, kind: oneOf(d.kind, ['serve', 'overhead', 'powerVolley', 'volley', 'power', 'jump'], 'ground'), wing: oneOf(d.wing, ['bh'], 'fh'),
       kmh: num(d.kmh, 0, 400) || 0, spin: oneOf(d.spin, ['Lob', 'Topspin', 'Slice'], 'Flat'), curve: oneOf(d.curve, ['curls right', 'curls left'], ''),
       errMs: num(d.errMs, -2000, 2000) || 0, note: oneOf(d.note, ['Jammed', 'Stretched', 'On the run', 'At your feet'], ''),
-      perfect: d.perfect === true, overhit: d.overhit === true, stretched: d.stretched === true, touch: d.touch === true, wide: d.wide === true, gassed: d.gassed === true, vsNet: d.vsNet === true, unreachable: d.unreachable === true,
+      perfect: d.perfect === true, overhit: d.overhit === true, stretched: d.stretched === true, wide: d.wide === true, gassed: d.gassed === true, vsNet: d.vsNet === true, unreachable: d.unreachable === true,
     }, solid(d)) : null),
     point: (d) => (isSide(d.winner) ? {
       winner: d.winner, text: oneOf(d.text, ['Ace', 'Winner', 'Out', 'Net', 'Double fault'], 'Point'), detail: oneOf(d.detail, ['Net', 'Fault', 'Serve clock']),
