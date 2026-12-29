@@ -29,6 +29,10 @@ makes a GitHub release from the same notes.
 - Its court is a deeper blue, so the ball stands out.
 - Fixed a small stutter early in the first rally in the 3D themes.
 
+## 1.17.3 - 2026-12-29
+
+- The score on the billboard no longer sometimes sits too high, over the games.
+
 ## 1.17.2 - 2026-12-29
 
 - On a lunge or a full stretch, the racket now really reaches the ball.

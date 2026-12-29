@@ -14,6 +14,13 @@
       ]
     },
     {
+      "v": "1.17.3",
+      "date": "2026-12-29",
+      "notes": [
+        "The score on the billboard no longer sometimes sits too high, over the games."
+      ]
+    },
+    {
       "v": "1.17.2",
       "date": "2026-12-29",
       "notes": [
