@@ -2151,3 +2151,20 @@ test('at the end of a point both players slow to a stop instead of heading home'
   assert.equal(g.phase, 'pointOver');
   for (const p of [a, c]) assert.ok(!p.moving && Math.abs(Math.abs(p.x) - 2) < 0.6, 'stopped at ' + p.x.toFixed(2));
 });
+
+test('nobody lunges at a serve, so a serve past the returner is an ace', () => {
+  let aces = 0, serveLunges = 0;
+  for (let i = 0; i < 4; i++) {
+    const CT = loadEngine(200 + i);
+    const ug = CT.updateGame;
+    CT.updateGame = (g, dt) => {
+      const was = g.players.map((p) => p.lungeFrom);
+      ug(g, dt);
+      g.players.forEach((p, j) => { if (p.lungeFrom !== was[j] && g.ball.isServe) serveLunges++; });
+    };
+    const r = playSet(CT, { p0: 'octopus', p1: 'philosopher', control: ['cpu', 'cpu'], extra: levelOpts(CT, 'club') });
+    aces += (r.stats.endings['Ace:0'] || 0) + (r.stats.endings['Ace:1'] || 0);
+  }
+  assert.equal(serveLunges, 0);
+  assert.ok(aces >= 2, `${aces} aces in 4 sets`);
+});

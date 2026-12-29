@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.18.1 - 2026-12-29
+
+- Aces are back: players no longer lunge at a serve.
+
 ## 1.18.0 - 2026-12-29
 
 - Concrete 3D is now played late in the afternoon, with a low sun, long shadows and the city by day. Rain 3D stays at night.

@@ -1417,8 +1417,8 @@
       if (step % 2 || fwd * b.pos.y >= 0) continue;
       const z = b.pos.z;
       if (z > o.ch.maxZ || (bounces === 0 && (g.ball.isServe || z < 0.3)) || (bounces > 0 && z < 0.1)) continue;
-      // (nor one they could still lunge at)
-      const lat = Math.max(0, Math.abs(b.pos.x - o.x) - o.ch.reach - LUNGE_MAX);
+      // (nor one they could still lunge at; nobody lunges at a serve)
+      const lat = Math.max(0, Math.abs(b.pos.x - o.x) - o.ch.reach - (g.ball.isServe ? 0 : LUNGE_MAX));
       const dep = Math.max(0, Math.abs(b.pos.y - o.y) - 2.8);
       const dist = Math.hypot(lat, dep);
       const sp = speed * backF((b.pos.y - o.y) / Math.max(Math.hypot(b.pos.x - o.x, b.pos.y - o.y), 1e-6), fwd);
@@ -1924,6 +1924,9 @@
   function checkLunge(g, p) {
     if (g.phase !== 'rally' || !incomingTo(g, p) || lunging(g, p) || g.time < p.recoverUntil) return;
     if (g.time < p.reactUntil || jumping(g, p) || g.time < p.gassedUntil) return;
+    // (no lunging at a serve: the returner just reaches for it, so a serve
+    // past their reach is an ace, as it was before lunges)
+    if (g.ball.isServe) return;
     if (g.control[p.side] === 'cpu' && !c_hasPlan(p)) return;
     const c = predictCross(g, p, LUNGE_T);
     if (!c || c.z > p.ch.maxZ) return;
