@@ -57,6 +57,50 @@ test("the menu's cards play their shots inside the card", async () => {
   }
 });
 
+// How far (m) the middle of the strings is from the ball at each shot, and
+// where a player is drawn after a lunge.
+test('on a lunge the racket meets the ball, and one more step follows it', async () => {
+  await load();
+  const { OctopusRig, PhilosopherRig } = await import(js('rig3d.js'));
+  const { Group, Vector3 } = await import(js('vec3.js'));
+  const RACKET = 0.57, SCALE = 1.15, lunges = [], normal = [], steps = [];
+  let struck = [];
+  const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', control: ['cpu', 'cpu'], ...CT.levelOpts('pro'), onEvent: (t, d) => { if (t === 'hit') struck.push({ ...d, at: { ...g.ball.pos } }); } });
+  const men = g.players.map((p) => {
+    const root = new Group(); root.scale.set(SCALE, SCALE, SCALE);
+    return { root, rig: p.ch.id === 'octopus' ? new OctopusRig(root) : new PhilosopherRig(root), spd: 0, stride: 0 };
+  });
+  const sweet = new Vector3(), ball = new Vector3();
+  for (let f = 0; f < 60 * 60 * 14 && (lunges.length < 6 || steps.length < 5) && g.phase !== 'matchOver'; f++) {
+    struck = [];
+    CT.updateGame(g, 1 / 60);
+    for (const real of g.players) {
+      const p = CT.shownPlayer(g, real), m = men[real.side], v = p.moving ? p.v : 0;
+      m.root.position.set(p.x, 0, -p.y); m.root.rotation.y = (p.fwd || 1) > 0 ? Math.PI : 0;
+      m.spd += (Math.min(1, v / p.ch.speed) - m.spd) * 0.15; m.stride += v / 60 * 2.3;
+      m.rig.step({ t: p.anim, swing: p.swing, wing: p.swingWing, running: p.moving, toss: g.phase === 'toss' && g.server === p.side && p.swing < 0, speed: m.spd, lean: 0, stride: m.stride, jump: CT.jumpPhase(g, real) }, { g, p });
+      // (as far out as the step after it goes, the way they lunged)
+      const L = CT.lungePose(g, real);
+      if (L && L.t > 0 && g.phase === 'rally') {
+        if (m.id !== L.id) { m.id = L.id; m.far = 0; }
+        m.far = Math.max(m.far, (p.x - real.x) * L.side);
+        if (L.s === 1 && m.done !== L.id) { m.done = L.id; steps.push(m.far); }
+      }
+      const h = struck.find((x) => x.side === real.side);
+      if (!h || h.kind === 'serve' || h.kind === 'overhead') continue;
+      const M = m.rig.mo.out;
+      if (m.rig.racket && m.rig.shaft) sweet.copy(m.rig.racket.position).addScaledVector(m.rig.shaft, 0.04 + RACKET);
+      else sweet.copy(m.rig.arms[0].hand).addScaledVector(M.shaft, RACKET);
+      m.root.worldToLocal(ball.set(h.at.x, h.at.z, -h.at.y));
+      (real.lungeUntil >= g.time && real.lungeQ > 0 ? lunges : normal).push(sweet.distanceTo(ball) * SCALE);
+    }
+  }
+  assert.ok(lunges.length >= 5 && steps.length >= 4, `${lunges.length} lunges, ${steps.length} steps`);
+  assert.ok(Math.max(...lunges) < 0.3, `racket this far from the ball on a lunge: ${lunges.map((x) => x.toFixed(2))}`);
+  assert.ok(normal.sort((a, b) => a - b)[Math.floor(normal.length * 0.9)] < 0.2, 'and on the rest');
+  assert.ok(Math.min(...steps) > 0.7, `steps after a lunge: ${steps.map((x) => x.toFixed(2))}`);
+});
+
 test("the flat court doesn't load three.js", () => {
   for (const f of ['people2d', 'rig3d', 'strokes', 'vec3']) assert.doesNotMatch(fs.readFileSync(path.join(root, 'js', f + '.js'), 'utf8'), /from '(three|\.\.\/vendor)/);
 });

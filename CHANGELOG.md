@@ -23,6 +23,11 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.17.2 - 2026-12-29
+
+- On a lunge or a full stretch, the racket now really reaches the ball.
+- Lunges are deeper, and followed by one more step the same way before running home, instead of a freeze.
+
 ## 1.17.1 - 2026-12-29
 
 - Players lunge for a ball just out of reach, then stop to get their feet back before running again.

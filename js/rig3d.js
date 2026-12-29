@@ -96,6 +96,18 @@ const JUMP_STEP = 1.28;     // when the back foot is down too, on the leap's clo
 const JUMP_IN = 0.2;        // how far into the court it carries him
 const JUMP_HIPS = 0.4, JUMP_CHEST = 0.15;   // how much further his hips and shoulders turn through (radians);
 const JUMP_CROSS = 0.17, JUMP_AIM = 0.65;   // up to this share more for a shot this far crosscourt (radians), and less for one hit inside-out
+// A lunge (the game's: game.js checkLunge, lungePose): the far leg strides
+// across towards the ball, long and low, the hips turned that way, the back
+// foot left trailing; and after the hit that back foot comes through and
+// lands one more step on, the body rising over it. (in the model's metres, radians)
+const LG_STEP = [0.42, 0.2];       // the stride across, past where he stands as he meets it (+ [1] * q)
+const LG_LOW = [0.11, 0.11];       // how much lower
+const LG_SHIFT = [0.2, 0.12];      // how far the hips go out over the front leg
+const LG_LEAN = 0.3, LG_HIPS = 1.05;   // the trunk leans over it, the hips turn
+const LG_ON = [0.06, 0.66];        // the back foot comes through between these shares of the step on,
+const LG_ON_X = 0.36;              // to here, outside him, to push off home from
+const LG_REACH = [0.55, 0.42];     // (the Octopus: how far its tentacles stride out, and trail)
+const LEG = 0.855;                 // hip to ankle, all but straight
 const leapY = (u, h) => (u > 0 && u < 1 ? 4 * h * u * (1 - u) : 0);
 const JUMP_PRE = leapY(JUMP_LEAD / JUMP_T, JUMP_H);   // how high up he meets the ball
 // up from 0 at a to 1 at b, back to 0 from c to d
@@ -139,6 +151,7 @@ const blendPose = (o, a, b, u) => {
 };
 const EH_R = L(0.6, -1, -0.2), EH_L = L(-0.6, -1, -0.2);   // elbows hanging: down and out
 const EU = new THREE.Euler(0, 0, 0, 'YXZ'), EM = new THREE.Matrix4();
+const FD = new THREE.Vector3();
 const QF = new THREE.Quaternion(), QF2 = new THREE.Quaternion(), QI = new THREE.Quaternion();
 
 class Motion {
@@ -164,11 +177,18 @@ class Motion {
     this.fitH = new THREE.Vector3(); this.fitQ = new THREE.Quaternion(); this.fitHS = new THREE.Vector3(); this.fitQS = new THREE.Quaternion(); this.fitOn = false;
     this.lastT = null;
     this.pc = new THREE.Vector3(); this.pcF = new THREE.Vector3();
+    // where the racket hand and the racket should be as it meets the ball (his frame), and how
+    // far his body has to go out for the arm to get there (now, and by then)
+    this.fitAt = new THREE.Vector3(); this.fitD = new THREE.Vector3(0, 1, 0); this.reachK = 0;
+    this.ex = new THREE.Vector3(); this.exS = new THREE.Vector3(); this.shiftC = new THREE.Vector3();
+    this.spot = { x: 0, y: 0 };
+    this.lf = { id: null, from: new THREE.Vector3(), back: new THREE.Vector3(), through: false, to: new THREE.Vector3() };
     this.hipYaw = 0; this.torsoYaw = 0; this.headYaw = 0; this.runTurn = 0;
     this.out = {
       feet: [{ x: 0, z: 0, lift: 0, yaw: 0 }, { x: 0, z: 0, lift: 0, yaw: 0 }],
       hand: new THREE.Vector3(), q: new THREE.Quaternion(), shaft: new THREE.Vector3(), off: new THREE.Vector3(), shift: new THREE.Vector3(), grip: 0,
       eh: new THREE.Vector3(), feh: new THREE.Vector3(), sh: [new THREE.Vector3(), new THREE.Vector3()],
+      lunge: { on: false, dir: 0, q: 0, a: 0, s: 0, k: 0, lean: 0, hips: 0, step: 0, t: 0 },
     };
     this.bl = new THREE.Vector3(); this.bv = new THREE.Vector3(); this.vl = new THREE.Vector3(); this.run = new THREE.Vector3();
     this.tw = new THREE.Vector3(); this.tw2 = new THREE.Vector3(); this.tw3 = new THREE.Vector3();
@@ -217,6 +237,62 @@ class Motion {
     J.turn = flying ? Math.max(J.turn, turn) : J.turn * Math.exp(-dt * 9);
     return J;
   }
+  // The game's lunge, in his own frame: which way (dir, +1 his left), how
+  // long it is (q), how deep in it he is now (k, 0..1: down by the hit, held a
+  // moment, up again through the step on), how far his hips turn that way,
+  // the time since the hit (t), and how far through the step on he is (s)
+  lungeNow(g, p, yaw, inLeap, scale) {
+    const O = this.out.lunge, CTg = globalThis.CT;
+    const L = CTg && CTg.lungePose && g.time != null && !inLeap ? CTg.lungePose(g, p) : null;
+    O.on = !!L && L.h < 1;
+    if (!O.on) { O.k = O.lean = O.hips = O.s = O.a = 0; O.t = 0; this.lf.id = null; return O; }
+    O.L = L; O.q = L.q; O.a = L.a; O.s = L.s; O.t = L.t; O.step = L.D / scale;
+    O.dir = L.side * (Math.cos(yaw) < 0 ? -1 : 1);
+    const inn = smooth(L.a);
+    // (rising over the front leg, and giving a little as the other foot lands)
+    O.k = L.t <= 0 ? inn : Math.max(1 - smooth(clamp01((L.s - 0.12) / 0.5)), 0.45 * swell(L.s, 0.45, 0.72, 0.76, 1) * (1 - L.h));
+    O.lean = L.t <= 0 ? inn : 1 - smooth(clamp01((L.s - 0.1) / 0.55));
+    O.hips = L.t <= 0 ? inn : 1 - smooth(clamp01((L.s - 0.22) / 0.55));
+    return O;
+  }
+  // The feet through a lunge: true while they're striding (they're put in
+  // out.feet), false once they're his own again
+  lungeFeet(O, root, yaw, scale, p, out, footYaw, hipY, air) {
+    const m = this.lf, F = this.feet;
+    if (!O.on || O.s >= 0.74) return false;
+    const L = O.L, near = O.dir < 0 ? 0 : 1, f = F[1 - near], bk = F[near];   // (0: his right foot)
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    // a place on the court, from his own frame as he stands at x
+    const at = (v, lx, lz, x) => v.set(x + scale * (lx * cy + lz * sy), 0, -p.y + scale * (lz * cy - lx * sy));
+    if (m.id !== L.id) { m.id = L.id; m.from.copy(f.w); m.through = false; f.air = bk.air = false; }
+    // the far leg strides across, and stays where it lands
+    const u = clamp01((L.t + L.dur) / Math.max(0.15, L.dur * 0.94));
+    at(m.to, O.dir * (LG_STEP[0] + LG_STEP[1] * O.q), 0.13, L.x);
+    f.w.lerpVectors(m.from, m.to, smooth(u));
+    // the back foot trails, then comes through behind it and lands outside him
+    const w = clamp01((O.s - LG_ON[0]) / (LG_ON[1] - LG_ON[0]));
+    if (w > 0) {
+      if (!m.through) { m.through = true; m.back.copy(bk.w); }
+      at(m.to, O.dir * LG_ON_X, 0.02, L.x + L.side * L.D);
+      bk.w.lerpVectors(m.back, m.to, smooth(w));
+      bk.w.z += -scale * cy * 0.15 * Math.sin(Math.PI * w);
+    }
+    // (as far from the hip as a leg reaches at this height)
+    const far = Math.sqrt(Math.max(0.1, LEG * LEG - (hipY - 0.095) * (hipY - 0.095))) + 0.06;
+    for (let i = 0; i < 2; i++) {
+      const e = F[i], back = e === bk, loc = root.worldToLocal(this.tw.copy(e.w));
+      const dx = loc.x - out.shift.x, dz = loc.z - out.shift.z, dd = Math.hypot(dx, dz);
+      if (dd > far) {
+        loc.x = out.shift.x + dx * far / dd; loc.z = out.shift.z + dz * far / dd;
+        if (back && !m.through) e.w.copy(root.localToWorld(this.tw2.set(loc.x, 0, loc.z)));
+      }
+      const of = out.feet[i];
+      of.x = loc.x; of.z = loc.z;
+      of.lift = air + (back ? 0.05 * O.k * (w > 0 ? 1 - w : 1) + 0.12 * Math.sin(Math.PI * w) : 0.07 * Math.sin(Math.PI * u));
+      of.yaw = lerp(footYaw + (i ? 0.12 : -0.12), O.dir * 1.2, O.hips);
+    }
+    return true;
+  }
   // where the ball will be after dt (local frame, local gravity), bouncing
   // once (this.bounced: it does on the way)
   predict(out, p, vel, dt, gl) {
@@ -231,19 +307,21 @@ class Motion {
   // the ball's flight by the game's own physics (CT.stepBall, when it's
   // there): how long until it reaches his contact plane (null: it doesn't),
   // where (into at, world), and whether it bounces on the way
-  flight(b, p, at, scale) {
+  // (spot: where he'll be by then, if the game can say)
+  flight(b, p, at, scale, g, spot) {
     const CTg = globalThis.CT;
     if (!CTg || !CTg.stepBall) return null;
     const c = this.sim || (this.sim = { pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 } });
     c.pos.x = b.pos.x; c.pos.y = b.pos.y; c.pos.z = b.pos.z; c.vel.x = b.vel.x; c.vel.y = b.vel.y; c.vel.z = b.vel.z;
     c.spin = b.spin || 0; c.side = b.side || 0; c.inFlight = true; c.netted = !!b.netted; c.active = true;
-    const fwd = p.fwd || 1, plane = fwd * p.y + CONTACT_Z * scale;
-    let t = 0, bounced = false;
+    const fwd = p.fwd || 1;
+    let t = 0, bounced = false, plane = fwd * p.y + CONTACT_Z * scale;
     for (let i = 0; i < 160; i++) {
       const ev = CTg.stepBall(c, 1 / 120);
       t += 1 / 120;
       if (ev === 'net') return null;
       if (ev === 'bounce') { if (bounced) return null; bounced = true; }
+      if (spot) plane = fwd * CTg.spotIn(g, p, t, spot).y + CONTACT_Z * scale;
       if (fwd * c.pos.y <= plane) { this.bounced = bounced; at.set(c.pos.x, c.pos.z, -c.pos.y); return t; }
     }
     return null;
@@ -256,6 +334,8 @@ class Motion {
   // the stroke's pose at contact moved to meet the ball at pc: how far its
   // hand moves (fitH) and how its racket turns (fitQ) there. P0: the
   // table at contact; y, sh: the body then
+  // (fitAt, fitD: that hand and racket themselves. reach: out of a bent
+  // arm's reach the racket points along the arm at the ball instead)
   fitTo(pc, over, y, sh) {
     const P0 = this.P0, S = this.shoulder(this.tw3, 0, y, sh, P0.sy, P0.lean, P0.bend);
     const h0 = this.tw.copy(P0.h).applyAxisAngle(UPV, P0.sy).add(S);
@@ -269,7 +349,9 @@ class Motion {
       const el = Math.max(-0.9, Math.min(0.45, Math.asin(Math.max(-1, Math.min(1, d0.y))) + (pc.y - c0) * 0.9));
       const hz = Math.hypot(d0.x, d0.z) || 1;
       d.set(d0.x / hz * Math.cos(el), Math.sin(el), d0.z / hz * Math.cos(el));
-    }
+      this.reachK = smooth(clamp01((pc.distanceTo(S) - this.armR - 0.18) / 0.3));
+      if (this.reachK > 0) d.lerp(FD.subVectors(pc, S).normalize(), 0.9 * this.reachK).normalize();
+    } else this.reachK = 0;
     const H = QZ.copy(pc).addScaledVector(d, -RL);
     // a ball in close by his feet: the hand stays out in front of him and the
     // racket reaches down from there, never tucked into (or behind) his body
@@ -280,6 +362,7 @@ class Motion {
       H.y = Math.max(H.y, 0.6);
       d.subVectors(pc, H).normalize();
     }
+    this.fitAt.copy(H); this.fitD.copy(d);
     this.fitH.subVectors(H, h0);
     this.fitQ.setFromUnitVectors(d0.normalize(), d);
     // (kept in the chest's frame, so that before and after contact, with the
@@ -363,6 +446,7 @@ class Motion {
   cut(xt = XF) { if (this.o.ok) { copyPose(this.from, this.o); this.xf = 1; this.xt = xt; } }
   step(pose, root, info, armLen) {
     const { g, p } = info;
+    this.armR = armLen || 0.575;
     const out = this.out, b = g.ball, scale = root.scale.x, yaw = root.rotation.y;
     let dt = this.lastT == null ? 0 : pose.t - this.lastT;
     this.lastT = pose.t;
@@ -404,9 +488,13 @@ class Motion {
       if (tta < -0.05) { incoming = false; tta = Infinity; }
     }
     let flown = null;
+    // (where he'll be as he meets it: where the game will really have got
+    // him by then, not where he'd like to be, or a ball he only just
+    // reaches is swung at in the wrong place)
+    const CTg = globalThis.CT, spot = CTg && CTg.spotIn && p.tx != null && g.time != null ? this.spot : null;
     if (incoming && tta > 0 && tta < 1.6) {
       // (to the game's physics: drag, spin, the bounce)
-      flown = this.flight(b, p, this.tw, scale);
+      flown = this.flight(b, p, this.tw, scale, g, spot);
       if (flown != null) tta = flown;
     }
     // (the game's own plan for this ball, for the CPU and automove: where
@@ -414,7 +502,8 @@ class Motion {
     const plan = p.plan && !p.leaving && p.plan.wing ? p.plan : null;
     if (incoming && tta < 1.2) {
       const fwd = p.fwd || 1, at = this.tw;
-      if (flown != null && plan) this.pc.set(-fwd * (at.x - plan.x) / scale, at.y / scale, fwd * (-at.z - plan.y) / scale);
+      const to = spot || plan;
+      if (flown != null && to) this.pc.set(-fwd * (at.x - to.x) / scale, at.y / scale, fwd * (-at.z - to.y) / scale);
       else {
         if (flown != null) root.worldToLocal(this.pc.copy(at));
         else this.predict(this.pc, bl, bv, Math.max(0, tta), gl);
@@ -458,14 +547,15 @@ class Motion {
         stk = this.stk = { kind, tab: tabOf(kind), phase: 'swing', tau: hit, hit, k: 0 };
         if (turned) {
           strokeAt(stk.tab, 0, this.P0);
-          this.fitTo(this.pcF.copy(this.pc), false, 0.83 - this.P0.drop + this.P0.air, this.shiftS);
+          this.fitTo(this.pcF.copy(this.pc), false, 0.83 - this.P0.drop + this.P0.air, this.shiftC);
           this.fitHS.copy(this.fitH); this.fitQS.copy(this.fitQ);
         }
         // (and the racket meets the ball where it really is: as it was
         // getting ready for, or if it wasn't, where the ball is now)
         if (!prepared && !turned && haveBall && Math.hypot(bl.x, bl.z) < 2) {
+          this.pc.copy(bl);
           strokeAt(stk.tab, 0, this.P0);
-          this.fitTo(this.pcF.copy(bl), kind === 'serve' || kind === 'oh', 0.87 - 0.04 - this.P0.drop + this.P0.air, this.shiftS);
+          this.fitTo(this.pcF.copy(bl), kind === 'serve' || kind === 'oh', 0.87 - 0.04 - this.P0.drop + this.P0.air, this.shiftC);
         }
       }
       const s28 = pose.swing * SWING_T;
@@ -578,14 +668,16 @@ class Motion {
     // ---- the fit to the ball, before contact ----
     if (stk && stk.phase === 'pre' && kind !== 'serve' && !letGo && incoming && tta < 1.2) {
       strokeAt(stk.tab, 0, this.P0);
-      this.fitTo(this.pc, kind === 'oh', 0.83 - this.P0.drop + this.P0.air + (planJump || aloft ? JUMP_PRE : 0), this.shiftS);
+      this.fitTo(this.pc, kind === 'oh', 0.83 - this.P0.drop + this.P0.air + (planJump || aloft ? JUMP_PRE : 0), this.shiftC);
     } else if (stk && stk.phase === 'pre' && kind === 'serve' && pose.toss && haveBall) {
       // (the toss's top)
       strokeAt(stk.tab, 0, this.P0);
-      this.fitTo(this.pcF.set(bl.x, bl.y + Math.max(0, bv.y) ** 2 / (2 * gl), bl.z), true, 0.83 - this.P0.drop + this.P0.air, this.shiftS);
+      this.fitTo(this.pcF.set(bl.x, bl.y + Math.max(0, bv.y) ** 2 / (2 * gl), bl.z), true, 0.83 - this.P0.drop + this.P0.air, this.shiftC);
     } else if (!stk) this.fitOn = false;
     // (eased: a new ball, or the guess of where it'll be met changing, moves it smoothly)
-    const kf = dt <= 0 ? 1 : 1 - Math.exp(-dt * 14);
+    // (quicker as it arrives)
+    const soon = stk && stk.phase === 'pre' ? smooth(clamp01((tau + 0.16) / 0.12)) : 0;
+    const kf = dt <= 0 ? 1 : 1 - Math.exp(-dt * (14 + 45 * soon));
     if (this.fitOn) { this.fitHS.lerp(this.fitH, kf); this.fitQS.slerp(this.fitQ, kf); }
     else { this.fitHS.multiplyScalar(1 - kf); this.fitQS.slerp(QI, kf); }
 
@@ -623,14 +715,15 @@ class Motion {
     const ty = lerp(cur.ty, this.from.ty, xu) + leap.s * JUMP_CHEST * leap.turn;
 
     // ---- the lunge: a ball beyond reach pulls the body (and that foot) towards it ----
+    const LG = this.lungeNow(g, p, yaw, inLeap, scale);
     out.shift.set(0, 0, 0);
     const sunk = lerp(cur.crouch, this.from.crouch, xu);   // (the stroke's own crouch)
     let lungeTo = null, low = 0;
     const tauNear = stk && tau > -0.5 && tau < 0.15 && kind !== 'serve' && !letGo && !inLeap;
     if (tauNear) {
-      const px = stk.phase === 'pre' ? this.pc.x : bl.x, pz = stk.phase === 'pre' ? this.pc.z : bl.z, dd = Math.hypot(px, pz);
+      const px = this.pc.x, pz = this.pc.z, dd = Math.hypot(px, pz);
       // (and bending lower for a low one)
-      low = Math.max(0, Math.min(0.07, (0.7 - (stk.phase === 'pre' ? this.pc.y : bl.y)) * 0.2));
+      low = Math.max(0, Math.min(0.07, (0.7 - this.pc.y) * 0.2));
       if (dd > 0.8 && dd < 2.6 && kind !== 'oh') {
         const k = Math.min(0.32, dd - 0.8) / dd;
         out.shift.set(px * k, 0, pz * k * 0.5);
@@ -639,24 +732,20 @@ class Motion {
         lungeTo.x = px * Math.min(1, 0.85 / dd); lungeTo.z = pz * Math.min(1, 0.85 / dd);
       }
     }
-    // A real lunge (game.js checkLunge): a long step out towards the ball,
-    // body low over the front foot, held while he's planted, then up again
-    const LP = globalThis.CT && globalThis.CT.lungePose && g && g.time != null ? globalThis.CT.lungePose(g, p) : null;
-    if (LP && LP.k > 0.01) {
-      const d = root.worldToLocal(this.tw.set(root.position.x + LP.side, 0, root.position.z)), dl = Math.hypot(d.x, d.z) || 1;
-      const ux0 = d.x / dl, uz0 = d.z / dl, k = LP.k;
-      out.shift.set(ux0 * (0.18 + 0.22 * k), 0, uz0 * (0.18 + 0.22 * k) * 0.5);
-      low = Math.max(low, 0.06 + 0.16 * k);
-      lungeTo = this.lungeTo;
-      lungeTo.x = ux0 * (0.45 + 0.5 * k); lungeTo.z = uz0 * (0.45 + 0.5 * k);
-      this.lungeLead = ux0;
-    } else this.lungeLead = 0;
+    if (LG.on) {
+      const c = 1 - smooth(clamp01(LG.s / 0.8));
+      if (LG.t > 0) out.shift.multiplyScalar(c);
+      const x = (LG_SHIFT[0] + LG_SHIFT[1] * LG.q) * LG.lean;
+      if (Math.abs(out.shift.x) < x) out.shift.x = LG.dir * x;
+      low = Math.max(low * (LG.t > 0 ? c : 1), (LG_LOW[0] + LG_LOW[1] * LG.q) * LG.k);
+    }
     // (eased, so the body leans into a lunge instead of jumping there)
-    this.shiftS.lerp(out.shift, dt <= 0 ? 1 : 1 - Math.exp(-dt * 10));
+    this.shiftS.lerp(out.shift, dt <= 0 ? 1 : 1 - Math.exp(-dt * (LG.on ? 20 : 10)));
     out.shift.copy(this.shiftS);
     out.shift.z += leap.in;
-    this.lowS += (low - this.lowS) * (dt <= 0 ? 1 : 1 - Math.exp(-dt * 14));
+    this.lowS += (low - this.lowS) * (dt <= 0 ? 1 : 1 - Math.exp(-dt * (LG.on ? 24 : 14)));
     let crouch = sunk + this.lowS;
+    if (LG.on) crouch = Math.min(crouch, Math.max(sunk, 0.26));
 
     // ---- a leap: the legs bend, straighten to drive him up, and give as he lands ----
     const give = leap.down < 0.5 ? swell(leap.down, -0.02, 0.09, 0.1, 0.42) : 0;
@@ -668,10 +757,32 @@ class Motion {
     const hipY = 0.87 - 0.04 * (1 - spdE) - crouch * 1.3 + air;
     const lean = lerp(cur.lean, this.from.lean, xu), bend = lerp(cur.bend, this.from.bend, xu);
     // (leaping he leans in over the ball he's hitting, then towards where he'll land)
-    const pitch = 0.14 * spdE * run.z + 0.08 * crouch + lean + (aloft ? 0.16 * swell(leap.v, 0.3, 0.7, 0.8, 1) : 0) + 0.12 * give;
-    const roll = 0.1 * spdE * run.x + bend - (aloft ? leap.s * 0.12 * swell(leap.v, 0.25, 0.65, 0.75, 1) : 0);
+    // (lunging he leans out over the front leg: that way, in the chest's turned frame)
+    const over = LG_LEAN * LG.lean;
+    const pitch = over * LG.dir * Math.sin(ty) + 0.14 * spdE * run.z + 0.08 * crouch + lean + (aloft ? 0.16 * swell(leap.v, 0.3, 0.7, 0.8, 1) : 0) + 0.12 * give;
+    const roll = -over * LG.dir * Math.cos(ty) + 0.1 * spdE * run.x + bend - (aloft ? leap.s * 0.12 * swell(leap.v, 0.25, 0.65, 0.75, 1) : 0);
     const SR = this.shoulder(out.sh[0], 0, hipY, out.shift, ty, pitch, roll);
     const SL = this.shoulder(out.sh[1], 1, hipY, out.shift, ty, pitch, roll);
+    // The arm has to get to the ball: as far as it's out of its reach from
+    // this shoulder, the whole body goes out after it, there by the time
+    // it's met. (worked out until then, and let go of after)
+    {
+      const reaching = stk && this.fitOn && kind !== 'serve' && kind !== 'oh' && !inLeap;
+      let w = 0;
+      if (reaching) {
+        if (stk.phase === 'pre' || tau < 0.012) {
+          const to = this.tw.subVectors(this.fitAt, SR), h = Math.hypot(to.x, to.z) || 1, A = this.armR * 0.985;
+          const more = Math.max(0, Math.min(0.8, h - Math.sqrt(Math.max(0.02, A * A - to.y * to.y))));
+          this.ex.set(to.x / h * more, 0, to.z / h * more);
+        }
+        w = tau < 0 ? smooth(clamp01((tau + 0.42) / 0.36)) : LG.on ? 1 - smooth(clamp01(LG.s / 0.8)) : 1 - smooth(clamp01((tau - 0.05) / 0.35));
+      } else this.ex.set(0, 0, 0);
+      this.shiftC.copy(out.shift).add(this.ex);
+      const near = reaching && tau > -0.07 && tau < 0.02;
+      // (a ball that got past him is let go of gradually, not all at once)
+      this.exS.lerp(this.tw.copy(this.ex).multiplyScalar(w), dt <= 0 ? 1 : 1 - Math.exp(-dt * (near ? 90 : reaching ? 22 : 6)));
+      out.shift.add(this.exS); SR.add(this.exS); SL.add(this.exS);
+    }
 
     // ---- the arms ----
     if (stk) {
@@ -685,12 +796,23 @@ class Motion {
       D.applyAxisAngle(UPV, ty); Nn.applyAxisAngle(UPV, ty);
       cur.h.lerpVectors(rdy.h, H, wS);
       quatOf(QF, D, Nn); cur.q.slerpQuaternions(rdy.q, QF, wS);
+      cur.grip *= 1 - this.reachK * wS;   // (at full stretch, one hand)
       cur.off.lerpVectors(rdy.off, this.tw.copy(P.f).applyAxisAngle(UPV, ty).add(SL), wS);
       cur.eh.lerpVectors(rdy.eh, this.tw.copy(P.e).applyAxisAngle(UPV, ty), wS);
       cur.feh.lerpVectors(rdy.feh, this.tw.copy(P.fe).applyAxisAngle(UPV, ty), wS);
     }
     const o = blendPose(this.o, cur, this.from, xu);
     o.ok = true;
+    // (and for the last moment before the ball and the first after it, the
+    // hand and racket are exactly where they have to be to meet it)
+    if (stk && this.fitOn && kind !== 'serve' && !letGo) {
+      const wc = tau < 0 ? smooth(clamp01((tau + 0.11) / 0.09)) : 1 - smooth(clamp01(tau / 0.08));
+      if (wc > 0) {
+        o.h.lerp(this.fitAt, wc);
+        QF.setFromUnitVectors(this.tw.set(0, 1, 0).applyQuaternion(o.q), this.fitD).multiply(o.q);
+        o.q.slerp(QF, wc);
+      }
+    }
     this.koSide = kind === 'serve' || kind === 'oh' || letGo ? 0 : kind ? s : this.wing || 1;
     if (this.koSide) this.keepOut(o.h, o.q, o.ty, this.out.shift.x, this.out.shift.z, this.koSide);
     o.ty = ty - leap.s * JUMP_CHEST * leap.turn; o.crouch = sunk; o.air = air - leap.y; o.lean = lean; o.bend = bend;
@@ -705,7 +827,7 @@ class Motion {
 
     // ---- the turn ----
     this.torsoYaw = ty;
-    this.hipYaw = o.hy + leap.s * JUMP_HIPS * leap.turn;
+    this.hipYaw = lerp(o.hy, LG.dir * LG_HIPS, 0.85 * LG.hips) + leap.s * JUMP_HIPS * leap.turn;
     // the feet turn less than the hips (an open stance), the knees between
     const stanceK = stk ? lerp(1, K.stance, wS) : 1;
     const stanceYaw = this.hipYaw * stanceK, footYaw = this.hipYaw * lerp(1, 0.6, stk ? wS : 0);
@@ -731,9 +853,7 @@ class Motion {
     for (let i = 0; i < 2; i++) {
       const sd = i ? -1 : 1;   // 0: right foot, 1: left
       let x = out.shift.x - sd * stance * cy + vl.x * 0.04 * (1 - fwdness), z = out.shift.z + sd * stance * sy + vl.z * 0.04 * (1 - fwdness) + (i ? 0.03 : -0.03);
-      // (a real lunge leads with the foot on its side; a reach, with the racket side's)
-      const lead = this.lungeLead ? (this.lungeLead * -sd * cy > 0) : ((s > 0) === (i === 0));
-      if (lungeTo && lead) { x = lungeTo.x; z = lungeTo.z; }
+      if (lungeTo && (s > 0) === (i === 0)) { x = lungeTo.x; z = lungeTo.z; }
       root.localToWorld(want0[i].set(x, 0, z));
       root.localToWorld(land[i].set(x + ux * reachAhead, 0, z + uz * reachAhead));
     }
@@ -746,8 +866,9 @@ class Motion {
       for (let i = 0; i < 2; i++) { F[i].w.copy(want0[i]); F[i].air = false; }
       this.ready = true;
     }
+    const striding = this.lungeFeet(LG, root, yaw, scale, p, out, footYaw, hipY, air);
     // the split step: both feet off the ground together, landing wider
-    if (this.split > 0.29 && !F[0].air && !F[1].air) {
+    if (!striding && this.split > 0.29 && !F[0].air && !F[1].air) {
       for (let i = 0; i < 2; i++) { const f = F[i]; f.air = true; f.t = 0; f.dur = 0.24; f.h = 0.05; f.from.copy(f.w); f.to.copy(land[i]); }
     }
     const short = Math.max(0.145, 0.25 - spdW * 0.022);
@@ -758,7 +879,7 @@ class Motion {
     // (sideways and backwards: quick shuffle steps, about 7 a second at full speed)
     const thr = spdW > 0.3 ? lerp(Math.max(0.04, spdW / 7 / scale * 0.45), stride * 0.5, fwdness) : 0.1;
     const nAir = (F[0].air ? 1 : 0) + (F[1].air ? 1 : 0), inAir = F[0].air ? F[0] : F[1];
-    const canStart = !inLeap && (nAir === 0 || (nAir === 1 && inAir.t > lerp(0.8, 0.35, fwdness) && spdW > 1.5));
+    const canStart = !inLeap && !striding && (nAir === 0 || (nAir === 1 && inAir.t > lerp(0.8, 0.35, fwdness) && spdW > 1.5));
     if (canStart) {
       const i = errs[0] >= errs[1] ? 0 : 1;
       const f = F[i];
@@ -768,7 +889,7 @@ class Motion {
       const otherAhead = spdW > 1 && fwdness > 0.4 && !o2.air && ((ol.x - out.shift.x) * ux + (ol.z - out.shift.z) * uz) > 0.06;
       if (!f.air && errs[i] > thr && !otherAhead) { f.air = true; f.t = 0; f.dur = dur; f.h = h; f.from.copy(f.w); f.to.copy(land[i]); }
     }
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 2 && !striding; i++) {
       const f = F[i];
       let lift = 0;
       if (f.air) {
@@ -872,12 +993,18 @@ export class OctopusRig {
     const J = M.leap, v1 = J.v, up1 = v1 >= 0 && v1 < 1;
     const spring = 0.13 * J.load - (up1 ? 0.13 * swell(v1, 0, 0.14, 0.18, 0.6) : 0) + (J.down < 0.6 ? 0.15 * swell(J.down, -0.03, 0.07, 0.08, 0.3) - 0.04 * swell(J.down, 0.24, 0.34, 0.36, 0.55) : 0);
     const sq = Math.sin(t * 2.2) * 0.02 * (1 - spd) + spd * 0.05 * Math.cos(2 * st) + spring;
-    const bottom = 0.95 - crouch * 0.8 + hop + M.air;
-    body.position.set(0, bottom, J.in);
+    // (a lunge: the mantle low, out over the tentacles reaching for the ball)
+    const LG = M.lunge, lk = LG.on ? LG.k : 0;
+    const bottom = 0.95 - crouch * 0.8 - 0.1 * lk + hop * (1 - lk) + M.air;
+    body.position.set(M.shift.x, bottom, M.shift.z);
     body.scale.set(1 + sq, 1 - sq, 1 + sq);
     // (leaping, it leans well over towards where it'll land)
     const tip = up1 ? swell(v1, 0.2, 0.6, 0.7, 1) : 0;
-    body.rotation.set(0.16 * M.runFw + 0.05 * crouch + M.pitch * 0.5 + 0.08 * tip, M.torsoYaw * 0.7 + J.s * 0.25 * J.turn, -0.16 * M.runRx + M.roll * 0.5 - J.s * 0.1 * tip, 'YXZ');
+    body.rotation.set(0.16 * M.runFw + 0.05 * crouch + M.pitch * 0.5 + 0.08 * tip, M.torsoYaw * 0.7 + J.s * 0.25 * J.turn, -0.16 * M.runRx * (1 - lk) + M.roll * 0.5 - J.s * 0.1 * tip, 'YXZ');
+    if (LG.on) {
+      const yb = body.rotation.y, over = 0.3 * LG.lean;
+      body.rotation.x += over * LG.dir * Math.sin(yb); body.rotation.z -= over * LG.dir * Math.cos(yb);
+    }
     body.updateMatrix();
     // eyes look where he's heading, and blink
     const look = Math.max(-0.18, Math.min(0.18, -M.runRx * 0.18 + Math.sin(t * 0.7) * 0.04));
@@ -888,8 +1015,9 @@ export class OctopusRig {
     for (const L6 of this.legs) {
       const { az, i } = L6;
       const ph = st + (i % 2) * Math.PI + az * 0.3;
-      let lift = spd * 0.16 * Math.max(0, Math.sin(ph)) + M.air;
-      const swayK = 0.26 * Math.cos(ph);
+      const walk = LG.on && LG.s < 1 ? 0.15 : 1;   // (in a lunge they stride instead, below)
+      let lift = walk * spd * 0.16 * Math.max(0, Math.sin(ph)) + M.air;
+      const swayK = walk * 0.26 * Math.cos(ph);
       const wave = Math.sin(t * 2.4 + i * 1.1) * 0.04 * (1 - spd * 0.5);
       let ox = Math.sin(az), oz = Math.cos(az);
       // base on the mantle's rim (moves with it)
@@ -910,6 +1038,17 @@ export class OctopusRig {
         kx = Math.sin(J.s * J.turn) * kick; kz = Math.cos(J.s * J.turn) * kick;
         // (a tip leaves the court only once its tentacle is pulled straight)
         lift += (lerp(0.02, 0.12, 1 - q) * h + Math.abs(kick) * (kick > 0 ? 0.9 : 0.75)) - Math.min(M.air, 0.1) * (1 - off1);
+      }
+      if (LG.on && LG.s < 1) {
+        // a lunge: the tentacles on that side stride out to the ball, the
+        // others are left trailing; after the hit those come through, high,
+        // for one more step on, and the front ones gather in as he gets there
+        const c = ox * LG.dir, lead = smooth(clamp01(c + 0.15)), trail = smooth(clamp01(0.15 - c));
+        const out1 = smooth(LG.a), on = LG.step * (1 - (1 - LG.s) * (1 - LG.s));
+        const w1 = smooth(clamp01((LG.s - 0.04 - 0.1 * (i % 2)) / 0.55)), w2 = smooth(clamp01((LG.s - 0.42 - 0.08 * (i % 2)) / 0.5));
+        const front = lerp(LG_REACH[0] * out1 - on, 0, w2), back = lerp(-LG_REACH[1] * out1 - on, 0, w1);
+        kx += LG.dir * (LG.t <= 0 ? lead * LG_REACH[0] * out1 - trail * LG_REACH[1] * out1 : lead * front + trail * back);
+        lift += lead * (0.12 * Math.sin(Math.PI * LG.a) * (LG.t <= 0 ? 1 : 0) + 0.1 * Math.sin(Math.PI * w2)) + trail * 0.26 * Math.sin(Math.PI * w1);
       }
       // feet trail and reach along the run (three.js x is the model's left)
       d.set(ox * reach - M.runRx * swayK + kx, lift, oz * reach + M.runFw * swayK + kz + J.in);

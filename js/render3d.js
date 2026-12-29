@@ -1224,6 +1224,7 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
     },
     refresh() { drawn = -1e9; },
     update(r, g, p, hidden, cam, across) {
+      p = CT.shownPlayer(g, p);   // (one step on after a lunge)
       card.visible = shadow.visible = ring.visible = casts[0].pivot.visible = casts[1].pivot.visible = !hidden;
       ring.visible = !hidden && !r.noFeet;   // (the glow ring at the feet goes with Settings > Position ring)
       // The light ones at Smooth and Balanced, and across the net at Sharp; while a change loads, whichever
