@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.17.0 - 2026-12-29
+
+- With the scoreboard off (Zen), both players' stamina shows as lights down each end of the billboard.
+
 ## 1.16.2 - 2026-12-29
 
 - When the scoreboard is hidden, the 1P button and Record move up to the top corner.
