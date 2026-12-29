@@ -87,26 +87,27 @@
   // net is on it before it has reacted, so only one hit at it comes back.
   const BLOCK_REACH = 0.5;
   const REACH_ARM = 0.2;
-  // The lunge: a ball about to pass just out of reach gets a last quick
-  // step at it (Rahul, 2026-12-29: a lunge, not extra reach standing still;
-  // it sends the player a little further faster but needs recovery time).
-  // In the last LUNGE_T s before the ball arrives, a player whose run would
-  // leave them up to LUNGE_D m short throws themselves the rest of the way
-  // sideways, and meets it at full stretch (LUNGE_AT of reach), which is
-  // hard to hit cleanly (LUNGE_BAL) and comes back soft. For LUNGE_RECOVER s after it they move
-  // at LUNGE_SLOW of their speed, getting their feet back, and it costs
-  // LUNGE_COST stamina.
-  const LUNGE_T = 0.25, LUNGE_D = 0.4, LUNGE_AT = 0.95;
-  const LUNGE_RECOVER = 0.35, LUNGE_COST = 2;
-  const LUNGE_BAL = 0.6, LUNGE_PACE = 0.5;
-  // The further the lunge had to make up, the less of the racket gets to the
-  // ball: past LUNGE_SAVE of LUNGE_D it comes off the frame and goes wide
-  // (a forced error), sideways at LUNGE_SPRAY m/s, from just past it to the
-  // far end. Fixed by the distance, not by chance. A volley, a stab with no
-  // time to set, only survives a short lunge (LUNGE_SAVE_VOLLEY).
-  const LUNGE_SAVE = 0.5, LUNGE_SAVE_VOLLEY = 0.2, LUNGE_SPRAY = [4, 9];
-  const LUNGE_SLOW = 0.6;       // share of their speed while recovering
-  const lunging = (g, p) => g.time < p.recoverUntil && g.time >= p.recoverUntil - LUNGE_RECOVER - LUNGE_T - 0.05;
+  // Stretch and the lunge, as formulas (Rahul, 2026-12-29).
+  // A ball met d m to the side, with reach R, counts as
+  //   STRETCH_K * ((d - 0.6R) / 0.4R)^2   timing windows more off
+  // beyond 0.6R (none nearer). In the last FRAME m of reach it comes off the
+  // frame and goes wide: a forced error, sprayed FRAME_SPRAY m/s sideways
+  // from just inside that zone to the very end of the reach.
+  const STRETCH_FROM = 0.6, STRETCH_K = 1, FRAME = 0.05, FRAME_SPRAY = [4, 9];
+  // The lunge is a last step, not a teleport: up to LUNGE_MAX m further
+  // sideways than running gets them, at LUNGE_V m/s, so with t s to go it
+  // covers at most min(LUNGE_MAX, LUNGE_V * t): a slow ball can be lunged at
+  // further than a fast one. Groundstrokes and volleys alike. It aims to meet
+  // the ball at LUNGE_AT of reach; one it can't fully make up is still met
+  // if it's within reach, maybe on the frame. With q = lunge length /
+  // LUNGE_MAX, the shot counts LUNGE_K * q windows more off (which the CPU
+  // can't plan for).
+  // Then they stop, planted for LUNGE_REC[0] + LUNGE_REC[1] * q s while they
+  // get their feet back, and start running again from a standstill. It
+  // costs LUNGE_COST * q stamina.
+  const LUNGE_MAX = 0.8, LUNGE_V = 3.5, LUNGE_T = LUNGE_MAX / LUNGE_V, LUNGE_AT = 0.9;
+  const LUNGE_K = 0.6, LUNGE_REC = [0.15, 0.3], LUNGE_COST = 3;
+  const lunging = (g, p) => g.time <= p.lungeUntil;
   // Choosing its shot, the CPU allows for only this share of how awkward a
   // stretched, jammed or running ball is to hit, so at full stretch it
   // sometimes misses (a forced error) rather than always finding a safe reply.
@@ -381,7 +382,7 @@
     }
     for (const p of g.players) {
       p.tx = p.x; p.ty = p.y; p.swing = -1; p.pending = null; p.plan = null;
-      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.braking = false; p.atNet = false; p.netSpot = null; p.jumpAt = -1; p.gassedUntil = 0; p.lungeUntil = 0; p.recoverUntil = 0;
+      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.braking = false; p.atNet = false; p.netSpot = null; p.jumpAt = -1; p.gassedUntil = 0; p.lungeUntil = -1; p.recoverUntil = -1; p.lungeQ = 0;
       p.pattern = null; p.shotN = 0; p.lastTx = 0; p.seenAtNet = false; p.parked = false;
       if (!fresh) p.stamina = Math.min(p.cap, p.stamina + (p.cap - p.stamina) * (changeover ? STAMINA_CHANGEOVER : STAMINA_POINT));
     }
@@ -412,7 +413,7 @@
     m.server = 0; m.firstServe = true;
     for (const p of g.players) {
       p.swing = -1; p.pending = null; p.plan = null; p.cross = null; p.prevRel = null;
-      p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.stamina = 100; p.cap = 100; p.jumpAt = -1; p.gassedUntil = 0; p.lungeUntil = 0; p.recoverUntil = 0;
+      p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.stamina = 100; p.cap = 100; p.jumpAt = -1; p.gassedUntil = 0; p.lungeUntil = -1; p.recoverUntil = -1; p.lungeQ = 0;
     }
     F.x = 0; F.y = 11; F.tx = F.x; F.ty = F.y;
     g.server = g.drill.serve ? 0 : 1;
@@ -640,10 +641,7 @@
     const ch = p.ch, b = g.ball, f = staminaF(p), fwd = p.fwd;
     const pos = { x: b.pos.x, y: b.pos.y, z: Math.max(b.pos.z, 0.08) };
     const isServe = g.phase === 'toss';
-    // thrown at it in a lunge, there's no swinging through it: it comes back
-    // softer (LUNGE_PACE), whatever was meant
     const lunged = !isServe && lunging(g, p);
-    if (lunged) input = { ...input, pace: Math.min(input.pace, LUNGE_PACE) };
     const localX = (pos.x - p.x) * fwd;
     const wing = isServe ? 'fh' : (localX >= -0.05 ? 'fh' : 'bh');
     let kind;
@@ -676,9 +674,9 @@
     // strike cleanly, so it counts as extra mistiming.
     let balance = 0, note = '';
     if (!isServe) {
-      const d = Math.abs(localX), far = ch.reach * 0.6;
+      const d = Math.abs(localX), far = ch.reach * STRETCH_FROM;
       if (kind !== 'overhead' && d < 0.3) { balance += ((0.3 - d) / 0.3) * 0.6; note = 'Jammed'; }
-      if (d > far) { balance += ((d - far) / (ch.reach - far)) * 0.8; note = 'Stretched'; }
+      if (d > far) { balance += STRETCH_K * Math.pow(Math.min(1, (d - far) / (ch.reach - far)), 2); note = 'Stretched'; }
       // (an online guest's swipe brings the run it saw on its own phone)
       const run = Number.isFinite(input.run) ? input.run : p.moving ? p.v / ch.speed : 0;
       if (run > 0.3) { balance += ((run - 0.3) / 0.7) * 0.7; if (!note) note = 'On the run'; }
@@ -688,7 +686,7 @@
     // awkward the ball is to hit; see STRETCH_SEEN)
     if (Number.isFinite(input.seen)) balance *= input.seen;
     // thrown at it in a lunge: off balance, and no way to allow for it
-    const lungeBal = lunged && !Number.isFinite(input.seen) ? LUNGE_BAL : 0;
+    const lungeBal = lunged && !Number.isFinite(input.seen) ? LUNGE_K * p.lungeQ : 0;
     if (lunged) note = 'Stretched';
     const e0 = err / W;
     const e = clamp(e0 + (e0 < 0 ? -1 : 1) * (balance + lungeBal), -OUTER, OUTER);
@@ -854,11 +852,11 @@
 
   function applyShot(g, p, shot) {
     const b = g.ball;
-    // a long lunge only gets the frame on it (see LUNGE_SAVE)
-    const save = b.bounces === 0 ? LUNGE_SAVE_VOLLEY : LUNGE_SAVE;
-    if (shot.kind !== 'serve' && !g.drill && lunging(g, p) && p.lungeQ > save) {
-      const out = Math.sign(b.pos.x - p.x) || 1, k = (p.lungeQ - save) / (1 - save);
-      shot = { ...shot, vel: { x: out * lerp(LUNGE_SPRAY[0], LUNGE_SPRAY[1], k), y: p.fwd * Math.max(2, Math.abs(b.vel.y) * 0.2), z: 3 + 2 * (1 - k) },
+    // met in the last FRAME of reach: off the frame (see STRETCH_K)
+    const reachD = Math.abs(b.pos.x - p.x), edge = p.ch.reach - FRAME;
+    if (shot.kind !== 'serve' && shot.kind !== 'overhead' && !g.drill && reachD > edge) {
+      const out = Math.sign(b.pos.x - p.x) || 1, k = clamp((reachD - edge) / FRAME, 0, 1);
+      shot = { ...shot, vel: { x: out * lerp(FRAME_SPRAY[0], FRAME_SPRAY[1], k), y: p.fwd * Math.max(2, Math.abs(b.vel.y) * 0.2), z: 3 + 2 * (1 - k) },
         spin: 0, side: 0, note: 'Stretched' };
     }
     b.pos = { ...shot.pos };
@@ -1420,7 +1418,7 @@
       const z = b.pos.z;
       if (z > o.ch.maxZ || (bounces === 0 && (g.ball.isServe || z < 0.3)) || (bounces > 0 && z < 0.1)) continue;
       // (nor one they could still lunge at)
-      const lat = Math.max(0, Math.abs(b.pos.x - o.x) - o.ch.reach - LUNGE_D);
+      const lat = Math.max(0, Math.abs(b.pos.x - o.x) - o.ch.reach - LUNGE_MAX);
       const dep = Math.max(0, Math.abs(b.pos.y - o.y) - 2.8);
       const dist = Math.hypot(lat, dep);
       const sp = speed * backF((b.pos.y - o.y) / Math.max(Math.hypot(b.pos.x - o.x, b.pos.y - o.y), 1e-6), fwd);
@@ -1921,28 +1919,31 @@
     pointTo(g, h, b.isServe ? 'Ace' : 'Winner');
   }
 
-  // Start a lunge (see LUNGE_T) if the ball is about to pass p just out of
-  // reach and running on wouldn't get them there.
+  // Start a lunge (see LUNGE_MAX) if the ball is about to pass p out of
+  // reach of where running on gets them, and a lunge can get them there.
   function checkLunge(g, p) {
-    if (g.phase !== 'rally' || !incomingTo(g, p) || g.time < p.lungeUntil || g.time < p.recoverUntil) return;
+    if (g.phase !== 'rally' || !incomingTo(g, p) || lunging(g, p) || g.time < p.recoverUntil) return;
     if (g.time < p.reactUntil || jumping(g, p) || g.time < p.gassedUntil) return;
     if (g.control[p.side] === 'cpu' && !c_hasPlan(p)) return;
     const c = predictCross(g, p, LUNGE_T);
     if (!c || c.z > p.ch.maxZ) return;
-    const reach = p.ch.reach * LUNGE_AT, gap = Math.abs(c.x - p.x) - reach;
-    if (gap <= 0) return;
+    const R = p.ch.reach, side = Math.sign(c.x - p.x), sp = moveSpeed(p);
     // where running on (to where they're heading) gets them by then
-    const side = Math.sign(c.x - p.x), sp = moveSpeed(p);
     const vx = p.moving ? p.v * p.dirX * side : 0, toward = Math.max(0, side * (p.tx - p.x));
     const run = Math.min(toward, Math.max(0, Math.min(sp, vx + ACCEL * c.t) * c.t));
-    const short = gap - run;
-    if (short <= 0 || short > LUNGE_D) return;
-    p.lungeX = c.x - side * reach;
-    p.lungeV = Math.abs(p.lungeX - p.x) / c.t;
-    p.lungeQ = short / LUNGE_D;
+    // (only for a ball they'd otherwise miss or frame; then it goes for LUNGE_AT)
+    if (Math.abs(c.x - p.x) - run <= R - FRAME) return;
+    const need = Math.abs(c.x - p.x) - run - R * LUNGE_AT;
+    const can = Math.min(LUNGE_MAX, LUNGE_V * c.t), len = Math.min(need, can);
+    // (short of it even after the lunge: only if the ball is still in reach)
+    if (need - len > R * (1 - LUNGE_AT)) return;
+    p.lungeX = p.x + side * (run + len);
+    p.lungeV = (run + len) / c.t;
+    p.lungeQ = len / LUNGE_MAX;
+    p.lungeFrom = g.time; p.lungeSide = side;
     p.lungeUntil = g.time + c.t + 0.05;
-    p.recoverUntil = p.lungeUntil + LUNGE_RECOVER;
-    p.stamina = Math.max(0, p.stamina - LUNGE_COST);
+    p.recoverUntil = p.lungeUntil + LUNGE_REC[0] + LUNGE_REC[1] * p.lungeQ;
+    p.stamina = Math.max(0, p.stamina - LUNGE_COST * p.lungeQ);
   }
 
   function updatePlayers(g, dt) {
@@ -1951,8 +1952,7 @@
       if (p.swing >= 0) { p.swing += dt / 0.28; if (p.swing > 1.2) p.swing = -1; }
       const dx = p.tx - p.x, dy = p.ty - p.y;
       const d = Math.hypot(dx, dy);
-      // (getting their feet back under them after a lunge: slow to start again)
-      const sp = moveSpeed(p) * (g.time < p.recoverUntil ? LUNGE_SLOW : 1);
+      const sp = moveSpeed(p);
       if (g.time < p.gassedUntil && !jumping(g, p)) {
         // out of breath after a jump they couldn't afford: rooted to the
         // spot, getting it back
@@ -1968,6 +1968,12 @@
         p.moving = step > 0;
         p.tx = p.x; p.ty = p.y;
         if (g.phase === 'rally') { p.run += step; p.stamina = Math.max(0, p.stamina - step * p.ch.drain); }
+        continue;
+      }
+      if (g.time < p.recoverUntil) {
+        // after a lunge: planted, getting their feet back under them, then
+        // running again from a standstill
+        p.v = 0; p.moving = false;
         continue;
       }
       if (jumping(g, p)) {
@@ -2448,6 +2454,19 @@
   CT.stopGame = (g) => { g.phase = 'matchOver'; };
   CT.validSave = validSave;
   CT.requestMove = requestMove;
+  // For the animation: how far into a lunge p is (0 none, up to its q: deep
+  // at contact, held while they're planted, then rising out of it), and to
+  // which side of the court (+1 / -1 in x)
+  CT.lungePose = (g, p) => {
+    if (!(p.recoverUntil > 0) || g.time >= p.recoverUntil) return null;
+    const q = p.lungeQ || 0;
+    if (g.time <= p.lungeUntil) {
+      const u = clamp((g.time - p.lungeFrom) / Math.max(0.05, p.lungeUntil - 0.05 - p.lungeFrom), 0, 1);
+      return { k: q * u * u * (3 - 2 * u), side: p.lungeSide };
+    }
+    const u = clamp((g.time - p.lungeUntil) / Math.max(0.05, p.recoverUntil - p.lungeUntil), 0, 1);
+    return { k: q * (u < 0.6 ? 1 : 1 - ((u - 0.6) / 0.4) * ((u - 0.6) / 0.4) * (3 - 2 * (u - 0.6) / 0.4)), side: p.lungeSide };
+  };
   CT.requestToss = requestToss;
   CT.requestSwipe = requestSwipe;
   CT.incomingInfo = incomingInfo;

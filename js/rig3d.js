@@ -639,6 +639,18 @@ class Motion {
         lungeTo.x = px * Math.min(1, 0.85 / dd); lungeTo.z = pz * Math.min(1, 0.85 / dd);
       }
     }
+    // A real lunge (game.js checkLunge): a long step out towards the ball,
+    // body low over the front foot, held while he's planted, then up again
+    const LP = globalThis.CT && globalThis.CT.lungePose && g && g.time != null ? globalThis.CT.lungePose(g, p) : null;
+    if (LP && LP.k > 0.01) {
+      const d = root.worldToLocal(this.tw.set(root.position.x + LP.side, 0, root.position.z)), dl = Math.hypot(d.x, d.z) || 1;
+      const ux0 = d.x / dl, uz0 = d.z / dl, k = LP.k;
+      out.shift.set(ux0 * (0.18 + 0.22 * k), 0, uz0 * (0.18 + 0.22 * k) * 0.5);
+      low = Math.max(low, 0.06 + 0.16 * k);
+      lungeTo = this.lungeTo;
+      lungeTo.x = ux0 * (0.45 + 0.5 * k); lungeTo.z = uz0 * (0.45 + 0.5 * k);
+      this.lungeLead = ux0;
+    } else this.lungeLead = 0;
     // (eased, so the body leans into a lunge instead of jumping there)
     this.shiftS.lerp(out.shift, dt <= 0 ? 1 : 1 - Math.exp(-dt * 10));
     out.shift.copy(this.shiftS);
@@ -719,7 +731,9 @@ class Motion {
     for (let i = 0; i < 2; i++) {
       const sd = i ? -1 : 1;   // 0: right foot, 1: left
       let x = out.shift.x - sd * stance * cy + vl.x * 0.04 * (1 - fwdness), z = out.shift.z + sd * stance * sy + vl.z * 0.04 * (1 - fwdness) + (i ? 0.03 : -0.03);
-      if (lungeTo && ((s > 0) === (i === 0))) { x = lungeTo.x; z = lungeTo.z; }
+      // (a real lunge leads with the foot on its side; a reach, with the racket side's)
+      const lead = this.lungeLead ? (this.lungeLead * -sd * cy > 0) : ((s > 0) === (i === 0));
+      if (lungeTo && lead) { x = lungeTo.x; z = lungeTo.z; }
       root.localToWorld(want0[i].set(x, 0, z));
       root.localToWorld(land[i].set(x + ux * reachAhead, 0, z + uz * reachAhead));
     }

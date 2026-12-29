@@ -8,7 +8,8 @@
       "v": "1.17.1",
       "date": "2026-12-29",
       "notes": [
-        "Players now lunge for a ball just out of reach, then take a moment to recover, instead of reaching further while standing still."
+        "Players lunge for a ball just out of reach, then stop to get their feet back before running again.",
+        "A ball met at the very end of your reach comes off the frame."
       ]
     },
     {
