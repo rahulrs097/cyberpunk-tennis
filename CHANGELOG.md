@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.16.1 - 2026-12-29
+
+- When the scoreboard is hidden, the 1P button and Record move up to the top corner.
+
 ## 1.16.0 - 2026-12-28
 
 - The Cyberpunk court is redrawn to match the players: a new skyline, rooftop, cars, lamps, net and a charcoal court where the neon stands out.

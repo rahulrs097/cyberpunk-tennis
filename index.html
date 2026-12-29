@@ -250,8 +250,9 @@
   body.nocambtn #camBtn { display: none !important; }
   /* while the 3D rooftop loads the match waits, so no "Tap to toss" yet */
   body.loading3d #foot, body.loading3d #ghost, body.loading3d #msg, body.loading3d .hud-btn, body.loading3d .rec-btn { display: none !important; }
-  /* the first visit's one point: no scoreboard */
-  body.demo #hud .board, body.demo #hud .board * { visibility: hidden !important; }
+  /* the first visit's one point: no scoreboard, and like Scoreboard off
+     the 1P button moves up into its place (Rahul) */
+  body.demo #hud .board { display: none !important; }
   .opts-sub { display: contents; }
   .opts-sub .lede { grid-column: 1 / 3; font-size: 13px; }
 
@@ -637,7 +638,7 @@
   body.ended #camBtn, body.ended #pauseBtn { display: none !important; }
   /* the end screen covers the button: while recording it stays on top so it can be stopped */
   body.ended.recording #hud { z-index: 1; }
-  body.ended.recording #hud .board { visibility: hidden; }
+  body.ended.recording #hud .board { display: none; }
   #end.lost .title b { color: var(--pink); text-shadow: 0 0 20px rgba(255,63,180,0.6); }
   #end.lost .end-score { color: var(--ink); }
 
@@ -857,7 +858,7 @@
 
       <div class="shead">About</div>
       <!-- the game's version: tools/bump.js changes it (tests/version.test.js checks it matches package.json) -->
-      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.16.0</span></small></span></button>
+      <button class="srow link" id="newsBtn"><span>What's new<small>Version <span class="ver" id="appVersion">1.16.1</span></small></span></button>
       <button class="srow link" id="creditsBtn"><span>Credits<small>Motion data, sounds, art, code and fonts</small></span></button>
       <a class="srow link" href="privacy.html"><span>Privacy policy</span></a>
     </div>

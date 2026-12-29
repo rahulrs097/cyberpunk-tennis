@@ -286,6 +286,8 @@
     demo = on;
     demoFrozen = null; demoGo = -1;
     document.body.classList.toggle('demo', on);
+    // (the scoreboard comes and goes with it, so the court is framed again)
+    if (game) layout();
   }
   function demoHold() {
     if (!demo || !game || game.control[me] !== 'human') return false;
