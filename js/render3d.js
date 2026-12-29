@@ -258,6 +258,7 @@ export function create3d(r, R) {
       u.cardInv.value[i].copy(tmpM.compose(at, tmpQ, ONE.clone().setScalar(R.SPRITE_SCALE))).invert();
     });
     u.ballOn.value = ball.mesh.visible && !lite ? 1 : 0;
+    if (r.redBall) u.ballC.value.setRGB(0.9, 0.07, 0.04); else u.ballC.value.setRGB(0.95, 1.15, 0.3);
     u.ball.value.set(ball.mesh.position.x, ball.mesh.position.y, ball.mesh.position.z, ball.mesh.scale.x);
   }
 
@@ -1387,20 +1388,21 @@ function buildPlayer(scene, LAMPS, lampShadows, index) {
 const TRAIL_MAX = 40;
 const TRAIL_DAY = 1.8;   // how much brighter the neon ball's tail is by day
 const UP3 = new THREE.Vector3(0, 1, 0);
-// Settings' Ball: Neon (glowing, with a bright tail) or Real (r.realBall):
-// optic-yellow felt with its white seam, lit from where the lamps are as it
+// Settings' Ball: Neon (glowing, with a bright tail) or real (r.realBall):
+// optic-yellow or red (r.redBall) felt with its white seam, lit from where the lamps are as it
 // flies under them, turning with its spin, no glow, only a faint motion
 // streak so it still reads at pace (the flat view's is render.js drawRealBall).
-function feltTex() {
+function feltTex(red) {
   const W = 256, H = 128;
   let seed = 11;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   return canvasTex(W, H, (g) => {
-    g.fillStyle = '#cfd534'; g.fillRect(0, 0, W, H);
+    g.fillStyle = red ? '#ee3324' : '#cfd534'; g.fillRect(0, 0, W, H);
+    const [light, dark] = red ? ['255,150,120', '110,8,10'] : ['240,250,140', '90,110,10'];
     // fuzz: little light and dark flecks
     for (let i = 0; i < 2600; i++) {
       const l = rnd();
-      g.fillStyle = l > 0.5 ? `rgba(240,250,140,${0.25 * rnd()})` : `rgba(90,110,10,${0.25 * rnd()})`;
+      g.fillStyle = `rgba(${l > 0.5 ? light : dark},${0.25 * rnd()})`;
       g.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 2, 1 + rnd() * 2);
     }
     // the seam: a curve weaving round the ball (in this equirectangular map)
@@ -1416,7 +1418,7 @@ function feltTex() {
 }
 
 function buildBall(scene) {
-  const felt = new THREE.MeshBasicMaterial({ map: feltTex() }), lit = { dir: { value: Array.from({ length: NLIGHT }, () => new THREE.Vector3(0, 1, 0)) }, col: { value: Array.from({ length: NLIGHT }, () => new THREE.Color(0)) }, small: { value: 0 } };
+  const yellow = feltTex(false), red = feltTex(true), felt = new THREE.MeshBasicMaterial({ map: yellow }), lit = { dir: { value: Array.from({ length: NLIGHT }, () => new THREE.Vector3(0, 1, 0)) }, col: { value: Array.from({ length: NLIGHT }, () => new THREE.Color(0)) }, small: { value: 0 } };
   felt.onBeforeCompile = (sh) => {
     sh.uniforms.lightDir = lit.dir; sh.uniforms.lightCol = lit.col; sh.uniforms.small = lit.small;
     // (worked out at the ball's corners: it is small and round, so the pixels
@@ -1466,6 +1468,7 @@ function buildBall(scene) {
       ball.visible = shadow.visible = trail.visible = on;
       glow.visible = on && !real;
       ball.material = real ? felt : neon;
+      felt.map = r.redBall ? red : yellow;
       // (what glows has to be brighter against a sunlit court)
       if (day) neon.color.setRGB(1.6, 1.95, 0.1); else neon.color.setRGB(0.95, 1.15, 0.3);
       glow.material.opacity = day ? 0.4 : 0.22;
@@ -1530,7 +1533,7 @@ function buildBall(scene) {
         // (the real ball leaves a faint motion streak, the neon one a bright tail)
         const c = (real ? fr * fr * (0.2 + 0.3 * heat) : fr * (0.45 + 0.4 * heat)) * (i < n ? 1 : 0) * (day && !real ? TRAIL_DAY : 1);
         // (hot: magenta-orange at the tail to the ball's yellow at its head)
-        const tc = real ? [0.88, 0.88, 0.5] : heat > 0 ? [1, 0.35 + 0.65 * fr * fr, 0.55 * (1 - fr) + 0.29 * fr] : [0.89, 1.0, 0.29];
+        const tc = r.redBall ? [1, 0.36, 0.26] : real ? [0.88, 0.88, 0.5] : heat > 0 ? [1, 0.35 + 0.65 * fr * fr, 0.55 * (1 - fr) + 0.29 * fr] : [0.89, 1.0, 0.29];
         for (const o of [0, 3]) { tcol[i * 6 + o] = tc[0] * c; tcol[i * 6 + o + 1] = tc[1] * c; tcol[i * 6 + o + 2] = tc[2] * c; }
       }
       tg.attributes.position.needsUpdate = true;
@@ -1674,7 +1677,7 @@ function groundMaterial(ground, LAMPS, mirror) {
     board: { value: null }, boardInv: { value: new THREE.Matrix4() }, boardOn: { value: 0 }, boardSize: { value: new THREE.Vector2(1, 1) },
     card0: { value: null }, card1: { value: null },
     cardInv: { value: [new THREE.Matrix4(), new THREE.Matrix4()] }, cardOn: { value: [0, 0] },
-    ball: { value: new THREE.Vector4(0, -10, 0, 0.05) }, ballOn: { value: 0 },
+    ball: { value: new THREE.Vector4(0, -10, 0, 0.05) }, ballOn: { value: 0 }, ballC: { value: new THREE.Color() },
   }]);
   u.map = { value: ground }; u.grain = { value: concreteTex() };
   u.asphalt = { value: asphaltTex('asphalt.jpg') }; u.asphaltN = { value: asphaltTex('asphalt_nor.jpg') };
@@ -1702,7 +1705,7 @@ function groundMaterial(ground, LAMPS, mirror) {
       uniform float skyOn, boardOn; uniform mat4 boardInv; uniform vec2 boardSize;
       uniform mat4 cardInv[2]; uniform float cardOn[2];
       uniform sampler2D mirror; uniform mat4 mirrorVP; uniform vec4 mirrorBox[2]; uniform vec2 mirrorFit[2]; uniform float mirrorOn;
-      uniform vec4 ball; uniform float ballOn;
+      uniform vec4 ball; uniform float ballOn; uniform vec3 ballC;
       varying vec2 vUv; varying vec3 vW;
       #include <fog_pars_fragment>
       const float PI = 3.14159265;
@@ -1781,7 +1784,7 @@ function groundMaterial(ground, LAMPS, mirror) {
         if (ballOn > 0.5) {
           vec3 oc = vW - ball.xyz;
           float bb = dot(oc, rd), cc = dot(oc, oc) - ball.w * ball.w * mix(4.0, 1.0, pud);
-          if (bb < 0.0 && bb * bb > cc) env = vec3(0.95, 1.15, 0.3) * mix(0.6, 1.0, pud);
+          if (bb < 0.0 && bb * bb > cc) env = ballC * mix(0.6, 1.0, pud);
         }
         // the lamp lenses: a glossy highlight each (GGX)
         vec3 spec = vec3(0.0);
