@@ -382,7 +382,7 @@
     }
     for (const p of g.players) {
       p.tx = p.x; p.ty = p.y; p.swing = -1; p.pending = null; p.plan = null;
-      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.braking = false; p.atNet = false; p.netSpot = null; p.jumpAt = -1; p.gassedUntil = 0; p.lungeUntil = -1; p.recoverUntil = -1; p.lungeQ = 0;
+      p.cross = null; p.prevRel = null; p.guess = 0; p.streak = 0; p.v = 0; p.braking = false; p.atNet = false; p.netSpot = null; p.jumpAt = -1; p.gassedUntil = 0; p.lungeFrom = 0; p.lungeUntil = -1; p.recoverUntil = -1; p.lungeQ = 0; p.lungeSide = 1; p.lungeX = 0; p.lungeV = 0;
       p.pattern = null; p.shotN = 0; p.lastTx = 0; p.seenAtNet = false; p.parked = false;
       if (!fresh) p.stamina = Math.min(p.cap, p.stamina + (p.cap - p.stamina) * (changeover ? STAMINA_CHANGEOVER : STAMINA_POINT));
     }
@@ -413,7 +413,7 @@
     m.server = 0; m.firstServe = true;
     for (const p of g.players) {
       p.swing = -1; p.pending = null; p.plan = null; p.cross = null; p.prevRel = null;
-      p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.stamina = 100; p.cap = 100; p.jumpAt = -1; p.gassedUntil = 0; p.lungeUntil = -1; p.recoverUntil = -1; p.lungeQ = 0;
+      p.streak = 0; p.v = 0; p.atNet = false; p.netSpot = null; p.stamina = 100; p.cap = 100; p.jumpAt = -1; p.gassedUntil = 0; p.lungeFrom = 0; p.lungeUntil = -1; p.recoverUntil = -1; p.lungeQ = 0; p.lungeSide = 1; p.lungeX = 0; p.lungeV = 0;
     }
     F.x = 0; F.y = 11; F.tx = F.x; F.ty = F.y;
     g.server = g.drill.serve ? 0 : 1;
@@ -2260,6 +2260,7 @@
   const SNAP_PLAYER = {
     x: [-FAR, FAR], y: [-FAR, FAR], tx: [-FAR, FAR], ty: [-FAR, FAR], stamina: [0, 100], cap: [0, 100], run: [0, LONG], streak: [0, 999],
     swing: [-1, 2], v: [0, FAR], dirX: [-1, 1], dirY: [-1, 1], reactUntil: [0, LONG], jumpAt: [-1, LONG],
+    lungeFrom: [0, LONG], lungeUntil: [-1, LONG], recoverUntil: [-1, LONG], lungeQ: [0, 1], lungeSide: [-1, 1], lungeX: [-FAR, FAR], lungeV: [0, FAR],
   };
 
   // Everything the guest needs to draw the match, sent ~20 times a second.
@@ -2454,23 +2455,85 @@
   CT.stopGame = (g) => { g.phase = 'matchOver'; };
   CT.validSave = validSave;
   CT.requestMove = requestMove;
-  // For the animation: how far into a lunge p is (0 none, up to its q: deep
-  // at contact, held while they're planted, then rising out of it), and to
-  // which side of the court (+1 / -1 in x)
-  CT.lungePose = (g, p) => {
-    if (!(p.recoverUntil > 0) || g.time >= p.recoverUntil) return null;
-    const q = p.lungeQ || 0;
-    if (g.time <= p.lungeUntil) {
-      const u = clamp((g.time - p.lungeFrom) / Math.max(0.05, p.lungeUntil - 0.05 - p.lungeFrom), 0, 1);
-      return { k: q * u * u * (3 - 2 * u), side: p.lungeSide };
+  // ---- for the drawing only (js/render.js, render3d.js, rig3d.js) ----
+  // A lunge as it's drawn. In the game they stop where they met the ball and
+  // are held there (LUNGE_REC) before they can run again. On screen nobody
+  // freezes: the back foot comes through and lands one more step on, the
+  // same way, the body slowing to a stop over it (Rahul, 2026-12-29: "One
+  // more step in the same direction after the shot would signify that you
+  // are recovering"), and that step is made up again as they run home.
+  // LUNGE_STEP: how far that step carries them, m (+ [1] * q); STEP_T: at least this long,
+  // s; HOME_T: made up again over this long.
+  const LUNGE_STEP = [0.8, 0.3], STEP_T = 0.42, HOME_T = 0.55;
+  // Where p is in it: a 0..1 from setting off to the ball, s 0..1 through
+  // the step after it, h 0..1 back again; q its length (0..1), side the way
+  // it goes (+1 / -1 in x), x where they meet the ball, off how far on from
+  // there they're drawn (m), v how fast that's changing. null: no lunge.
+  const drawnLunge = new WeakMap();
+  function lungePose(g, p) {
+    p = p.real || p;
+    if (!(p.lungeQ > 0) || !(p.recoverUntil > 0) || !(p.lungeFrom <= g.time)) return null;
+    const hit = p.lungeUntil - 0.05, T = Math.max(STEP_T, p.recoverUntil - hit), t = g.time - hit;
+    if (t >= T + HOME_T) return null;
+    let L = drawnLunge.get(p);
+    if (!L) drawnLunge.set(p, L = {});
+    L.id = p.lungeFrom; L.q = p.lungeQ; L.side = p.lungeSide; L.x = p.lungeX; L.dur = hit - p.lungeFrom; L.t = t; L.T = T;
+    L.a = clamp((g.time - p.lungeFrom) / Math.max(0.02, L.dur), 0, 1);
+    L.s = clamp(t / T, 0, 1);
+    L.h = clamp((t - T) / HOME_T, 0, 1);
+    L.D = LUNGE_STEP[0] + LUNGE_STEP[1] * L.q;
+    const on = L.D * (1 - (1 - L.s) * (1 - L.s)), back = 1 - L.h * L.h * (3 - 2 * L.h);
+    L.off = p.lungeSide * on * back;
+    L.v = p.lungeSide * (t <= 0 ? 0 : t < T ? 2 * L.D * (1 - L.s) / T : -L.D * 6 * L.h * (1 - L.h) / HOME_T);
+    return L;
+  }
+  CT.lungePose = lungePose;
+  // p as they're drawn: a stand-in with its own place and speed while that
+  // step has them somewhere else (p itself the rest of the time). What was
+  // left of one lunge's step as the next begins fades out quickly.
+  const shown = new WeakMap(), LEFT_T = 0.2;
+  CT.shownPlayer = (g, p) => {
+    const L = lungePose(g, p);
+    let o = shown.get(p);
+    if (!L && !(o && o.left)) return p;
+    if (!o) { o = Object.create(p); o.real = p; o.left = 0; o.leftAt = 0; o.id = null; o.off = 0; shown.set(p, o); }
+    const id = L ? L.id : null;
+    if (id !== o.id) {
+      // (not across a new point: they're put somewhere else)
+      o.left = L && o.id !== null && g.time - o.at < 0.1 ? o.off : 0; o.leftAt = g.time; o.id = id;
     }
-    // recovering: no frozen stop on screen. The body follows the racket on
-    // the way it was going, slowing evenly (carry rises to 1 with zero
-    // speed at the halfway point), then comes back over the planted feet as
-    // it rises out of the lunge
-    const u = clamp((g.time - p.lungeUntil) / Math.max(0.05, p.recoverUntil - p.lungeUntil), 0, 1);
-    const w = u < 0.5 ? 1 - (1 - 2 * u) * (1 - 2 * u) : 1 - ((u - 0.5) / 0.5) * ((u - 0.5) / 0.5) * (3 - 2 * (u - 0.5) / 0.5);
-    return { k: q * (u < 0.5 ? 1 : 1 - ((u - 0.5) / 0.5) * ((u - 0.5) / 0.5) * (3 - 2 * (u - 0.5) / 0.5)), side: p.lungeSide, carry: q * w };
+    const f = o.left ? clamp(1 - (g.time - o.leftAt) / LEFT_T, 0, 1) : 0;
+    if (f === 0) o.left = 0;
+    o.off = (L ? L.off : 0) + o.left * f; o.at = g.time;
+    const vx = (p.moving ? p.v * p.dirX : 0) + (L ? L.v : 0) - (f > 0 ? o.left / LEFT_T : 0), vy = p.moving ? p.v * p.dirY : 0, v = Math.hypot(vx, vy);
+    o.x = p.x + o.off; o.v = v; o.moving = v > 0.05;
+    o.dirX = v > 0.05 ? vx / v : p.dirX; o.dirY = v > 0.05 ? vy / v : p.dirY;
+    return o;
+  };
+  // Where p (as drawn) will be t seconds from now if nothing changes: held,
+  // lunging, or running on to where they're heading, as in updatePlayers.
+  // The racket is made ready for the ball from there.
+  CT.spotIn = (g, p, t, out) => {
+    p = p.real || p;
+    out.x = p.x; out.y = p.y;
+    let left = t;
+    if (g.time < p.lungeUntil) {
+      const to = p.lungeX - p.x;
+      out.x += Math.sign(to) * Math.min(Math.abs(to), p.lungeV * t);
+      return out;   // (its step on comes after the ball)
+    }
+    const L = lungePose(g, p);
+    if (L) { const h = clamp((L.t + t - L.T) / HOME_T, 0, 1); out.x += p.lungeSide * L.D * (1 - h * h * (3 - 2 * h)); }
+    const held = Math.max(p.recoverUntil || 0, p.gassedUntil || 0, p.reactUntil || 0) - g.time;
+    if (held > 0) left -= held;
+    const dx = p.tx - p.x, dy = p.ty - p.y, d = Math.hypot(dx, dy);
+    if (!(left > 0) || !(d > 0.02) || jumping(g, p)) return out;
+    const ux = dx / d, uy = dy / d, sp = Math.max(0.1, moveSpeed(p) * backF(uy, p.fwd));
+    let v0 = p.moving && held <= 0 ? Math.min(sp, p.v) : 0;
+    if (ux * p.dirX + uy * p.dirY < 0.3) v0 *= 0.3;
+    const up = Math.min(left, (sp - v0) / ACCEL), run = Math.min(d, v0 * up + ACCEL * up * up / 2 + sp * (left - up));
+    out.x += ux * run; out.y += uy * run;
+    return out;
   };
   CT.requestToss = requestToss;
   CT.requestSwipe = requestSwipe;

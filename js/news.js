@@ -8,7 +8,8 @@
       "v": "1.17.2",
       "date": "2026-12-29",
       "notes": [
-        "After a lunge, the body follows the racket on and comes back, instead of freezing on the spot."
+        "On a lunge or a full stretch, the racket now really reaches the ball.",
+        "Lunges are deeper, and followed by one more step the same way before running home, instead of a freeze."
       ]
     },
     {

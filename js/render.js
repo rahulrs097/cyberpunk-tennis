@@ -1645,6 +1645,7 @@
   }
 
   function drawPlayer(ctx, r, g, p) {
+    p = CT.shownPlayer(g, p);   // (one step on after a lunge)
     const pos = proj(r, p.x, p.y, 0);
     if (pos.behind) return;
     drawShadow(ctx, r, p.x, p.y, 0.55, 0.45);

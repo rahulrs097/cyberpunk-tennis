@@ -25,7 +25,8 @@ makes a GitHub release from the same notes.
 
 ## 1.17.2 - 2026-12-29
 
-- After a lunge, the body follows the racket on and comes back, instead of freezing on the spot.
+- On a lunge or a full stretch, the racket now really reaches the ball.
+- Lunges are deeper, and followed by one more step the same way before running home, instead of a freeze.
 
 ## 1.17.1 - 2026-12-29
 
