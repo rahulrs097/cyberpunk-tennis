@@ -2,8 +2,16 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.17.0";
+  CT.VERSION = "1.17.1";
   CT.NEWS = [
+    {
+      "v": "1.17.1",
+      "date": "2026-12-29",
+      "notes": [
+        "Players lunge for a ball just out of reach, then stop to get their feet back before running again.",
+        "A ball met at the very end of your reach comes off the frame."
+      ]
+    },
     {
       "v": "1.17.0",
       "date": "2026-12-29",

@@ -23,6 +23,11 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.17.1 - 2026-12-29
+
+- Players lunge for a ball just out of reach, then stop to get their feet back before running again.
+- A ball met at the very end of your reach comes off the frame.
+
 ## 1.17.0 - 2026-12-29
 
 - With the scoreboard off (Zen), both players' stamina shows as lights down each end of the billboard.
