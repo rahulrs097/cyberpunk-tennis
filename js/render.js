@@ -880,7 +880,11 @@
     const room = maxW - size * 0.2;   // (for the ink)
     let tall = 1;
     if (m.width > room) { tall = Math.min(1.2, m.width / room); size *= room / m.width; m = font(size); }
-    const up = m.actualBoundingBoxAscent || size * 0.72, down = m.actualBoundingBoxDescent || 0;
+    // Lilita One's capitals and figures stand 0.71 of the size above the
+    // line, with nothing below (the sign's words are all capitals). Fixed,
+    // not measured: a phone's browser once gave the score wrong ink heights
+    // for a whole session, and every point drew it too high, over the games.
+    const up = size * 0.71, down = 0;
     const d = size * 0.07, by = (up - down) / 2 - d / 2;
     ctx.save();
     ctx.translate(x, y); ctx.scale(1, tall);
@@ -1477,6 +1481,11 @@
   // whose `key` changes when it's redrawn, or is null while it's redrawn
   // every frame), how bright it is (`on`, 0-1: a new word flickers on) and, on
   // the flat sign, the photo to hang over it.
+  function resetCtx(ctx) {
+    if (ctx.reset) { ctx.reset(); return; }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1; ctx.shadowBlur = 0; ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+  }
   function boardSource(r) {
     const now = performance.now() / 1000;
     const cur = boardText(r, now);
@@ -1508,9 +1517,13 @@
       if (key === null || src.key !== key) {
         const slid = src.key != null && still !== null && src.still === still;
         src.key = key; src.still = still;
-        if (cur.photo || cur.score) drawBoardPhoto(src.getContext('2d', KEEP), r, now, cur, slid);
-        else if (cur.anim) BOARD_ANIMS[cur.anim](src.getContext('2d', KEEP), r, age, cur.data);
-        else drawBoardCall(src.getContext('2d', KEEP), r, cur.call, age);
+        const sc = src.getContext('2d', KEEP);
+        // (the sign's canvas is shared by the score, the photo, the line
+        // calls and the animations: start each picture from a clean slate)
+        if (!slid) resetCtx(sc);
+        if (cur.photo || cur.score) drawBoardPhoto(sc, r, now, cur, slid);
+        else if (cur.anim) BOARD_ANIMS[cur.anim](sc, r, age, cur.data);
+        else drawBoardCall(sc, r, cur.call, age);
       }
     } else src = boardTexture(r, cur.text, cur.color);
     return { src, on, photo };
