@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.16.1 - 2026-12-29
+
+- The Cyberpunk sky has one moon again. In first person on an upright phone, turning round used to show three.
+
 ## 1.16.0 - 2026-12-28
 
 - The Cyberpunk court is redrawn to match the players: a new skyline, rooftop, cars, lamps, net and a charcoal court where the neon stands out.

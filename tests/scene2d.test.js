@@ -73,6 +73,38 @@ test('the further a row of buildings is, the less it slides as you run', () => {
   assert.deepEqual(at(2).slice(1), [undefined, undefined]);
 });
 
+for (const [W, H] of [[412, 780], [915, 412], [360, 640], [1280, 800], [800, 1000]]) test(`one moon, and no seam in the sky, all the way round at ${W}x${H}`, () => {
+  const { CT, r, look, play } = flatCourt(W, H);
+  for (const q of [0, 1, 2]) {
+    look(q, 'first'); play(0.1, 0);
+    const c = r.cam, where = new Set();
+    const at = (yaw) => {
+      const seen = { sky: [], moon: [] }, { ctx } = fakeCanvas();
+      ctx.drawImage = (cv, x, y, w) => { if (cv === r.sky) seen.sky.push(x); if (cv === r.moon.cv && x < W && x + w > 0) seen.moon.push(x); };
+      c.yaw = yaw; CT.scene2d.drawSky(ctx, r);
+      return seen;
+    };
+    let views = 0;
+    for (let i = -180; i <= 180; i++) {
+      const yaw = (i * Math.PI) / 180, { sky, moon } = at(yaw);
+      assert.ok(sky[0] <= 0 && sky.at(-1) + r.skyW >= W, 'the sky fills the screen');
+      assert.ok(moon.length <= 1, `${moon.length} moons at once`);
+      for (const x of moon) {
+        views++;
+        const way = yaw + (x + r.moon.w / 2 - c.cx) / c.f;
+        where.add(Math.round(Math.atan2(Math.sin(way), Math.cos(way)) * 1000));
+        // (it's hung on the bit of sky it was painted with)
+        const off = (x - sky[0] - r.moon.x) / r.skyW;
+        assert.ok(Math.abs(off - Math.round(off)) < 1e-6, `${off}`);
+      }
+    }
+    assert.ok(views > 20 && Math.max(...where) - Math.min(...where) <= 1, `seen in directions ${[...where]}`);
+    // straight behind, where the angle goes from 180 to -180 degrees
+    const a = at(Math.PI - 1e-9).sky[0], b = at(-Math.PI + 1e-9).sky[0], d = (a - b) / r.skyW;
+    assert.ok(Math.abs(d - Math.round(d)) < 1e-5, `the sky jumps ${d}`);
+  }
+});
+
 test('the ball is drawn at any size, spin and speed, in both looks', () => {
   const { CT } = flatCourt(), { inkBall, BALL_LOOK } = CT.R2D, calls = {};
   for (const neon of [true, false]) {

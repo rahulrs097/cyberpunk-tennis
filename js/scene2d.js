@@ -655,9 +655,12 @@
   }
 
   // ---------------- sky and city ----------------
-  // Painted once into strips three screens wide; each frame copies the slice
-  // in view as the camera turns. The far strip has the sky, the moon and the
-  // distant towers. The towers across town and the near roofs are strips of
+  // Painted once into strips about three screens wide; each frame copies the
+  // slice in view as the camera turns. A strip goes round a whole number of
+  // times in a full turn, so it always joins up: on an upright phone it takes
+  // three. The moon isn't on it, or there would be three of them (Rahul,
+  // 2026-12-29); it's a picture of its own, hung in one place. The far strip
+  // has the sky and the distant towers. The towers across town and the near roofs are strips of
   // their own that slide a little as you run, so the city has depth (at the
   // lowest graphics level it's all painted on the one strip).
   const SKY = [[0, '#04061a'], [0.45, '#0d1038'], [0.72, '#241757'], [0.9, '#5a2672'], [1, '#97407c']];
@@ -693,15 +696,48 @@
   }
 
   function buildSky(r) {
-    const cv = r.sky, W = r.W, sw = Math.round(W * 3), c = r.cam;
+    const cv = r.sky, W = r.W, c = r.cam, turn = TAU * c.f, sw = turn / Math.max(1, Math.round(turn / (W * 3)));
     // where the horizon sits for the camera's usual pitch
     // (built tall enough for the first-person view, whose horizon sits lower)
     const hz = Math.min(r.H, Math.max(c.cy - c.f * 0.317, c.cy + c.f * 0.3));
     const city = Math.max(86, r.H * 0.215), k = city / 168;   // how tall the towers get
     const below = Math.ceil(c.f * 0.2), H = Math.round(hz + below);
     cv.width = Math.round(sw * r.dpr); cv.height = Math.round(H * r.dpr);
-    const ctx = cv.getContext('2d');
-    ctx.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
+    const own = r.quality > 0, D = { W, sw, hz, H, city, k, below };
+    const start = (cv, x, y) => { const ctx = cv.getContext('2d'); ctx.setTransform(r.dpr, 0, 0, r.dpr, -x, -y); return ctx; };
+    // a strip of its own, from `up` above the horizon to the foot of the sky
+    const strip = (name, up) => {
+      const o = r[name] || (r[name] = { cv: document.createElement('canvas') });
+      o.h = Math.ceil(up + below); o.hz = o.h - below;
+      o.cv.width = cv.width; o.cv.height = Math.round(o.h * r.dpr);
+      return start(o.cv, 0, 0);
+    };
+    farSky(start(cv, 0, 0), r, D, false);
+    if (own) {
+      midTowers(strip('midRow', city), r, sw, r.midRow.hz, below, city, k);
+      nearRoofs(strip('nearRow', city * 0.75), sw, r.nearRow.hz, below, city, k);
+    }
+    // The moon with the bit of sky round it, cloud and towers in front and all,
+    // to go over the same bit of the strip
+    const m = r.moon || (r.moon = { cv: document.createElement('canvas') }), at = moonAt(r, D), R = at.r * 2.7 + 2;
+    const x0 = Math.floor((at.x - R) * r.dpr), y0 = Math.max(0, Math.floor((at.y - R) * r.dpr));
+    m.cv.width = Math.ceil(R * 2 * r.dpr); m.cv.height = Math.max(1, Math.min(cv.height, Math.ceil((at.y + R) * r.dpr)) - y0);
+    farSky(start(m.cv, x0, y0), r, D, true);
+    const u = sw / cv.width, v = H / cv.height;   // (a pixel of the strip, as it's shown)
+    Object.assign(m, { x: x0 * u, y: y0 * v, w: m.cv.width * u, h: m.cv.height * v });
+    r.skyTurn = turn; r.skyW = sw; r.skyH = H; r.skyHz = hz; r.rows = own;
+    // (painted again: see pen.js drawImage)
+    r.sky.key = m.cv.key = r.painted = (r.painted || 0) + 1;
+    if (own) r.midRow.cv.key = r.nearRow.cv.key = r.painted;
+  }
+
+  const moonAt = (r, { W, hz, city }) => ({ x: W * 1.79, y: hz - city * 1.02, r: Math.max(13, Math.min(W, r.H) * 0.052) });
+  // Where on the strip a cloud or a landmark goes, given in screens: the first
+  // two are the view down the court, and the third takes up what is left
+  const lay = (q, W, sw) => (q < 2 ? q * W : W * 2 + (q - 2) * (sw - W * 2));
+  // The sky and what is far off in it, with the moon or without; at the lowest
+  // graphics level the nearer rows too
+  function farSky(ctx, r, { W, sw, hz, H, city, k, below }, moon) {
     const sky = ctx.createLinearGradient(0, hz - r.H * 0.62, 0, hz);
     for (const [t, col] of SKY) sky.addColorStop(t, col);
     ctx.fillStyle = sky; ctx.fillRect(0, 0, sw, H);
@@ -712,18 +748,10 @@
       ctx.fillStyle = `rgba(226,232,255,${0.2 + hash(i * 5.1) * 0.6})`;
       if (big) { ctx.beginPath(); for (let q = 0; q < 8; q++) { const a = (q / 8) * TAU, d = q % 2 ? 0.7 : 3.4 * k + 0.6; ctx.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d); } ctx.fill(); } else ctx.fillRect(x, y, 1.1, 1.1);
     }
-    // the moon, with rings of haze round it
-    const mr = Math.max(13, Math.min(W, r.H) * 0.052), mx = W * 1.79, my = hz - city * 1.02;
-    for (const [d, a] of [[2.7, 0.05], [2.05, 0.06], [1.5, 0.09]]) { ctx.fillStyle = `rgba(214,190,255,${a})`; ctx.beginPath(); ctx.arc(mx, my, mr * d, 0, TAU); ctx.fill(); }
-    ctx.save();
-    ctx.beginPath(); ctx.arc(mx, my, mr, 0, TAU); ctx.fillStyle = '#b9a6e6'; ctx.fill(); ctx.clip();
-    ctx.fillStyle = '#f4ecff'; ctx.beginPath(); ctx.arc(mx + mr * 0.2, my - mr * 0.14, mr * 0.98, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#d3c4f2';
-    for (const [x, y, d] of [[-0.25, -0.35, 0.2], [0.3, 0.1, 0.26], [-0.1, 0.42, 0.14], [0.5, -0.45, 0.11], [-0.5, 0.1, 0.1]]) { ctx.beginPath(); ctx.arc(mx + x * mr, my + y * mr, d * mr, 0, TAU); ctx.fill(); }
-    ctx.restore();
+    if (moon) drawMoon(ctx, moonAt(r, { W, hz, city }));
     // flat banks of cloud, lit from below by the city
     for (let i = 0; i < 11; i++) {
-      const x = (i / 11 + hash(i * 4.1) * 0.06) * sw, y = hz - city * (0.42 + hash(i * 2.7) * 0.95), w = city * (0.5 + hash(i * 6.1) * 0.8), h = w * 0.075;
+      const x = lay((i / 11 + hash(i * 4.1) * 0.06) * 3, W, sw), y = hz - city * (0.42 + hash(i * 2.7) * 0.95), w = city * (0.5 + hash(i * 6.1) * 0.8), h = w * 0.075;
       for (const [col, dy] of [['rgba(150,62,140,0.5)', h * 0.42], ['rgba(52,30,100,0.92)', 0]]) {
         ctx.fillStyle = col; ctx.beginPath();
         for (let q = 0; q < 5; q++) { const f = q / 4 - 0.5, d = h * (1.7 - Math.abs(f) * 2.4) * (0.8 + hash(i + q * 3) * 0.5); for (const o of [0, -sw, sw]) { ctx.moveTo(x + o + f * w, y); ctx.ellipse(x + o + f * w, y + dy - d * 0.35, w * 0.17, Math.max(1, d), 0, 0, TAU); } }
@@ -732,39 +760,34 @@
     }
     // far towers, nearly lost in the haze
     r.beacons = [];
-    const far = Math.round(sw / (city * 0.105)), mid = Math.round(sw / (city * 0.152));
+    const far = Math.round(sw / (city * 0.105));
     for (let i = 0; i < far; i++) {
       const w = (sw / far) * (0.7 + hash(i * 3.3) * 0.8), x = (i / far) * sw, h = city * (0.3 + hash(i * 5.9) * 0.42);
       ctx.fillStyle = '#4a2670'; ctx.fillRect(x, hz - h, w, H); roofBits(ctx, x, hz - h, w, i + 200, k * 0.8);
     }
     hazeOver(ctx, sw, hz - city * 0.45, hz, '#7c3478', 0.75);
     landmarks(ctx, r, W, sw, hz, city, k);
-    const own = r.quality > 0;
-    // a strip of its own, from `up` above the horizon to the foot of the sky
-    const strip = (name, up) => {
-      const o = r[name] || (r[name] = { cv: document.createElement('canvas') });
-      o.h = Math.ceil(up + below); o.hz = o.h - below;
-      o.cv.width = cv.width; o.cv.height = Math.round(o.h * r.dpr);
-      const x = o.cv.getContext('2d');
-      x.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
-      return x;
-    };
-    if (own) { ctx.fillStyle = FOG; ctx.fillRect(0, hz + below * 0.6, sw, H); }
-    r.roofLights = [];
-    midTowers(own ? strip('midRow', city) : ctx, r, sw, own ? r.midRow.hz : hz, below, city, k, mid);
-    nearRoofs(own ? strip('nearRow', city * 0.75) : ctx, sw, own ? r.nearRow.hz : hz, below, city, k);
-    r.skyW = sw; r.skyH = H; r.skyHz = hz; r.rows = own;
-    // (painted again: see pen.js drawImage)
-    r.sky.key = r.painted = (r.painted || 0) + 1;
-    if (own) r.midRow.cv.key = r.nearRow.cv.key = r.painted;
+    if (r.quality) { ctx.fillStyle = FOG; ctx.fillRect(0, hz + below * 0.6, sw, H); } else { midTowers(ctx, r, sw, hz, below, city, k); nearRoofs(ctx, sw, hz, below, city, k); }
+  }
+
+  // the moon, with rings of haze round it
+  function drawMoon(ctx, { x: mx, y: my, r: mr }) {
+    for (const [d, a] of [[2.7, 0.05], [2.05, 0.06], [1.5, 0.09]]) { ctx.fillStyle = `rgba(214,190,255,${a})`; ctx.beginPath(); ctx.arc(mx, my, mr * d, 0, TAU); ctx.fill(); }
+    ctx.save();
+    ctx.beginPath(); ctx.arc(mx, my, mr, 0, TAU); ctx.fillStyle = '#b9a6e6'; ctx.fill(); ctx.clip();
+    ctx.fillStyle = '#f4ecff'; ctx.beginPath(); ctx.arc(mx + mr * 0.2, my - mr * 0.14, mr * 0.98, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#d3c4f2';
+    for (const [x, y, d] of [[-0.25, -0.35, 0.2], [0.3, 0.1, 0.26], [-0.1, 0.42, 0.14], [0.5, -0.45, 0.11], [-0.5, 0.1, 0.1]]) { ctx.beginPath(); ctx.arc(mx + x * mr, my + y * mr, d * mr, 0, TAU); ctx.fill(); }
+    ctx.restore();
   }
 
   // the glow of the city in front of a row
   function hazeOver(ctx, sw, y0, y1, col, a) { const g = ctx.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, hexA(col, 0)); g.addColorStop(1, hexA(col, a)); ctx.fillStyle = g; ctx.fillRect(0, y0, sw, 4000); }
 
   // the towers across town: each a dark face, a paler side towards the moon
-  function midTowers(ctx, r, sw, hz, below, city, k, mid) {
-    const H = hz + below;
+  function midTowers(ctx, r, sw, hz, below, city, k) {
+    const H = hz + below, mid = Math.round(sw / (city * 0.152));
+    r.roofLights = [];
     for (let i = 0; i < mid; i++) {
       const w = (sw / mid) * (0.66 + hash(i * 2.1) * 0.6), x = (i / mid) * sw + hash(i * 8.8) * 5, h = city * (0.2 + hash(i * 3 + 0.4) ** 1.4 * 0.62), top = hz - h, step = hash(i * 6.6) > 0.6 ? w * 0.18 : 0;
       ctx.fillStyle = '#23123f';
@@ -781,9 +804,9 @@
 
   // a few big shapes to know the skyline by
   function landmarks(ctx, r, W, sw, hz, city, k) {
-    const body = '#2a1550', edge = '#7d469f', cx = [W * 1.6, W * 0.35, W * 2.55];
+    const body = '#2a1550', edge = '#7d469f';
     // a broadcast tower with lit decks
-    for (const x of [cx[0], cx[2] + W * 0.2]) {
+    for (const x of [W * 1.6, lay(2.75, W, sw)]) {
       const h = city * 1.12, y = hz - h, half = (q) => (q > 0.8 ? 0.9 : q > 0.5 ? 0.9 + (0.8 - q) * 7 : 3 + (0.5 - q) * 15) * k;
       const mast = (a, b) => { ctx.beginPath(); for (const q of [1, 0.8, 0.5, 0.2, 0]) ctx.lineTo(x + half(q) * a, hz - h * q); for (const q of [0, 0.2, 0.5, 0.8, 1]) ctx.lineTo(x + half(q) * b, hz - h * q); ctx.fill(); };
       ctx.fillStyle = body; mast(-1, 1); ctx.fillStyle = edge; mast(0.45, 1);
@@ -796,7 +819,7 @@
       r.beacons.push([x, y - 2, 3]);
     }
     // a stepped block of terraces
-    for (const x of [W * 1.13, W * 2.35]) {
+    for (const x of [W * 1.13, lay(2.35, W, sw)]) {
       const w = 62 * k, h = city * 0.86;
       for (let i = 0; i < 5; i++) {
         const ww = w * (1 - i * 0.17), top = hz - h * (0.36 + i * 0.16);
@@ -858,6 +881,8 @@
     if (oy + r.skyH < r.H) { ctx.fillStyle = FOG; ctx.fillRect(0, oy + r.skyH - 1, r.W, r.H); }
     const x0 = slices(r, pan);
     for (let x = x0; x < r.W; x += sw) ctx.drawImage(r.sky, x, oy, sw, r.skyH);
+    const m = r.moon, turn = r.skyTurn;
+    for (let x = ((pan - r.W + m.x + m.w) % turn + turn) % turn - m.w; x < r.W; x += turn) ctx.drawImage(m.cv, x, oy + m.y, m.w, m.h);
     // a nearer row: it slides the other way as you move, and stands taller
     // from lower down. How far it has moved, across and down
     const moved = (away) => [-((c.x * c.R.x + c.y * c.R.y) * c.f) / away, -((6.4 - c.z) * c.f) / away];
