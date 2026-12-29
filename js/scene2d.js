@@ -875,8 +875,11 @@
 
   const slices = (r, pan) => { const sw = r.skyW; return ((pan - r.W) % sw + sw) % sw - sw; };
   function drawSky(ctx, r) {
+    // (an online guest plays the other way round, and has the same sky and
+    // moon to look at as the host has: Rahul, 2026-12-29)
+    const ahead = r.human === 1 ? Math.PI : 0;
     const c = r.cam, sw = r.skyW, horizon = c.cy + c.f * Math.tan(c.pitch);   // screen y of the horizon
-    const oy = horizon - r.skyHz, pan = -c.yaw * c.f + c.cx - r.W / 2;
+    const oy = horizon - r.skyHz, pan = (ahead - c.yaw) * c.f + c.cx - r.W / 2;
     if (oy > 0) { ctx.fillStyle = SKY[0][1]; ctx.fillRect(0, 0, r.W, oy + 1); }
     if (oy + r.skyH < r.H) { ctx.fillStyle = FOG; ctx.fillRect(0, oy + r.skyH - 1, r.W, r.H); }
     const x0 = slices(r, pan);

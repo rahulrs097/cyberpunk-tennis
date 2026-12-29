@@ -8,7 +8,8 @@
       "v": "1.16.1",
       "date": "2026-12-29",
       "notes": [
-        "The Cyberpunk sky has one moon again. In first person on an upright phone, turning round used to show three."
+        "The Cyberpunk sky has one moon again. In first person on an upright phone, turning round used to show three.",
+        "Online, the player who joins now has the moon in front of them too."
       ]
     },
     {
