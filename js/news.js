@@ -2,8 +2,20 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.15.0";
+  CT.VERSION = "1.16.0";
   CT.NEWS = [
+    {
+      "v": "1.16.0",
+      "date": "2026-12-28",
+      "notes": [
+        "The Cyberpunk court is redrawn to match the players: a new skyline, rooftop, cars, lamps, net and a charcoal court where the neon stands out.",
+        "The ball and the billboard's lettering on that court are drawn too, in ink and flat colour.",
+        "The Octopus and the Philosopher are redrawn on the Cyberpunk court, with the same look, footwork and strokes as the 3D players.",
+        "Their racket now meets the ball, they leap into jumping shots, and the lamps throw their shadows on the court.",
+        "On the menu, the player you pick rallies with a real ball.",
+        "Players in 2D and 3D ease in and out of a run instead of snapping upright."
+      ]
+    },
     {
       "v": "1.15.0",
       "date": "2026-12-28",

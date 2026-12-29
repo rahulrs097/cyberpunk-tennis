@@ -13,7 +13,7 @@ function phone(look, { theme = 'rain', chars3d = true, saved, wait = 0, cores = 
     document: { createElement: canvas, hidden: false, baseURI: 'http://x/' }, location: { search: '' }, navigator: { hardwareConcurrency: cores, deviceMemory: 8 },
     screen: { width: 412, height: 915 }, devicePixelRatio: 2.6, performance: { now: () => now * 1000 }, URL, Image: class {},
     localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } },
-  }, ['render.js']);
+  }, ['render.js', 'scene2d.js']);
   const r = CT.createRenderer(canvas()), seen = [];
   r.three = { ready: true, loaded: () => true, settled: () => { const s = r.quality < 2; if (s !== set) { set = s; from = now; } return now - from >= wait; } };
   r.onAuto = () => { const l = `${r.quality}${r.lampShadows ? 's' : ''}`; if (seen[seen.length - 1] !== l) seen.push(l); };

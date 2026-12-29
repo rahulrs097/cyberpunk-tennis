@@ -949,7 +949,7 @@
     if (!rec || rec.mr.state !== 'recording') return;
     const { cx, copy } = rec, w = copy.width, h = copy.height;
     const d3 = renderer.shown3d && renderer.three && renderer.three.canvas;
-    cx.drawImage(d3 ? renderer.three.canvas : $('court'), 0, 0, w, h);
+    cx.drawImage(d3 || (renderer.shown === 'pen' ? renderer.pen.canvas : $('court')), 0, 0, w, h);
     if (d3 && renderer.ov) cx.drawImage(renderer.ov, 0, 0, w, h);
     if (!$('end').hidden) drawEndCard(cx, w, h);
     if (rec.vtrack && rec.vtrack.requestFrame) rec.vtrack.requestFrame();
@@ -2773,16 +2773,9 @@
   // draws nothing, so they went blank. Painted again on coming back, when
   // the menu shows, and if the browser restores one)
   // On the menu the picked character shows its shots: a forehand, a
-  // backhand and a serve, one swing every SHOW_EVERY seconds. The other one
-  // just stands there.
-  const SHOWCASE = ['fh', 'bh', 'serve'], SHOW_EVERY = 1.5, SHOW_SWING = 0.55;
+  // backhand and a serve, over and over. The other one just stands there.
+  // (drawn by js/people2d.js)
   const stillMenu = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  function portraitPose(id, t) {
-    if (stillMenu || id !== humanChar) return { t, facing: 'front', swing: -1, wing: 'fh', running: false };
-    const k = t / SHOW_EVERY, n = Math.floor(k), f = (k - n) * SHOW_EVERY;
-    const wing = SHOWCASE[((n % 3) + 3) % 3];
-    return { t, facing: 'front', swing: f < SHOW_SWING ? f / SHOW_SWING : -1, wing, running: false };
-  }
   function drawPortraits() {
     const t = performance.now() / 1000;
     document.querySelectorAll('canvas.portrait').forEach((cv) => {
@@ -2795,11 +2788,7 @@
       const ctx = cv.getContext('2d', { willReadFrequently: true });
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      // (room above the head for the serve's racket)
-      const s = h / 2.9;
-      ctx.translate(w / 2, h - 6);
-      ctx.scale(s, s);
-      CT.drawCharacter(ctx, cv.dataset.char, portraitPose(cv.dataset.char, t), 1);
+      CT.drawPortrait(ctx, cv.dataset.char, w, h, t, !stillMenu && cv.dataset.char === humanChar);
     });
   }
   // the cards' swings run while the menu shows, about 30 times a second
@@ -3211,8 +3200,12 @@
     drawPortraits();
     requestAnimationFrame(frame);
     // show the page (index.html hides it while booting) once the first
-    // frame is drawn, so the set-up menu and the court appear together
-    requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove('boot')));
+    // frame is drawn, so the set-up menu and the court appear together, with
+    // the players on them (js/people2d.js, which comes in after this script)
+    CT.people2d.then(() => {
+      drawPortraits();
+      requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove('boot')));
+    });
     window.__CT_GAME = () => game;   // handy for debugging in the console
     window.__cam = renderer.cam;
   }

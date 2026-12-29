@@ -73,7 +73,7 @@ test('the 3D players and cars are there, and kept for offline once fetched', () 
     assert.ok(fs.statSync(path.join(root, 'models/cars', f)).size > 1000);
     assert.match(`/models/cars/${f}`, lazy);
   }
-  for (const f of ['people3d', 'rig3d', 'strokes', 'real3d', 'cars3d', 'glow3d', 'mirror3d', 'render3d']) assert.match(`/js/${f}.js`, lazy);
+  for (const f of ['people3d', 'real3d', 'cars3d', 'glow3d', 'mirror3d', 'render3d']) assert.match(`/js/${f}.js`, lazy);
 });
 
 test('a broken pixel never reaches the glow', () => {
@@ -96,7 +96,7 @@ test('Record a clip films the court and the whole mix, and saves when the match 
   assert.ok(!/body\.noboard[^{]*#camBtn/.test(html), 'Scoreboard off keeps the 1P/3P button');
   for (const t of ['play', 'hud', 'display', 'sound', 'more']) assert.match(html, new RegExp('data-stab="' + t + '"[\\s\\S]*data-spage="' + t + '"'), 'Settings tab ' + t);
   assert.match(js, /copy\.captureStream\(0\)/);
-  assert.match(js, /cx\.drawImage\(d3 \? renderer\.three\.canvas : \$\('court'\)/, 'the 3D themes are filmed from the 3D view');
+  assert.match(js, /const d3 = renderer\.shown3d && renderer\.three && renderer\.three\.canvas;\n    cx\.drawImage\(d3 \|\| \(renderer\.shown === 'pen' \? renderer\.pen\.canvas : \$\('court'\)\)/, 'what is filmed is the canvas that shows: the 3D view, the flat court from the graphics chip, or the 2D canvas');
   assert.match(js, /Math\.floor\(cw \* fit \/ 16\) \* 16/, 'a size phone video encoders take');
   assert.match(js, /mixOut\.connect\(dest\)/, 'everything heard, from just before the speaker');
   assert.match(js, /if \(typeof note !== 'string'\) note = '';\n    stopRec\(\);/, 'leaving for the menu saves the clip');

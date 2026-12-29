@@ -1,7 +1,8 @@
 // Renderer with two views: a raised chase camera behind the bottom player that
 // follows them across the baseline and turns towards the ball, or a
-// first-person view from the player's eyes. Plus the rooftop parking lot,
-// court, net, players, ball and touch guides.
+// first-person view from the player's eyes. Plus the billboard, players, ball
+// and touch guides, and what is drawn in what order (the court and the
+// scenery are drawn by scene2d.js).
 (function () {
   const CT = (window.CT = window.CT || {});
   let CALM = false;
@@ -70,7 +71,7 @@
     r.glow = {};
     if (r.boardTex) r.boardTex.key = undefined;
     if (r.boardPhotoTex) r.boardPhotoTex.key = undefined;
-    if (r.W) buildSky(r);
+    if (r.W) CT.scene2d.buildSky(r);
     if (r.three && r.three.refresh) r.three.refresh();
   }
 
@@ -130,15 +131,10 @@
     return { x: c.x + d.x * t, y: c.y + d.y * t };
   }
 
-  // Clip a world polygon against the near plane and trace it as a path.
-  function tracePoly(ctx, r, pts) {
-    ctx.beginPath();
-    return addPoly(ctx, r, pts);
-  }
-
-  // Same, added to the current path (to fill many shapes in one go).
-  // The court's lines alone are a few hundred of these a frame, so the
-  // corners go through fixed scratch arrays rather than new objects.
+  // World polygons, clipped against the near plane and added to the current
+  // path (to fill many shapes in one go). The court's lines alone are a few
+  // hundred of these a frame, so the corners go through fixed scratch arrays
+  // rather than new objects.
   const polyX = [], polyY = [], polyZ = [], outX = [], outY = [];
   function camPoint(c, i, x, y, z) {
     const dx = x - c.x, dy = y - c.y, dz = z - c.z;
@@ -146,8 +142,11 @@
     polyY[i] = dx * c.U.x + dy * c.U.y + dz * c.U.z;
     polyZ[i] = dx * c.F.x + dy * c.F.y + dz * c.F.z;
   }
-  // clip the n scratch corners against the near plane and add them to the path
-  function clipToPath(ctx, c, n) {
+  // clip the n scratch corners against the near plane and add them to the
+  // path; false when nothing of it is on the screen (then nothing is added).
+  // (Filling joins a shape's ends by itself. `shut` draws the line back to its
+  // start, to stroke it: closePath() gets slower in Chrome as the path grows.)
+  function clipToPath(ctx, c, n, shut) {
     let m = 0;
     for (let i = 0; i < n; i++) {
       const k = i + 1 === n ? 0 : i + 1;
@@ -161,25 +160,42 @@
       }
     }
     if (m < 3) return false;
+    let l = 0, rt = 0, t = 0, b = 0;
+    for (let i = 0; i < m; i++) { if (outX[i] < -8) l++; else if (outX[i] > c.W + 8) rt++; if (outY[i] < -8) t++; else if (outY[i] > c.H + 8) b++; }
+    if (l === m || rt === m || t === m || b === m) return false;
     ctx.moveTo(outX[0], outY[0]);
     for (let i = 1; i < m; i++) ctx.lineTo(outX[i], outY[i]);
-    ctx.closePath();
+    if (shut) ctx.lineTo(outX[0], outY[0]);
     return true;
   }
-  function addPoly(ctx, r, pts) {
-    const c = r.cam, n = pts.length;
-    for (let i = 0; i < n; i++) { const p = pts[i]; camPoint(c, i, p[0], p[1], p[2] || 0); }
-    return clipToPath(ctx, c, n);
+  // The same for a whole shape, its corners given as x, y, z, x, y, z...
+  // (hundreds a frame, nearly all in front of the camera, so those take the
+  // short way). tiny: left out if the box round it is under that many square pixels
+  function addShape(ctx, r, a, shut, tiny) {
+    const c = r.cam, { R, U, F } = c, n = a.length;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, m = 0;
+    for (let j = 0; j < n; j += 3) {
+      const dx = a[j] - c.x, dy = a[j + 1] - c.y, dz = a[j + 2] - c.z, z = dx * F.x + dy * F.y + dz * F.z;
+      if (z < NEAR) {
+        for (let i = 0, k = 0; k < n; i++, k += 3) camPoint(c, i, a[k], a[k + 1], a[k + 2]);
+        return clipToPath(ctx, c, n / 3, shut);
+      }
+      const s = c.f / z, x = c.cx + (dx * R.x + dy * R.y) * s, y = c.cy - (dx * U.x + dy * U.y + dz * U.z) * s;
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+      outX[m] = x; outY[m++] = y;
+    }
+    if (x1 < -8 || x0 > c.W + 8 || y1 < -8 || y0 > c.H + 8 || (tiny && (x1 - x0) * (y1 - y0) < tiny)) return false;
+    ctx.moveTo(outX[0], outY[0]);
+    for (let i = 1; i < m; i++) ctx.lineTo(outX[i], outY[i]);
+    if (shut) ctx.lineTo(outX[0], outY[0]);
+    return true;
   }
   // a four-cornered patch of ground, corners given as plain numbers
   function addGroundQuad(ctx, r, x0, y0, x1, y1, x2, y2, x3, y3) {
     const c = r.cam;
     camPoint(c, 0, x0, y0, 0); camPoint(c, 1, x1, y1, 0); camPoint(c, 2, x2, y2, 0); camPoint(c, 3, x3, y3, 0);
     return clipToPath(ctx, c, 4);
-  }
-
-  function fillPoly(ctx, r, pts, style) {
-    if (tracePoly(ctx, r, pts)) { ctx.fillStyle = style; ctx.fill(); }
   }
 
   // Clipped world line segment; returns screen endpoints or null.
@@ -193,12 +209,6 @@
       if (p.z < NEAR) p = m; else q = m;
     }
     return [fromCamToScreen(c, p), fromCamToScreen(c, q)];
-  }
-
-  // Add a clipped segment to the current path (stroke later, in one go).
-  function pathSeg(ctx, r, a, b) {
-    const s = segment(r, a, b);
-    if (s) { ctx.moveTo(s[0].x, s[0].y); ctx.lineTo(s[1].x, s[1].y); }
   }
 
   function strokeSeg(ctx, r, a, b) {
@@ -436,7 +446,9 @@
     c.cx = W / 2;
     c.cy = top + (H - top - bottom) * 0.5;
     c.ready = false;
-    buildSky(r);
+    c.W = W; c.H = H;
+    CT.scene2d.buildSky(r);
+    if (r.pen) sizePen(r);
     if (r.three && r.three.ready) {
       r.three.resize(r);
       r.ov.width = r.canvas.width; r.ov.height = r.canvas.height;
@@ -484,8 +496,9 @@
   function autoSlot(r) {
     const s = window.screen || {}, a = s.width || 0, b = s.height || 0;
     // (3D models cost more than the flat cards, so each look is tested apart;
-    // +share: since the 3D levels draw a share of the screen's own pixels)
-    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? '+3ds' : '') + '+share' : 'flat'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
+    // +share: since the 3D levels draw a share of the screen's own pixels;
+    // flat2: since the flat court was redrawn, 1.16.0)
+    return `${r.want3d ? (r.wet ? 'rain' : '3d') + (r.chars3d ? '+3ds' : '') + '+share' : 'flat3'} ${Math.min(a, b)}x${Math.max(a, b)}@${window.devicePixelRatio || 1}`;
   }
   // the remembered step, or -1
   function autoSaved(r) {
@@ -556,7 +569,7 @@
   }
 
   // Settings' Ball: 'neon' (glowing, with a bright tail) or 'real' (felt, a seam, no glow)
-  function setBall(r, look) { r.realBall = look === 'real'; }
+  function setBall(r, look) { r.realBall = look === 'real'; BALL_LOOK.neon = !r.realBall; }
 
   // The 3D view is a separate module (and three.js), fetched the first time
   // it's picked. Until it's ready, or if the phone has no WebGL, the flat
@@ -585,13 +598,37 @@
       .catch((e) => { console.warn('3D view unavailable', e); clearTimeout(timer); r.three = null; r.threeFailed = true; });
   }
 
-  function show3d(r, on) {
-    if (!r.ov || r.shown3d === on) return;
-    r.shown3d = on;
-    r.three.canvas.style.display = r.ov.style.display = on ? 'block' : 'none';
-    // the flat canvas still takes the touches, but hidden under the 3D one it
+  // What is seen: '3d' (the 3D view, with the guides over it), 'pen' (the flat
+  // court as the graphics chip draws it) or '' (this canvas)
+  function show(r, what) {
+    if (r.shown === what) return;
+    r.shown = what; r.shown3d = what === '3d';
+    if (r.ov) r.three.canvas.style.display = r.ov.style.display = r.shown3d ? 'block' : 'none';
+    if (r.pen) r.pen.canvas.style.display = what === 'pen' ? 'block' : 'none';
+    // this canvas still takes the touches, but hidden under another it
     // needn't be blended into every frame (fully clear layers are skipped)
-    r.canvas.style.opacity = on ? '0' : '';
+    r.canvas.style.opacity = what ? '0' : '';
+  }
+
+  // The flat court goes to the graphics chip in one batch (pen.js) on a canvas
+  // over this one, or null: a phone that can't draws it on this one.
+  // ?canvas: always on this one; ?pen: in one batch even without a graphics chip
+  const PEN = (/[?&](canvas|pen)\b/.exec(location.search) || [])[1];
+  function flatPen(r) {
+    if (r.pen === undefined) {
+      r.pen = (PEN !== 'canvas' && CT.createPen && CT.createPen(PEN === 'pen')) || null;
+      if (r.pen) {
+        Object.assign(r.pen.canvas.style, { position: 'fixed', left: '0', top: '0', pointerEvents: 'none', display: 'none' });
+        r.canvas.after(r.pen.canvas);
+        sizePen(r);
+      }
+    }
+    return r.pen && !r.pen.lost ? r.pen : null;
+  }
+  function sizePen(r) {
+    const { canvas } = r.pen;
+    canvas.width = r.canvas.width; canvas.height = r.canvas.height;
+    canvas.style.width = r.W + 'px'; canvas.style.height = r.H + 'px';
   }
 
   // Quality levels, highest first. A phone that can't keep up steps down:
@@ -729,98 +766,6 @@
     return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
   }
 
-  function shade(hex, k) {
-    const n = parseInt(hex.slice(1), 16);
-    const f = (v) => Math.max(0, Math.min(255, Math.round(v + (k > 0 ? (255 - v) * k : v * k))));
-    return `rgb(${f((n >> 16) & 255)},${f((n >> 8) & 255)},${f(n & 255)})`;
-  }
-
-  // ---------------- sky and skyline ----------------
-  // Sky, stars, moon and skyline are painted once into a strip three screens
-  // wide; each frame just copies the visible slice as the camera turns.
-  function buildSky(r) {
-    const cv = r.sky;
-    const W = r.W, sw = Math.round(W * 3);
-    const c = r.cam;
-    // where the horizon sits for the camera's usual pitch
-    // (built tall enough for the first-person view, whose horizon sits lower)
-    const hz = Math.min(r.H, Math.max(c.cy - c.f * (CAM.height / (CAM.back + CAM.lookAhead)), c.cy + c.f * 0.3));
-    const stripH = Math.max(120, r.H * 0.3), base = stripH * 0.72;
-    const H = Math.round(hz + stripH - base);
-    cv.width = Math.round(sw * r.dpr); cv.height = Math.round(H * r.dpr);
-    const ctx = cv.getContext('2d');
-    ctx.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
-    const sky = ctx.createLinearGradient(0, hz - r.H * 0.6, 0, hz);
-    sky.addColorStop(0, '#02030a');
-    sky.addColorStop(0.6, '#0a0d26');
-    sky.addColorStop(0.9, '#2b1645');
-    sky.addColorStop(1, '#4a1d4f');
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, sw, H);
-    for (let i = 0; i < 800; i++) {
-      const x = hash(i * 1.7) * sw;
-      const y = hz - 12 - hash(i * 2.3 + 9) * Math.max(40, hz - 12);
-      if (y < 0) continue;
-      ctx.fillStyle = `rgba(230,235,255,${0.25 + hash(i * 5.1) * 0.7})`;
-      ctx.fillRect(x, y, hash(i * 7.7) > 0.93 ? 1.6 : 0.9, hash(i * 7.7) > 0.93 ? 1.6 : 0.9);
-    }
-    const mr = Math.max(8, Math.min(W, r.H) * 0.025);
-    const mx = W * 1.78;
-    const my = hz - Math.max(60, r.H * 0.17);
-    const halo = ctx.createRadialGradient(mx, my, mr * 0.5, mx, my, mr * 5);
-    halo.addColorStop(0, 'rgba(210,220,255,0.28)');
-    halo.addColorStop(1, 'rgba(210,220,255,0)');
-    ctx.fillStyle = halo;
-    ctx.beginPath(); ctx.arc(mx, my, mr * 5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#e8ecff';
-    ctx.beginPath(); ctx.arc(mx, my, mr, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(160,170,210,0.35)';
-    ctx.beginPath(); ctx.arc(mx - mr * 0.3, my - mr * 0.2, mr * 0.25, 0, Math.PI * 2); ctx.fill();
-    // the city, its base just below the horizon
-    ctx.translate(0, hz - base);
-    const haze = ctx.createLinearGradient(0, base - 30, 0, stripH);
-    haze.addColorStop(0, 'rgba(74,29,79,0)');
-    haze.addColorStop(1, 'rgba(74,29,79,0.9)');
-    ctx.fillStyle = haze;
-    ctx.fillRect(0, base - 30, sw, stripH - base + 30);
-    for (let layer = 0; layer < 2; layer++) {
-      const n = 60;
-      for (let i = 0; i < n; i++) {
-        const bw = (sw / n) * (1.1 + hash(i + layer * 50) * 1.3);
-        const bx = (i / n) * sw - bw * 0.3 + layer * 11;
-        const bh = base * (layer ? 0.18 + hash(i * 3 + 1) * 0.25 : 0.25 + hash(i * 3) * 0.55);
-        const top = base - bh;
-        ctx.fillStyle = layer ? '#120c26' : '#0b0819';
-        ctx.fillRect(bx, top, bw, stripH - top);
-        for (let wy = top + 5; wy < stripH - 3; wy += 6) {
-          for (let wx = bx + 3; wx < bx + bw - 3; wx += 5) {
-            const h = hash(wx * 0.37 + wy * 1.91 + layer);
-            if (h > 0.87) {
-              ctx.fillStyle = h > 0.975 ? 'rgba(255,63,180,0.8)' : h > 0.94 ? 'rgba(37,217,255,0.6)' : 'rgba(255,200,120,0.4)';
-              ctx.fillRect(wx, wy, 1.6, 2.4);
-            }
-          }
-        }
-        if (!layer && hash(i * 9.3) > 0.7) {
-          ctx.fillStyle = 'rgba(255,60,60,0.9)';
-          ctx.fillRect(bx + bw / 2 - 1, top - 4, 2, 2);
-        }
-      }
-    }
-    r.skyW = sw; r.skyH = H; r.skyHz = hz;
-  }
-
-  function drawSky(ctx, r) {
-    const c = r.cam;
-    const horizon = c.cy + c.f * Math.tan(c.pitch);   // screen y of the horizon
-    const oy = horizon - r.skyHz;
-    if (oy > 0) { ctx.fillStyle = '#02030a'; ctx.fillRect(0, 0, r.W, oy + 1); }
-    if (oy + r.skyH < r.H) { ctx.fillStyle = '#15161e'; ctx.fillRect(0, oy + r.skyH - 1, r.W, r.H); }
-    const sw = r.skyW, pan = -c.yaw * c.f + c.cx - r.W / 2;
-    let ox = ((pan - r.W) % sw + sw) % sw - sw;
-    for (; ox < r.W; ox += sw) ctx.drawImage(r.sky, ox, oy, sw, r.skyH);
-  }
-
   // ---------------- sky billboard ----------------
   // A neon sign over the skyline just left of the far player (whichever end
   // you play from), turned in towards the court, so it sits in the open sky
@@ -908,7 +853,7 @@
   // all, so the sign could be drawn once in a plain system font and kept.
   let fontLoaded = 0;
   if (document.fonts && document.fonts.load) {
-    Promise.all(['900 20px Tektur', '700 20px Tektur', '600 20px "Chakra Petch"'].map((f) => document.fonts.load(f)))
+    Promise.all(['20px "Lilita One"', '900 20px Tektur', '700 20px Tektur', '600 20px "Chakra Petch"'].map((f) => document.fonts.load(f)))
       .then(() => { fontLoaded = 1; }, () => { fontLoaded = 1; });
   } else fontLoaded = 1;
   function fontReady() { return fontLoaded; }
@@ -917,6 +862,51 @@
   // chip, which a phone can wipe while another app has the screen (the 3D
   // view sends them to the chip as textures anyway)
   const KEEP = { willReadFrequently: true };
+
+  // On the Cyberpunk court the sign is drawn like everything else there:
+  // comic lettering in flat colour, ink round it, a side as if cut from a
+  // board and a lighter top half, on a panel with rays behind the words.
+  // (The 3D themes keep their lit LED letters.)
+  const INK = '#0c0720';
+  const blend = (a, b, k) => {
+    const p = parseInt(a.slice(1), 16), q = parseInt(b.slice(1), 16);
+    return '#' + [16, 8, 0].map((i) => Math.round(((p >> i) & 255) * (1 - k) + ((q >> i) & 255) * k).toString(16).padStart(2, '0')).join('');
+  };
+  // x, y: its middle. It gets smaller rather than wider than maxW (and a
+  // little taller for its width, to fill the sign). Returns its width.
+  function inkWord(ctx, text, x, y, size, color, maxW) {
+    const font = (px) => { ctx.font = `${px}px "Lilita One", Tektur, sans-serif`; return ctx.measureText(text); };
+    let m = font(size);
+    const room = maxW - size * 0.2;   // (for the ink)
+    let tall = 1;
+    if (m.width > room) { tall = Math.min(1.2, m.width / room); size *= room / m.width; m = font(size); }
+    const up = m.actualBoundingBoxAscent || size * 0.72, down = m.actualBoundingBoxDescent || 0;
+    const d = size * 0.07, by = (up - down) / 2 - d / 2;
+    ctx.save();
+    ctx.translate(x, y); ctx.scale(1, tall);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = INK; ctx.lineWidth = Math.max(4, size * 0.15);
+    ctx.strokeText(text, d * 0.7, by + d); ctx.strokeText(text, 0, by);
+    ctx.fillStyle = blend(color, '#3a1070', 0.55);
+    for (const k of [1, 0.66, 0.33]) ctx.fillText(text, d * 0.7 * k, by + d * k);
+    ctx.fillStyle = color; ctx.fillText(text, 0, by);
+    ctx.beginPath(); ctx.rect(-maxW, by - up - 4, maxW * 2, up * 0.5 + 4); ctx.clip();
+    ctx.fillStyle = blend(color, '#ffffff', 0.55); ctx.fillText(text, 0, by);
+    ctx.restore();
+    return m.width;
+  }
+  // the panel, its rays spreading from cx
+  function inkPanel(ctx, cx) {
+    const W = BOARD_TEX.w, H = BOARD_TEX.h, y = H / 2, R = W * 1.2;
+    ctx.fillStyle = '#231550'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#2f1d66';
+    ctx.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2, b = a + Math.PI / 16;
+      ctx.moveTo(cx, y); ctx.lineTo(cx + Math.cos(a) * R, y + Math.sin(a) * R); ctx.lineTo(cx + Math.cos(b) * R, y + Math.sin(b) * R); ctx.closePath();
+    }
+    ctx.fill();
+  }
 
   function boardTexture(r, text, color) {
     const t = r.boardTex || (r.boardTex = document.createElement('canvas'));
@@ -930,23 +920,22 @@
     const W = BOARD_TEX.w, H = BOARD_TEX.h;
     t.width = W; t.height = H;
     const ctx = t.getContext('2d', KEEP);
-    ctx.fillStyle = led ? '#050506' : 'rgba(8,6,22,0.82)';
-    ctx.fillRect(0, 0, W, H);
     if (!led) {
-      ctx.strokeStyle = '#ff3fb4'; ctx.lineWidth = 6;
-      ctx.shadowColor = '#ff3fb4'; ctx.shadowBlur = 14;
-      ctx.strokeRect(8, 8, W - 16, H - 16);
+      inkPanel(ctx, W / 2);
+      inkWord(ctx, text, W / 2, H / 2, 142, color, W - 50);
+      boardBorder(ctx);
+      return t;
     }
+    ctx.fillStyle = '#050506';
+    ctx.fillRect(0, 0, W, H);
     let size = 104;
     ctx.font = `900 ${size}px Tektur, sans-serif`;
     const fit = (W - 70) / ctx.measureText(text).width;
     if (fit < 1) { size = Math.floor(size * fit); ctx.font = `900 ${size}px Tektur, sans-serif`; }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.shadowColor = color; ctx.shadowBlur = led ? 0 : 22;
     ctx.fillStyle = color;
     ctx.fillText(text, W / 2, H / 2 + 4);
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = led ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.75)';   // hot core of the neon
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';   // hot core of the letters
     ctx.fillText(text, W / 2, H / 2 + 4);
     return t;
   }
@@ -958,32 +947,56 @@
   // How far down the photo the square on the sign is, in whole pixels of
   // the sign (so it only needs redrawing when that changes). It eases at
   // each end.
-  const PHOTO_SIDE = BOARD_TEX.h - 24;
+  const PHOTO_IN = 12, PHOTO_SIDE = BOARD_TEX.h - 2 * PHOTO_IN;
   function photoStep(now, img) {
     if (!img) return 0;
     const sh = Math.min(img.naturalHeight, img.naturalWidth);
     return Math.round((0.5 - 0.5 * Math.cos(now * 0.5)) * (img.naturalHeight - sh) * PHOTO_SIDE / sh);
   }
 
-  function drawBoardPhoto(ctx, r, now, cur) {
-    const W = BOARD_TEX.w, H = BOARD_TEX.h, m = 12, img = cur.photo;
+  // The whole photo, as wide as it's shown. The flat sign hangs it over its
+  // panel, so its slide paints nothing again.
+  function photoStrip(r, img, step) {
+    const nw = img.naturalWidth, nh = img.naturalHeight, c = r.photo || (r.photo = document.createElement('canvas'));
+    if (c.img !== img) {
+      c.img = img; c.key = (c.key || 0) + 1;
+      c.width = PHOTO_SIDE; c.height = Math.round((nh * PHOTO_SIDE) / Math.min(nh, nw));
+      const x = c.getContext('2d');
+      // an old 32×32 player picture is blown up as crisp pixels; a 96×96 one is smoothed
+      x.imageSmoothingEnabled = img === BOARD_PHOTO || nw >= 64; x.imageSmoothingQuality = 'high';
+      x.drawImage(img, 0, 0, nw, nh, 0, 0, c.width, c.height);
+    }
+    c.at = Math.max(0, Math.min(c.height - PHOTO_SIDE, step));
+    return c;
+  }
+
+  // slid: only the photo has moved since the sign was last painted
+  function drawBoardPhoto(ctx, r, now, cur, slid) {
+    const W = BOARD_TEX.w, H = BOARD_TEX.h, m = PHOTO_IN, img = cur.photo;
+    const picture = () => { const p = photoStrip(r, img, photoStep(now, img)); ctx.drawImage(p, 0, p.at, PHOTO_SIDE, PHOTO_SIDE, m, m, PHOTO_SIDE, PHOTO_SIDE); };
+    if (slid) { picture(); return; }
     const led = !!r.want3d;   // (as boardTexture: a real LED sign in the 3D themes)
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = led ? '#050506' : 'rgba(8,6,22,0.88)';
-    ctx.fillRect(0, 0, W, H);
-    const side = cur.score ? -m : H - 2 * m;
+    const side = cur.score ? -m : PHOTO_SIDE;
+    if (led) { ctx.fillStyle = '#050506'; ctx.fillRect(0, 0, W, H); } else inkPanel(ctx, (m + side + W) / 2);
     ctx.strokeStyle = led ? '#1c1d20' : '#ff3fb4'; ctx.lineWidth = 6;
     if (!led) ctx.strokeRect(8, 8, W - 16, H - 16);
     if (!cur.score) {
-      const sw = img.naturalWidth, sh = Math.min(img.naturalHeight, sw);
-      // an old 32×32 player picture is blown up as crisp pixels; a 96×96 one is smoothed
-      ctx.imageSmoothingEnabled = img === BOARD_PHOTO || img.naturalWidth >= 64;
-      ctx.drawImage(img, 0, photoStep(now, img) * sh / side, sw, sh, m, m, side, side);
-      ctx.imageSmoothingEnabled = true;
+      if (led) picture();
       ctx.beginPath(); ctx.moveTo(m + side + 3, 8); ctx.lineTo(m + side + 3, H - 8); ctx.stroke();
     }
     const cx = (m + side + W) / 2, tw = W - side - 60, pl = cur.ping;
     const y = pl ? H * 0.55 : cur.label ? H * 0.64 : H / 2 + 4;
+    const pingCol = pl && (pl.red ? PAL.warn : pl.slow ? '#e4ff4a' : '#25d9ff'), ping = pl && (pl.direct ? 'DIRECT PING ' : 'RELAY PING ') + pl.ms + ' MS';
+    if (!led) {
+      const big = pl ? 76 : cur.label ? 92 : 124, serve = cur.server === 0 || cur.server === 1;
+      if (cur.label) inkWord(ctx, cur.label, cx, H * (pl ? 0.2 : 0.23), 40, '#e8f6ff', tw);
+      if (pl) inkWord(ctx, ping, cx, H * 0.83, 30, pingCol, tw);
+      const half = inkWord(ctx, cur.text, cx, pl ? H * 0.52 : cur.label ? H * 0.62 : H / 2, big, cur.color, serve ? tw - 60 : tw) / 2;
+      // a ball by the score of whoever serves (yours on the left)
+      if (serve) inkBall(ctx, cur.server === 0 ? cx - half - 30 : cx + half + 30, pl ? H * 0.52 : H * 0.62, 11, { ...BALL_LOOK, neon: false, long: 0, flat: 0, roll: 0.6, ax: 0.6, ay: 0.8, az: 0 });
+      return;
+    }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     if (cur.label) {
       ctx.font = '700 32px Tektur, sans-serif';
@@ -993,8 +1006,8 @@
     // the score's ping line, in the ping's colour
     if (pl) {
       ctx.font = '700 22px Tektur, sans-serif';
-      ctx.fillStyle = pl.red ? PAL.warn : pl.slow ? '#e4ff4a' : '#25d9ff';
-      ctx.fillText((pl.direct ? 'DIRECT PING ' : 'RELAY PING ') + pl.ms + ' MS', cx, H * 0.84, tw);
+      ctx.fillStyle = pingCol;
+      ctx.fillText(ping, cx, H * 0.84, tw);
     }
     ctx.font = `900 ${pl ? 60 : cur.score ? 76 : cur.label ? 64 : 80}px Tektur, sans-serif`;
     // a ball by the score of whoever serves (yours on the left)
@@ -1005,10 +1018,8 @@
       ctx.fillStyle = PAL.ball; ctx.fill();
     }
     ctx.fillStyle = cur.color;
-    if (r.quality && !led) { ctx.shadowColor = cur.color; ctx.shadowBlur = 18; }
     ctx.fillText(cur.text, cx, y, tw);
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = led ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.7)';
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
     ctx.fillText(cur.text, cx, y, tw);
   }
 
@@ -1064,16 +1075,14 @@
       const a = PX(q[0]), b = PX(q[1]), c = PY(q[2]), d = PY(q[3]);
       ctx.fillRect(Math.min(a, b), Math.min(c, d), Math.abs(b - a), Math.abs(d - c));
     };
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = 'rgba(8,6,22,0.88)';
-    ctx.fillRect(0, 0, W, H);
+    boardFrame(ctx, r, (vx + vw + W) / 2);
     ctx.save();
     ctx.beginPath(); ctx.rect(vx, vy, vw, vh); ctx.clip();
-    // the court as it looks in the current theme: neon blue, or (Concrete
+    // the court as it looks in the current theme: charcoal, or (Concrete
     // 3D) bare concrete with the worn blue paint and plain white lines
     const con = r.want3d;
-    ctx.fillStyle = con ? '#4b4744' : '#08152b'; ctx.fillRect(vx, vy, vw, vh);   // out
-    ctx.fillStyle = con ? '#4a5a70' : '#17487f'; rect(callArea(call.box));          // in
+    ctx.fillStyle = con ? '#4b4744' : CT.scene2d.PAINT.out; ctx.fillRect(vx, vy, vw, vh);   // out
+    ctx.fillStyle = con ? '#4a5a70' : CT.scene2d.PAINT.in; rect(callArea(call.box));          // in
     ctx.fillStyle = con ? '#f2f5f8' : PAL.line;
     if (r.quality && !con) { ctx.shadowColor = PAL.line; ctx.shadowBlur = 14; }
     for (const q of courtLines()) rect(q);
@@ -1098,6 +1107,11 @@
     const col = out ? PAL.warn : '#3fff9a', cx = (vx + vw + W) / 2, tw = W - vx - vw - 30;
     const mm = Math.max(1, Math.round(Math.abs(m) * 1000));
     const dist = mm < 10 ? mm + ' MM' : Math.round(mm / 10) + ' CM';
+    if (!con) {
+      inkWord(ctx, out ? 'OUT' : 'IN', cx, H * 0.36, 92, col, tw + 14);
+      inkWord(ctx, dist, cx, H * 0.75, 46, '#e8f6ff', tw + 14);
+      return;
+    }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.font = '900 60px Tektur, sans-serif';
     ctx.fillStyle = col;
@@ -1115,6 +1129,7 @@
   // frame from its age in seconds.
   const ease = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
   function neonText(ctx, r, text, x, y, size, color, maxW) {
+    if (!r.want3d) { inkWord(ctx, text, x, y - 2, size * 1.3, color, maxW + 20); return; }
     ctx.font = `900 ${size}px Tektur, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = color;
@@ -1124,9 +1139,10 @@
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
     ctx.fillText(text, x, y, maxW);
   }
-  function boardFrame(ctx) {
+  function boardFrame(ctx, r, cx = BOARD_TEX.w / 2) {
     const W = BOARD_TEX.w, H = BOARD_TEX.h;
     ctx.clearRect(0, 0, W, H);
+    if (!r.want3d) { inkPanel(ctx, cx); return; }
     ctx.fillStyle = 'rgba(8,6,22,0.88)';
     ctx.fillRect(0, 0, W, H);
   }
@@ -1141,7 +1157,7 @@
   // lights on, then nudges forward and settles.
   function animParking(ctx, r, age) {
     const W = BOARD_TEX.w, H = BOARD_TEX.h;
-    boardFrame(ctx);
+    boardFrame(ctx, r);
     // the two bays, side by side along the kerb at the bottom
     const bays = [W * 0.28, W * 0.72], bw = W * 0.42, by = H - 22;
     ctx.strokeStyle = '#ffd23a'; ctx.lineWidth = 3; ctx.setLineDash([12, 9]);
@@ -1174,10 +1190,11 @@
       // the body: the word, on wheels
       ctx.font = '900 40px Tektur, sans-serif';
       const w = Math.min(bw - 30, ctx.measureText(words[i]).width + 22);
-      ctx.fillStyle = 'rgba(37,217,255,0.16)';
-      ctx.strokeStyle = '#25d9ff'; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.rect(-w / 2, -22, w, 40); ctx.fill(); ctx.stroke();
-      neonText(ctx, r, words[i], 0, -1, 34, '#25d9ff', w - 16);
+      ctx.beginPath(); ctx.rect(-w / 2, -22, w, 40);
+      if (!r.want3d) { ctx.strokeStyle = INK; ctx.lineWidth = 9; ctx.stroke(); }
+      ctx.fillStyle = r.want3d ? 'rgba(37,217,255,0.16)' : '#1d4a86'; ctx.fill();
+      ctx.strokeStyle = '#25d9ff'; ctx.lineWidth = 2.5; ctx.stroke();
+      neonText(ctx, r, words[i], 0, -1, r.want3d ? 34 : 24, '#25d9ff', w - 16);
       ctx.fillStyle = '#0d0b1c'; ctx.strokeStyle = '#7af6ff'; ctx.lineWidth = 2;
       for (const wx of [-w / 2 + 18, w / 2 - 18]) { ctx.beginPath(); ctx.arc(wx, 19, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
       // headlight at the front (left), tail light at the back, bright when braking
@@ -1195,7 +1212,7 @@
   // the words and pulls them in across the sign, then lets go.
   function animTentacle(ctx, r, age) {
     const W = BOARD_TEX.w, H = BOARD_TEX.h, c = CT.CHARACTERS.octopus.colors;
-    boardFrame(ctx);
+    boardFrame(ctx, r);
     const grow = ease(age / 0.7), pull = ease((age - 0.7) / 0.7), let_go = ease((age - 1.6) / 0.6);
     // where the words are: dragged in from the left, then held in the middle
     const textX = -160 + (W / 2 + 160) * pull;
@@ -1227,10 +1244,11 @@
     // the words, behind the arm
     neonText(ctx, r, 'THE TENTACLE', textX, H / 2 + 4, 70, c.main, W - 70);
     // the arm: thick at the base, thin at the tip, with suckers along it
-    for (let i = 0; i < pts.length; i++) {
+    // (on the Cyberpunk court, over its own shape in ink)
+    for (const ink of r.want3d ? [0] : [4, 0]) for (let i = 0; i < pts.length; i++) {
       const rad = 18 * (1 - i / (pts.length + 4)) + 2;
-      ctx.beginPath(); ctx.arc(pts[i][0], pts[i][1], rad, 0, Math.PI * 2);
-      ctx.fillStyle = c.main; ctx.fill();
+      ctx.beginPath(); ctx.arc(pts[i][0], pts[i][1], rad + ink, 0, Math.PI * 2);
+      ctx.fillStyle = ink ? INK : c.main; ctx.fill();
     }
     if (r.quality) { ctx.shadowColor = c.glow; ctx.shadowBlur = 10; }
     ctx.fillStyle = '#e8d8ff';
@@ -1246,7 +1264,7 @@
   // four shots light up one by one, then the name.
   function animThought(ctx, r, age) {
     const W = BOARD_TEX.w, H = BOARD_TEX.h, c = CT.CHARACTERS.philosopher.colors;
-    boardFrame(ctx);
+    boardFrame(ctx, r);
     const cx = W / 2 + 30, cy = H / 2 - 2;
     // the trail of small bubbles from the bottom left
     const trail = [[50, H - 26, 7], [86, H - 40, 11], [130, H - 54, 15]];
@@ -1272,6 +1290,10 @@
         ctx.arc(Math.cos(a) * rx, Math.sin(a) * ry, pr, 0, Math.PI * 2);
       }
       // outlined first, then filled over, so only the cloud's outer edge shows
+      if (!r.want3d) {
+        ctx.moveTo(rx, 0); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = INK; ctx.lineWidth = 12; ctx.stroke();
+      }
       ctx.strokeStyle = c.main; ctx.lineWidth = 5;
       if (r.quality) { ctx.shadowColor = c.glow; ctx.shadowBlur = 12; }
       ctx.stroke();
@@ -1284,13 +1306,13 @@
     if (age < 2.1) {
       // the four shots, ticked off in turn
       // spaced out by their widths, across the middle of the cloud
-      const shots = ['FH', 'BH', 'VOL', 'SMASH'], size = 32, gap = 24;
-      ctx.font = `900 ${size}px Tektur, sans-serif`;
+      const shots = ['FH', 'BH', 'VOL', 'SMASH'], size = r.want3d ? 32 : 27, gap = 24;
+      ctx.font = r.want3d ? `900 ${size}px Tektur, sans-serif` : `${size * 1.3}px "Lilita One", Tektur, sans-serif`;
       const ws = shots.map((s) => ctx.measureText(s).width);
       let x = cx - (ws.reduce((a, b) => a + b, 0) + gap * 3) / 2;
       shots.forEach((s, i) => {
         const lit = age > 0.8 + i * 0.28, mid = x + ws[i] / 2;
-        neonText(ctx, r, s, mid, cy - 8, size, lit ? c.glow : 'rgba(236,230,255,0.25)', 200);
+        neonText(ctx, r, s, mid, cy - 8, size, lit ? c.glow : r.want3d ? 'rgba(236,230,255,0.25)' : '#5a5288', 200);
         if (lit) neonText(ctx, r, '✓', mid, cy + 26, 20, '#3fff9a', 40);
         x += ws[i] + gap;
       });
@@ -1306,7 +1328,7 @@
   // and the serve's speed is left glowing where it passed, then the name.
   function animRocket(ctx, r, age, data) {
     const W = BOARD_TEX.w, H = BOARD_TEX.h;
-    boardFrame(ctx);
+    boardFrame(ctx, r);
     const fly = Math.min(1, age / 0.9), y = H / 2 + 6;
     const k = fly * fly;   // speeding up as it goes
     const rx = -60 + (W + 160) * k;
@@ -1350,6 +1372,10 @@
     if (rx < W + 60) {
       ctx.save();
       ctx.translate(rx, y);
+      if (!r.want3d) {
+        ctx.beginPath(); ctx.moveTo(34, 0); ctx.quadraticCurveTo(18, -14, -16, -12); ctx.lineTo(-28, -22); ctx.lineTo(-22, 0); ctx.lineTo(-28, 22); ctx.lineTo(-16, 12); ctx.quadraticCurveTo(18, 14, 34, 0); ctx.closePath();
+        ctx.strokeStyle = INK; ctx.lineWidth = 8; ctx.lineJoin = 'round'; ctx.stroke();
+      }
       ctx.fillStyle = '#e8f6ff';
       ctx.beginPath(); ctx.moveTo(34, 0); ctx.quadraticCurveTo(18, -14, -16, -12); ctx.lineTo(-16, 12); ctx.quadraticCurveTo(18, 14, 34, 0); ctx.fill();
       ctx.fillStyle = '#ff3f6c';
@@ -1370,52 +1396,8 @@
 
   // The building next door, under the billboard: as wide as the sign plus
   // 8 m, 14 m deep, its roof NEXT_DROP below ours (the same block as in the
-  // 3D themes). A dark box with a few lit windows, only the sides facing us.
-  const NEXT_DROP = 2.2, NEXT_H = 60;
-  const NEXT_WIN = [];
-  for (let i = 0; i < 70; i++) NEXT_WIN.push([hash(i * 3.1 + 0.7), hash(i * 5.3 + 1.9), hash(i * 7.7 + 2.3)]);
-  function drawNextDoor(ctx, r, f, ca, sa) {
-    const B = BOARD, hw = (B.w + 8) / 2, hd = 7;
-    const cx = f * B.x, cy = f * B.y, top = -NEXT_DROP, bot = top - NEXT_H;
-    // a corner from (u across the sign, v away from the court)
-    const nx = -sa, ny = ca;
-    const P = (u, v, z) => proj(r, cx + u * ca + v * nx, cy + u * sa + v * ny, z);
-    const quad = (a, b, c, d) => {
-      if (a.behind || b.behind || c.behind || d.behind) return false;
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.closePath();
-      return true;
-    };
-    const cam = r.cam;
-    // the walls: [u0, v0, u1, v1, outward x, outward y]
-    const walls = [[-hw, -hd, hw, -hd, -nx, -ny], [hw, -hd, hw, hd, ca, sa], [hw, hd, -hw, hd, nx, ny], [-hw, hd, -hw, -hd, -ca, -sa]];
-    ctx.save();
-    ctx.lineJoin = 'round';
-    walls.forEach(([u0, v0, u1, v1, ox, oy], wi) => {
-      const mx = cx + (u0 + u1) / 2 * ca + (v0 + v1) / 2 * nx, my = cy + (u0 + u1) / 2 * sa + (v0 + v1) / 2 * ny;
-      if ((cam.x - mx) * ox + (cam.y - my) * oy <= 0) return;   // faces away
-      if (!quad(P(u0, v0, top), P(u1, v1, top), P(u1, v1, bot), P(u0, v0, bot))) return;
-      ctx.fillStyle = wi % 2 ? '#0f0e19' : '#13121f';
-      ctx.fill();
-      // a few lit windows in its top floors
-      const len = Math.hypot(u1 - u0, v1 - v0);
-      for (const [a, b, c] of NEXT_WIN) {
-        if (c > 0.22 || (a * 4 + wi) % 1 > 0.6) continue;
-        const t = a, z = top - 1.2 - Math.floor(b * 9) * 3;
-        const w0 = t - 0.9 / len, w1 = t + 0.9 / len;
-        const L = (q, zz) => P(u0 + (u1 - u0) * q, v0 + (v1 - v0) * q, zz);
-        if (!quad(L(w0, z), L(w1, z), L(w1, z - 1.3), L(w0, z - 1.3))) continue;
-        ctx.fillStyle = c < 0.06 ? 'rgba(159,200,255,0.55)' : 'rgba(255,207,138,0.5)';
-        ctx.fill();
-      }
-    });
-    // its roof, with a parapet edge
-    if (quad(P(-hw, -hd, top), P(hw, -hd, top), P(hw, hd, top), P(-hw, hd, top))) {
-      ctx.fillStyle = '#1e1d2c'; ctx.fill();
-      ctx.strokeStyle = '#3d3b55'; ctx.lineWidth = Math.max(1.5, (P(0, 0, top).s || 0) * 0.35); ctx.stroke();
-    }
-    ctx.restore();
-  }
-
+  // 3D themes).
+  const NEXT_DROP = 2.2;
   function drawBillboard(ctx, r) {
     const B = BOARD, z1 = B.z + B.h;
     // an online guest plays from the other end, so the sign stands over
@@ -1428,51 +1410,49 @@
     if (tl.behind || tr.behind) return;
     if (Math.max(tl.x, tr.x) < 0 || Math.min(tl.x, tr.x) > r.W) return;
     // it stands past our roof's edge, on the roof of the building next door
-    drawNextDoor(ctx, r, f, ca, sa);
-    // two legs down to that roof, with a brace between them
-    ctx.strokeStyle = '#2a2938'; ctx.lineCap = 'butt';
-    for (const u of [0.2, 0.8]) {
-      const pb = at(u, -NEXT_DROP), pt = at(u, B.z);
-      ctx.lineWidth = Math.max(1.5, (pt.s || 0) * 0.28);
-      ctx.beginPath(); ctx.moveTo(pb.x, pb.y); ctx.lineTo(pt.x, pt.y); ctx.stroke();
-    }
-    const b0 = at(0.2, B.z * 0.45), b1 = at(0.8, B.z * 0.45);
-    ctx.lineWidth = Math.max(1, (b0.s || 0) * 0.16);
-    ctx.beginPath(); ctx.moveTo(b0.x, b0.y); ctx.lineTo(b1.x, b1.y); ctx.stroke();
-    const { src, on } = boardSource(r);
-    const W = BOARD_TEX.w, H = BOARD_TEX.h, N = 10, sw = W / N;
+    CT.scene2d.drawNextDoor(ctx, r, f, ca, sa);
+    CT.scene2d.drawBoardFrame(ctx, at);
+    const { src, on, photo } = boardSource(r);
+    // The sign is turned, so its near end looks taller than its far end.
+    // Drawn as thin vertical strips, each mapped from its own corners: as many
+    // as it takes for the steps between them not to show.
+    const bl = at(0, B.z), br = at(1, B.z), lean = Math.abs((bl.y - tl.y) - (br.y - tr.y)) * r.dpr;
+    const W = BOARD_TEX.w, H = BOARD_TEX.h, N = Math.max(2, Math.min(10, Math.ceil(lean / 0.7))), sw = W / N;
     const base = ctx.getTransform();
     ctx.save();
     ctx.globalAlpha = on;
     ctx.imageSmoothingQuality = 'high';
-    // The sign is turned, so its near end looks taller than its far end.
-    // Drawn as thin vertical strips, each mapped from its own corners.
     for (let i = 0; i < N; i++) {
       const a0 = at(i / N, z1), a1 = at((i + 1) / N, z1), b0 = at(i / N, B.z);
       ctx.setTransform(base);
       ctx.transform((a1.x - a0.x) / sw, (a1.y - a0.y) / sw, (b0.x - a0.x) / H, (b0.y - a0.y) / H, a0.x, a0.y);
       ctx.drawImage(src, i * sw, 0, Math.min(sw + 1, W - i * sw), H, 0, 0, Math.min(sw + 1, W - i * sw), H);
+      // the photo, where it has slid to
+      const x0 = Math.max(i * sw, PHOTO_IN), x1 = Math.min(i * sw + sw + 1, PHOTO_IN + PHOTO_SIDE);
+      if (photo && x1 > x0) ctx.drawImage(photo, x0 - PHOTO_IN, photo.at, x1 - x0, PHOTO_SIDE, x0 - i * sw, PHOTO_IN, x1 - x0, PHOTO_SIDE);
     }
     ctx.restore();
+    CT.scene2d.drawBoardTube(ctx, at);
   }
 
   // What the sign shows this frame: its picture (a canvas BOARD_TEX in size,
   // whose `key` changes when it's redrawn, or is null while it's redrawn
-  // every frame) and how bright it is (`on`, 0-1: a new word flickers on).
+  // every frame), how bright it is (`on`, 0-1: a new word flickers on) and, on
+  // the flat sign, the photo to hang over it.
   function boardSource(r) {
     const now = performance.now() / 1000;
     const cur = boardText(r, now);
-    // a new word flickers on, then hums
+    // a new word flickers on, then hums (barely, on the drawn sign)
     const age = now - cur.from;
     // (no flicker for someone who has asked their phone for less motion)
-    const on = cur.anim ? 1 : age < 0.35 && !CALM ? (Math.floor(age * 24) % 2 ? 0.25 : 1) : 0.88 + 0.12 * Math.sin(now * 3);
-    let src;
+    const on = cur.anim ? 1 : age < 0.35 && !CALM ? (Math.floor(age * 24) % 2 ? 0.25 : 1) : r.want3d ? 0.88 + 0.12 * Math.sin(now * 3) : 0.96 + 0.04 * Math.sin(now * 3);
+    let src, photo = null;
     if (cur.ad) {
       // a picture that doesn't change: drawn once per ad
       src = r.boardPhotoTex || (r.boardPhotoTex = document.createElement('canvas'));
       if (src.width !== BOARD_TEX.w) { src.width = BOARD_TEX.w; src.height = BOARD_TEX.h; }
       const key = 'ad|' + cur.ad.src;
-      if (src.key !== key) { src.key = key; drawBoardAd(src.getContext('2d', KEEP), cur.ad); }
+      if (src.key !== key) { src.key = key; src.still = null; drawBoardAd(src.getContext('2d', KEEP), cur.ad); }
     } else if (cur.photo || cur.score || cur.call !== undefined || cur.anim) {
       src = r.boardPhotoTex || (r.boardPhotoTex = document.createElement('canvas'));
       if (src.width !== BOARD_TEX.w) { src.width = BOARD_TEX.w; src.height = BOARD_TEX.h; }
@@ -1482,16 +1462,20 @@
       // between points, the photo each time its slide moves on a whole pixel
       // of the sign (about ten times a second). The line-call close-up zooms,
       // so it is drawn every frame.
-      const pl = cur.ping, slide = cur.score ? -1 : photoStep(now, cur.photo);
-      const key = cur.score || cur.photo ? [slide, cur.photo ? cur.photo.src.length + cur.photo.src.slice(-24) : '', cur.text, cur.label, cur.server, cur.color, pl ? [pl.ms, pl.red, pl.slow, pl.direct].join() : '', r.quality, fontReady(), !!r.want3d].join('|') : null;
+      const pl = cur.ping, step = cur.score || !cur.photo ? -1 : photoStep(now, cur.photo), slide = r.want3d ? step : -1;
+      if (step >= 0 && !r.want3d) photo = photoStrip(r, cur.photo, step);
+      // (still: all of it but where the photo has slid to)
+      const still = cur.score || cur.photo ? [cur.photo ? cur.photo.src.length + cur.photo.src.slice(-24) : '', cur.text, cur.label, cur.server, cur.color, pl ? [pl.ms, pl.red, pl.slow, pl.direct].join() : '', r.quality, fontReady(), !!r.want3d].join('|') : null;
+      const key = still === null ? null : slide + '|' + still;
       if (key === null || src.key !== key) {
-        src.key = key;
-        if (cur.photo || cur.score) drawBoardPhoto(src.getContext('2d', KEEP), r, now, cur);
+        const slid = src.key != null && still !== null && src.still === still;
+        src.key = key; src.still = still;
+        if (cur.photo || cur.score) drawBoardPhoto(src.getContext('2d', KEEP), r, now, cur, slid);
         else if (cur.anim) BOARD_ANIMS[cur.anim](src.getContext('2d', KEEP), r, age, cur.data);
         else drawBoardCall(src.getContext('2d', KEEP), r, cur.call, age);
       }
     } else src = boardTexture(r, cur.text, cur.color);
-    return { src, on };
+    return { src, on, photo };
   }
 
   // Flash a word on the billboard for `secs` seconds. With `anim` (an id in
@@ -1570,190 +1554,6 @@
     return cars;
   })();
 
-  function drawLot(ctx, r) {
-    // asphalt deck
-    fillPoly(ctx, r, [[-45, LOT_EDGE], [45, LOT_EDGE], [45, LOT_BACK], [-45, LOT_BACK]], '#15161e');
-    // roof edges: a low parapet with strip lights at both ends
-    for (const y of [LOT_EDGE, LOT_BACK]) {
-      fillPoly(ctx, r, [[-45, y, 1], [45, y, 1], [45, y, 0], [-45, y, 0]], '#1c1b2a');
-      ctx.save();
-      ctx.strokeStyle = 'rgba(37,217,255,0.85)'; ctx.lineWidth = 1.5;
-      strokeSeg(ctx, r, [-45, y, 1], [45, y, 1]);
-      ctx.restore();
-    }
-    // oil stains
-    for (let i = 0; i < 14; i++) {
-      const x = (hash(i * 13.3) - 0.5) * 22, y = -16 + hash(i * 17.9) * 32;
-      if (groundEllipse(ctx, r, x, y, 0.7)) { ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fill(); }
-    }
-    // parking bays and lane lines
-    ctx.strokeStyle = 'rgba(232,230,214,0.5)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    for (const sx of [-1, 1]) {
-      for (let y = -19.5; y <= LOT_EDGE - 0.5; y += STALL_W) pathSeg(ctx, r, [sx * STALL_IN, y], [sx * STALL_OUT, y]);
-    }
-    ctx.stroke();
-    ctx.save();
-    ctx.strokeStyle = 'rgba(255,200,40,0.45)';
-    ctx.setLineDash([10, 10]);
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    for (const sx of [-1, 1]) pathSeg(ctx, r, [sx * COURT.PARK, LOT_BACK], [sx * COURT.PARK, LOT_EDGE]);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function drawCourt(ctx, r) {
-    const D = COURT.DW, L = COURT.HL, S = COURT.SW;
-    // opaque paint (pre-blended over the asphalt) is much cheaper to fill
-    fillPoly(ctx, r, [[-D - 1.2, -L - 2.5], [D + 1.2, -L - 2.5], [D + 1.2, L + 2.5], [-D - 1.2, L + 2.5]], '#17294a');
-    fillPoly(ctx, r, [[-S, -L], [S, -L], [S, L], [-S, L]], '#1b3a66');
-    const lines = [
-      [-D, -L, D, -L], [-D, L, D, L],
-      [-D, -L, -D, L], [D, -L, D, L],
-      [-S, -L, -S, L], [S, -L, S, L],
-      [-S, -COURT.SL, S, -COURT.SL], [-S, COURT.SL, S, COURT.SL],
-      [0, -COURT.SL, 0, COURT.SL],
-      [0, -L, 0, -L + 0.3], [0, L, 0, L - 0.3],
-    ];
-    // Glow pass, then the bright core. Each line is a strip painted flat on
-    // the court, so it narrows with distance like the court does and stays
-    // put as you move or turn. Far away a strip is kept at least a pixel or
-    // so wide; long lines are cut into short pieces so that width can change
-    // along them. All the pieces of a pass are filled in one go.
-    for (const pass of [0, 1]) {
-      const half = pass ? 0.04 : 0.15, minPx = pass ? 0.6 : 2;
-      const hw = (x, y) => Math.max(half, minPx / sizeAt(r, x, y, 0));
-      ctx.beginPath();
-      for (const [x1, y1, x2, y2] of lines) {
-        const len = Math.hypot(x2 - x1, y2 - y1);
-        const nx = -(y2 - y1) / len, ny = (x2 - x1) / len;
-        const n = Math.ceil(len / 1.5);
-        let ax = x1, ay = y1, aw = hw(ax, ay);
-        for (let i = 1; i <= n; i++) {
-          const bx = x1 + ((x2 - x1) * i) / n, by = y1 + ((y2 - y1) * i) / n, bw = hw(bx, by);
-          addGroundQuad(ctx, r, ax + nx * aw, ay + ny * aw, bx + nx * bw, by + ny * bw, bx - nx * bw, by - ny * bw, ax - nx * aw, ay - ny * aw);
-          ax = bx; ay = by; aw = bw;
-        }
-      }
-      ctx.fillStyle = pass ? PAL.line : PAL.lineGlow;
-      ctx.fill();
-    }
-    // pools of lamp light on the asphalt (big blended areas, so top quality only)
-    if (r.quality < 2) return;
-    ctx.save();
-    const cam = r.cam;
-    for (const [x, y, col] of LAMPS) {
-      const c = proj(r, x * 0.75, y, 0);
-      if (c.behind) continue;
-      const rad = 6.5 * sizeAt(r, x * 0.75, y, 0);
-      const squash = Math.max(0.15, cam.z / Math.hypot(x * 0.75 - cam.x, y - cam.y, cam.z));
-      ctx.drawImage(glowSprite(r, col, 0.3), c.x - rad, c.y - rad * squash, rad * 2, rad * 2 * squash);
-    }
-    ctx.restore();
-  }
-
-  function drawNet(ctx, r) {
-    const X = COURT.POST_X;
-    const pts = [];
-    for (let i = 0; i <= 24; i++) { const x = -X + (2 * X * i) / 24; pts.push([x, 0, CT.netHeight(x)]); }
-    fillPoly(ctx, r, [[-X, 0, 0], ...pts, [X, 0, 0]], 'rgba(255,63,180,0.09)');
-    ctx.strokeStyle = 'rgba(255,120,210,0.3)';
-    ctx.lineWidth = 0.7;
-    ctx.beginPath();
-    for (let i = 0; i <= 32; i++) {
-      const x = -X + (2 * X * i) / 32;
-      pathSeg(ctx, r, [x, 0, 0], [x, 0, CT.netHeight(x)]);
-    }
-    for (let k = 1; k < 5; k++) {
-      for (let i = 0; i < 24; i += 4) {
-        const a = pts[i], b = pts[Math.min(24, i + 4)];
-        pathSeg(ctx, r, [a[0], 0, (a[2] * k) / 5], [b[0], 0, (b[2] * k) / 5]);
-      }
-    }
-    ctx.stroke();
-    const w = Math.max(2, 0.07 * sizeAt(r, 0, 0, 1));
-    for (const pass of [0, 1]) {
-      ctx.strokeStyle = pass ? PAL.net : 'rgba(255,63,180,0.3)';
-      ctx.lineWidth = pass ? w : w * 4;
-      ctx.beginPath();
-      for (let i = 0; i < 24; i++) {
-        const sg = segment(r, pts[i], pts[i + 1]);
-        if (sg) { ctx.moveTo(sg[0].x, sg[0].y); ctx.lineTo(sg[1].x, sg[1].y); }
-      }
-      for (const x of [-X, X]) {
-        const sg = segment(r, [x, 0, 0], [x, 0, CT.netHeight(x) + 0.05]);
-        if (sg) { ctx.moveTo(sg[0].x, sg[0].y); ctx.lineTo(sg[1].x, sg[1].y); }
-      }
-      ctx.stroke();
-    }
-  }
-
-  // A parked car as a box, nose towards the court.
-  const CAR_PALETTE = ['#2a2f45', '#3b1f3f', '#1d3340', '#40342a', '#262626', '#18203a'];
-  for (const car of CARS) {
-    const body = CAR_PALETTE[Math.floor(hash(car.k * 3.7 + car.sx) * CAR_PALETTE.length)];
-    car.col = {
-      body, side: shade(body, -0.25), end: shade(body, -0.1), roof: shade(body, 0.12),
-      glow: hash(car.k * 5.1) > 0.5 ? 'rgba(255,63,180,0.16)' : 'rgba(37,217,255,0.14)',
-    };
-  }
-  // A car (with its glow on the ground) fits in a ball this big round its middle.
-  const CAR_R = 2.9;
-
-  function drawCar(ctx, r, car) {
-    const len = 4.3, wid = 1.8;
-    const x0 = car.x - len / 2, x1 = car.x + len / 2, y0 = car.y - wid / 2, y1 = car.y + wid / 2;
-    const c = r.cam, col = car.col;
-    // skip cars wholly behind you or off the sides of the screen
-    const v = toCam(c, car.x, car.y, 0.7);
-    if (v.z < -CAR_R) return;
-    if (v.z > CAR_R) {
-      const p = fromCamToScreen(c, v), rad = 1.3 * CAR_R * p.s;   // (with room for the stretch off to the sides)
-      if (p.x + rad < 0 || p.x - rad > r.W || p.y + rad < 0 || p.y - rad > r.H) return;
-    }
-    if (groundEllipse(ctx, r, car.x, car.y, len / 2 + 0.5)) {
-      ctx.fillStyle = col.glow;
-      ctx.fill();
-    }
-    const h1 = 0.75, h2 = 1.4;
-    const inner = car.sx > 0 ? x0 : x1;
-    const outer = car.sx > 0 ? x1 : x0;
-    // the two side faces and the end face that the camera can see
-    const nearY = c.y < car.y ? y0 : y1;
-    fillPoly(ctx, r, [[x0, nearY, 0.15], [x1, nearY, 0.15], [x1, nearY, h1], [x0, nearY, h1]], col.side);
-    const endX = Math.abs(c.x - inner) < Math.abs(c.x - outer) ? inner : outer;
-    fillPoly(ctx, r, [[endX, y0, 0.15], [endX, y1, 0.15], [endX, y1, h1], [endX, y0, h1]], col.end);
-    fillPoly(ctx, r, [[x0, y0, h1], [x1, y0, h1], [x1, y1, h1], [x0, y1, h1]], col.body);
-    const ci0 = car.sx > 0 ? x0 + 1.0 : x0 + 1.3, ci1 = car.sx > 0 ? x1 - 1.3 : x1 - 1.0;
-    fillPoly(ctx, r, [[ci0, y0 + 0.15, h1], [ci1, y0 + 0.15, h1], [ci1 - 0.3, y0 + 0.3, h2], [ci0 + 0.3, y0 + 0.3, h2]], 'rgba(120,160,220,0.3)');
-    fillPoly(ctx, r, [[ci0 + 0.3, y0 + 0.3, h2], [ci1 - 0.3, y0 + 0.3, h2], [ci1 - 0.3, y1 - 0.3, h2], [ci0 + 0.3, y1 - 0.3, h2]], col.roof);
-    ctx.save();
-    ctx.fillStyle = 'rgba(255,246,208,0.9)';
-    for (const yy of [y0 + 0.3, y1 - 0.3]) {
-      const l = proj(r, inner, yy, 0.55);
-      if (l.behind) continue;
-      ctx.beginPath(); ctx.arc(l.x, l.y, Math.max(1, 0.1 * l.s), 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  function drawLamp(ctx, r, lamp) {
-    const [x, y, col] = lamp;
-    const base = proj(r, x, y, 0);
-    ctx.strokeStyle = '#2a2a3a';
-    ctx.lineWidth = Math.max(1.5, 0.14 * (base.s || 10));
-    strokeSeg(ctx, r, [x, y, 0], [x, y, 7.5]);
-    strokeSeg(ctx, r, [x, y, 7.5], [x * 0.75, y, 7.5]);
-    const head = proj(r, x * 0.75, y, 7.5);
-    if (head.behind) return;
-    const gr = Math.max(10, 0.9 * head.s);
-    ctx.drawImage(glowSprite(r, col, 0.7), head.x - gr, head.y + 1 - gr * 0.6, gr * 2, gr * 1.2);
-    ctx.fillStyle = col;
-    ctx.beginPath(); ctx.ellipse(head.x, head.y + 1, Math.max(3, 0.35 * head.s), Math.max(1.5, 0.12 * head.s), 0, 0, Math.PI * 2); ctx.fill();
-  }
-
   // ---------------- players, ball, guides ----------------
   // The ball's shadow under the floodlights: tight and dark on the ground,
   // wider and fainter as the ball climbs, so its height can be read.
@@ -1799,32 +1599,24 @@
     return a;
   }
 
-  const JUMP_HOP = 0.4;   // how high (m) a jumping shot leaves the ground
   function drawPlayer(ctx, r, g, p) {
     const pos = proj(r, p.x, p.y, 0);
     if (pos.behind) return;
     drawShadow(ctx, r, p.x, p.y, 0.55, 0.45);
-    // the glow ring at the feet (gone with Settings > Position ring off)
-    if (!r.noFeet) {
+    // (people2d.js: the shadows the lamps throw, this, then the player)
+    CT.drawPlayer2d(ctx, r, g, p, playerPose(r, g, p, pos), () => {
+      // the glow ring at the feet (gone with Settings > Position ring off)
+      if (r.noFeet) return;
       ctx.save();
       ctx.strokeStyle = p.ch.colors.glow;
       ctx.globalAlpha = 0.5;
       ctx.lineWidth = 1.5;
       if (groundEllipse(ctx, r, p.x, p.y, 0.6)) ctx.stroke();
       ctx.restore();
-    }
-    const pose = playerPose(r, g, p, pos);
-    ctx.save();
-    // a jumping shot: met near the top of the jump, then dropping back down
-    // (the shadow stays on the ground)
-    const air = CT.JUMP ? CT.JUMP.air : 0.3, hop = pose.jump >= 0 && pose.jump < air ? JUMP_HOP * (1 - (pose.jump / air) ** 2) : 0;
-    ctx.translate(pos.x, pos.y - hop * pos.s);
-    ctx.scale(pos.s * SPRITE_SCALE, pos.s * SPRITE_SCALE);
-    CT.drawCharacter(ctx, p.ch.id, pose, r.quality === 2 ? Math.max(0.3, pos.s / 45) : 0);
-    ctx.restore();
+    });
   }
 
-  // How a player stands this frame, for CT.drawCharacter. pos is their feet
+  // How a player stands this frame, for CT.drawPlayer2d and people3d.js. pos is their feet
   // on screen (proj).
   function playerPose(r, g, p, pos) {
     const a = playerAnim(r, g, p, pos);
@@ -1875,13 +1667,6 @@
   // (riding right behind the ball its trail points back at you, a pole down
   // the screen: it fades away as the ball cam comes in)
   function trailWidth(r) { return r.fx && r.fx.hero ? 1 - CT.clamp(r.fx.hero.w, 0, 1) : 1; }
-  function hotTrail(heat, fr) {
-    // tail: magenta-orange, head: the ball's yellow
-    const t = fr;
-    const R = 255, G = Math.round(90 + 165 * t * t), B = Math.round(140 * (1 - t) + 74 * t);
-    return `rgba(${R},${G},${B},${fr * (0.45 + 0.4 * heat)})`;
-  }
-
   function drawBall(ctx, r, g) {
     const b = g.ball;
     if (!b.active) return;
@@ -1889,50 +1674,96 @@
     drawShadow(ctx, r, b.pos.x, b.pos.y, sh.rad, sh.alpha);
     const p = proj(r, b.pos.x, b.pos.y, b.pos.z);
     if (p.behind) return;
-    const trailK = trailWidth(r);
-    if (g.trail.length > 1 && trailK > 0.02) {
-      const heat = trailHeat(r);
-      ctx.save();
-      ctx.lineCap = 'round';
-      // (a fast shot's trail runs the whole length kept, an ordinary one 10)
-      const T = g.trail, i0 = heat > 0 ? 1 : Math.max(1, T.length - 9), len = T.length - i0 + 1;
-      for (let i = i0; i < T.length; i++) {
-        const s = segment(r, [T[i - 1].x, T[i - 1].y, T[i - 1].z], [T[i].x, T[i].y, T[i].z]);
-        if (!s) continue;
-        // (the real ball leaves only a faint streak)
-        const fr = (i - i0 + 1) / len;
-        ctx.strokeStyle = r.realBall ? `rgba(225,232,170,${fr * fr * (0.18 + 0.3 * heat)})` : heat > 0 ? hotTrail(heat, fr) : `rgba(228,255,74,${fr * 0.45})`;
-        ctx.lineWidth = Math.max(1.5, 0.08 * s[1].s) * fr * trailK;   // normal width on power shots too (Rahul)
-        ctx.beginPath(); ctx.moveTo(s[0].x, s[0].y); ctx.lineTo(s[1].x, s[1].y); ctx.stroke();
-      }
-      ctx.restore();
-    }
+    drawTrail(ctx, r, g);
     // (by straight-line distance in first person, so it doesn't swell
     // at the edge of the view; by view depth in the chase view, as before)
     const s = r.view === 'first' ? sizeAt(r, b.pos.x, b.pos.y, b.pos.z) : p.s;
-    const sz = ballSize(r, r.cam.f / Math.max(1e-6, s));
-    const rad = sz.rad, gr = sz.glow;
-    if (r.realBall) { drawRealBall(ctx, p.x, p.y, rad, g); return; }
-    ctx.drawImage(glowSprite(r, PAL.ballGlow, 0.8), p.x - gr, p.y - gr, gr * 2, gr * 2);
-    ctx.fillStyle = PAL.ball;
-    ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
+    const rad = ballSize(r, r.cam.f / Math.max(1e-6, s)).rad, v = b.vel, c = r.cam;
+    // drawn out along its flight at pace, and pressed flat as it bounces
+    const vx = v.x * c.R.x + v.y * c.R.y + v.z * c.R.z, vy = v.x * c.U.x + v.y * c.U.y + v.z * c.U.z;
+    const o = BALL_LOOK;
+    o.long = b.inFlight ? CT.clamp((Math.hypot(vx, vy) - 6) / 24, 0, 1) * 0.24 : 0;
+    o.dir = Math.atan2(-vy, vx);
+    o.flat = b.inFlight && Math.abs(v.z) > 1.5 ? CT.clamp(1 - b.pos.z / 0.16, 0, 1) * 0.3 : 0;
+    // its seam rolls the way it spins, slowly enough to follow
+    const dt = g.time - (r.rollAt || 0); r.rollAt = g.time;
+    if (dt > 0 && dt < 0.2) r.roll = ((r.roll || 0) + dt * (b.spin < 0 ? -1 : 1) * (7 + 6 * Math.min(1, Math.abs(b.spin)))) % (Math.PI * 2);
+    o.roll = r.roll || 0;
+    const h = Math.hypot(v.x, v.y) || 1, ax = -v.y / h, ay = v.x / h;
+    o.ax = ax * c.R.x + ay * c.R.y; o.ay = ax * c.U.x + ay * c.U.y; o.az = -(ax * c.F.x + ay * c.F.y);
+    if (h === 1) { o.ax = 1; o.ay = o.az = 0; }
+    o.neon = !r.realBall;
+    inkBall(ctx, p.x, p.y, rad, o);
   }
 
-  // A real tennis ball: optic-yellow felt lit from above, dark underneath,
-  // and (when it's big enough to see) its white seam turning with the spin
-  function drawRealBall(ctx, x, y, rad, g) {
-    const gr = ctx.createRadialGradient(x - rad * 0.35, y - rad * 0.45, rad * 0.1, x, y, rad);
-    gr.addColorStop(0, '#e6f25a'); gr.addColorStop(0.6, '#b9cc2c'); gr.addColorStop(1, '#55600e');
-    ctx.fillStyle = gr;
-    ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
-    if (rad < 3) return;
-    const a = (g.time || 0) * 9;
+  // The ball's tail: one tapering ribbon, in flat steps of colour
+  function drawTrail(ctx, r, g) {
+    const T = g.trail, trailK = trailWidth(r);
+    if (T.length < 2 || trailK <= 0.02) return;
+    const heat = trailHeat(r);
+    // (a fast shot's trail runs the whole length kept, an ordinary one 10)
+    const i0 = heat > 0 ? 1 : Math.max(1, T.length - 9), len = T.length - i0;
+    // from: where along the tail this step starts; w: how much of its width
+    const ribbon = (from, to, w, col) => {
+      ctx.beginPath();
+      for (let i = i0; i < T.length; i++) {
+        const u0 = (i - i0) / len, u1 = (i - i0 + 1) / len;
+        if (u1 <= from || u0 >= to) continue;
+        const s = segment(r, [T[i - 1].x, T[i - 1].y, T[i - 1].z], [T[i].x, T[i].y, T[i].z]);
+        if (!s) continue;
+        const dx = s[1].x - s[0].x, dy = s[1].y - s[0].y, d = Math.hypot(dx, dy);
+        if (d < 0.01) continue;
+        const wide = (u, q) => (Math.max(1.5, 0.08 * q.s) * Math.max(0, (u - from) / (1 - from)) * w * trailK) / 2 / d;
+        const a = wide(u0, s[0]), b = wide(u1, s[1]);
+        ctx.moveTo(s[0].x - dy * a, s[0].y + dx * a); ctx.lineTo(s[1].x - dy * b, s[1].y + dx * b);
+        ctx.lineTo(s[1].x + dy * b, s[1].y - dx * b); ctx.lineTo(s[0].x + dy * a, s[0].y - dx * a);
+        ctx.closePath();
+      }
+      ctx.fillStyle = col; ctx.fill();
+    };
+    if (r.realBall) { ribbon(0, 1, 1, 'rgba(225,232,170,0.16)'); ribbon(0.5, 1, 0.8, 'rgba(225,232,170,0.16)'); return; }   // only a faint streak
+    if (heat > 0) {   // a power shot's burns from magenta through orange to yellow
+      const k = 0.45 + 0.4 * heat;
+      ribbon(0, 1, 1.15, `rgba(255,70,150,${0.7 * k})`); ribbon(0.3, 1, 1.1, `rgba(255,138,70,${k})`); ribbon(0.62, 1, 1, `rgba(255,236,84,${k})`);
+      return;
+    }
+    ribbon(0, 1, 1, 'rgba(198,255,46,0.3)'); ribbon(0.45, 1, 0.8, 'rgba(236,255,110,0.5)');
+  }
+
+  // A tennis ball drawn like the players: ink round it, flat yellow with one
+  // step of shade, and its seam. rad: radius in px. o: long, flat (how far
+  // it's stretched along dir, and pressed down), roll about the axis ax, ay, az
+  // (across, up, towards you), neon (with a halo).
+  const BALL_LOOK = { long: 0, flat: 0, dir: 0, roll: 0, ax: 1, ay: 0, az: 0, neon: true };
+  const SEAM = Array.from({ length: 33 }, (_, i) => { const t = (i / 32) * Math.PI * 2; return [0.72 * Math.cos(t) + 0.28 * Math.cos(3 * t), 0.72 * Math.sin(t) - 0.28 * Math.sin(3 * t), 0.898 * Math.sin(2 * t)]; });
+  function inkBall(ctx, x, y, rad, o) {
+    const TAU = Math.PI * 2;
+    // (the halo hugs the ball as it comes close)
+    if (o.neon) for (const [k, a] of [[1.9, 0.14], [0.9, 0.26]]) { ctx.fillStyle = hexA(PAL.ballGlow, a); ctx.beginPath(); ctx.arc(x, y, rad * (1 + k * Math.min(1, 7 / rad)), 0, TAU); ctx.fill(); }
     ctx.save();
-    ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.clip();
-    ctx.strokeStyle = 'rgba(245,245,230,0.85)'; ctx.lineWidth = Math.max(0.8, rad * 0.12);
-    ctx.beginPath();
-    ctx.arc(x + Math.cos(a) * rad * 0.95, y + Math.sin(a) * rad * 0.95, rad * 0.75, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.translate(x, y + rad * o.flat);
+    if (o.flat) ctx.scale(1 + o.flat * 0.6, 1 - o.flat);
+    if (o.long) { ctx.rotate(o.dir); ctx.scale(1 + o.long, 1 - o.long * 0.45); ctx.rotate(-o.dir); }
+    const ink = CT.clamp(rad * 0.17, 0.6, 2);
+    ctx.fillStyle = '#0c0720'; ctx.beginPath(); ctx.arc(0, 0, rad + ink, 0, TAU); ctx.fill();
+    ctx.fillStyle = o.neon ? '#a6d61e' : '#8fa51c'; ctx.beginPath(); ctx.arc(0, 0, rad, 0, TAU); ctx.fill();
+    // (the light is above, to the left)
+    ctx.fillStyle = o.neon ? '#ecff52' : '#dcec45';
+    ctx.beginPath(); ctx.arc(0, 0, rad, 2.55, 6.05); ctx.quadraticCurveTo(rad * 0.62, rad * 0.75, Math.cos(2.55) * rad, Math.sin(2.55) * rad); ctx.fill();
+    if (rad >= 3) {
+      const { ax, ay, az } = o, co = Math.cos(o.roll), si = Math.sin(o.roll), k = 1 - co;
+      ctx.beginPath();
+      let on = false;
+      for (const [px, py, pz] of SEAM) {
+        const d = (ax * px + ay * py + az * pz) * k;
+        const X = px * co + (ay * pz - az * py) * si + ax * d, Y = py * co + (az * px - ax * pz) * si + ay * d, Z = pz * co + (ax * py - ay * px) * si + az * d;
+        if (Z < 0.05) { on = false; continue; }
+        if (on) ctx.lineTo(X * rad * 0.97, -Y * rad * 0.97); else ctx.moveTo(X * rad * 0.97, -Y * rad * 0.97);
+        on = true;
+      }
+      ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#fbffe6'; ctx.lineWidth = Math.max(0.8, rad * 0.17); ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -2032,18 +1863,16 @@
     ctx.translate(hx, hy);
     ctx.rotate(ang);
     ctx.lineCap = 'round';
-    ctx.strokeStyle = '#1c1b2a'; ctx.lineWidth = u * 0.032;   // grip
-    ctx.beginPath(); ctx.moveTo(0, u * 0.06); ctx.lineTo(0, -len + ry * 0.2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, u * 0.06); ctx.lineTo(0, -len + ry * 0.2);   // grip, inked so it shows on the dark court
+    ctx.strokeStyle = '#0c0720'; ctx.lineWidth = u * 0.036; ctx.stroke();
+    ctx.strokeStyle = '#575279'; ctx.lineWidth = u * 0.026; ctx.stroke();
     ctx.strokeStyle = col; ctx.lineWidth = u * 0.008;
     ctx.beginPath(); ctx.moveTo(0, -len * 0.45); ctx.lineTo(-rx * 0.5, -len - ry * 0.3); ctx.moveTo(0, -len * 0.45); ctx.lineTo(rx * 0.5, -len - ry * 0.3); ctx.stroke();
     ctx.translate(0, -len - ry);
     ctx.strokeStyle = hexA(PAL.line, 0.35); ctx.lineWidth = 1;   // strings
     ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.save(); ctx.clip();
-    for (let i = -4; i <= 4; i++) { ctx.moveTo(i * rx / 5, -ry); ctx.lineTo(i * rx / 5, ry); ctx.moveTo(-rx, i * ry / 5); ctx.lineTo(rx, i * ry / 5); }
+    for (let i = -4; i <= 4; i++) { const u = i / 5, v = Math.sqrt(1 - u * u); ctx.moveTo(u * rx, -v * ry); ctx.lineTo(u * rx, v * ry); ctx.moveTo(-v * rx, u * ry); ctx.lineTo(v * rx, u * ry); }
     ctx.stroke();
-    ctx.restore();
     ctx.shadowColor = col; ctx.shadowBlur = r.quality ? u * 0.03 : 0;
     ctx.strokeStyle = col; ctx.lineWidth = u * 0.014;   // frame
     ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
@@ -2069,7 +1898,8 @@
     const ctx = r.ctx;
     ctx.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
     const d3 = r.want3d && r.three && r.three.ready && r.three.loaded() ? r.three : null;
-    show3d(r, !!d3);
+    const pen = d3 || loading3d(r) ? null : flatPen(r);
+    show(r, d3 ? '3d' : pen ? 'pen' : '');
     let out = ctx;
     if (d3 && r.calib) {
       // Auto graphics is testing the finished 3D view (watchFrameRate): it
@@ -2097,8 +1927,14 @@
       out.clearRect(0, 0, r.ov.width, r.ov.height);
       out.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
       drawOverlay(out, r, g, human, info, land);
+    } else if (pen) {
+      out = pen;
+      pen.begin();
+      pen.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
+      drawScene(pen, r, g, human, info, land);
     } else drawScene(ctx, r, g, human, info, land);
     if (SHOW_FPS) drawFps(out, r, dt, d3);
+    if (pen) pen.end();
     watchFrameRate(r, dt, (performance.now() - now) / 1000, g);
   }
 
@@ -2156,7 +1992,7 @@
     ctx.restore();
   }
 
-  const CAR = 0, LAMP = 1, PLAYER = 2, NET = 3, BALL = 4;
+  const CAR = 0, LAMP = 1, PLAYER = 2, NET = 3, BALL = 4, PROP = 5;
   const scene = [];
   let sceneN = 0;
   function sceneItem(d, kind, o) {
@@ -2180,10 +2016,11 @@
   }
 
   function drawScene(ctx, r, g, human, info, land) {
-    drawSky(ctx, r);
+    const S = CT.scene2d;
+    S.drawSky(ctx, r);
     drawBillboard(ctx, r);
-    drawLot(ctx, r);
-    drawCourt(ctx, r);
+    S.drawLot(ctx, r);
+    S.drawCourt(ctx, r);
 
     for (const m of g.marks) {
       ctx.strokeStyle = `rgba(228,255,74,${(1 - m.age / 1.2) * 0.8})`;
@@ -2199,6 +2036,7 @@
     sceneN = 0;
     for (const car of CARS) sceneItem(depth(car.x, car.y), CAR, car);
     for (const lamp of LAMPS) sceneItem(depth(lamp[0], lamp[1]), LAMP, lamp);
+    for (const t of S.THINGS) sceneItem(depth(t.x, t.y), PROP, t);
     for (const p of g.players) {
       if (r.view === 'first' && p.side === human) continue;   // you are the camera
       sceneItem(depth(p.x, p.y), PLAYER, p);
@@ -2214,10 +2052,11 @@
     }
     for (let i = 0; i < sceneN; i++) {
       const it = scene[i], o = it.o;
-      if (it.kind === CAR) drawCar(ctx, r, o);
-      else if (it.kind === LAMP) drawLamp(ctx, r, o);
+      if (it.kind === CAR) S.drawCar(ctx, r, o);
+      else if (it.kind === LAMP) S.drawLamp(ctx, r, o);
+      else if (it.kind === PROP) S.drawProp(ctx, r, o);
       else if (it.kind === PLAYER) drawPlayer(ctx, r, g, o);
-      else if (it.kind === NET) drawNet(ctx, r);
+      else if (it.kind === NET) S.drawNet(ctx, r);
       else drawBall(ctx, r, g);
       it.o = null;
     }
@@ -2244,8 +2083,9 @@
   CT.ballCamOn = ballCamOn;
   CT.trailHeat = trailHeat;
   CT.trailWidth = trailWidth;
-  // for js/render3d.js
-  CT.R2D = { COURT, PAL, LAMPS, CARS, BOARD, BOARD_TEX, LOT_EDGE, LOT_BACK, STALL_IN, STALL_OUT, STALL_W, SPRITE_SCALE, hash, proj, sizeAt, playerPose, boardSource };
+  // for js/render3d.js, js/scene2d.js and js/people2d.js
+  CT.R2D = { COURT, PAL, LAMPS, CARS, BOARD, BOARD_TEX, NEXT_DROP, LOT_EDGE, LOT_BACK, STALL_IN, STALL_OUT, STALL_W, SPRITE_SCALE,
+    hash, hexA, proj, sizeAt, toCam, addShape, addGroundQuad, segment, glowSprite, playerPose, boardSource, inkBall, BALL_LOOK };
   CT.showBillboard = showBillboard;
   CT.BOARD_ANIMS = Object.keys(BOARD_ANIMS);
   CT.drawBoardAnim = (id, ctx, r, age, data) => BOARD_ANIMS[id](ctx, r, age, data);
