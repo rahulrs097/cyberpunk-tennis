@@ -27,6 +27,7 @@ makes a GitHub release from the same notes.
 
 - Concrete 3D is now played late in the afternoon, with a low sun, long shadows and the city by day. Rain 3D stays at night.
 - Its court is a deeper blue, so the ball stands out.
+- Fixed a small stutter early in the first rally in the 3D themes.
 
 ## 1.17.2 - 2026-12-29
 

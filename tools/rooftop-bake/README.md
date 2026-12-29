@@ -50,7 +50,14 @@ Also save half-size copies of the two pictures as `ground_2k.jpg` and
 `props_2k.jpg` (quality ~88). The Smooth and Balanced graphics levels load
 those: a quarter of the GPU memory.
 
-For `models/day`, don't run `decimate.py`: copy `props.glb` there and run
+For `models/day`, the ground gets its cracks last (Blender's are left out by
+day: dead straight, they look painted on in the sun). This writes both sizes:
+
+```
+python cracks.py out/ground.jpg ../../models/day   # needs numpy, scipy and Pillow
+```
+
+And don't run `decimate.py`: copy `props.glb` there and run
 `python3 covered_car.py --props ../../models/day` (see car.glb below), which
 leaves about 6k triangles.
 

@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildPerson, loadPeople, personReady } from './people3d.js';
 import { buildRealCars, carFrame, carsReady, loadRealCars } from './cars3d.js';
 import { CONE, lampPower, LampShadows, lightAt, lightFrame, litMat, NLIGHT, setLamps, SUN, SUN_GLSL } from './real3d.js';
@@ -176,7 +177,6 @@ export function create3d(r, R) {
     for (const o of [sky.dome, sky.stars, moon, skyline, lampGlows]) o.visible = !day;
     daySky.visible = day;
     lampShadows.day = day;
-    metalMat().color.setScalar(day ? METAL_DAY : METAL_NIGHT);
     board.setDay(day);
   }
   const board = buildBoard(scene, R);
@@ -226,15 +226,16 @@ export function create3d(r, R) {
     if (!roof) return;
     if (!roof.look) {
       const { day } = roof, ground = day ? dayGround(roof.ground) : groundMaterial(roof.ground, R.LAMPS, mirror.uniforms);
-      roof.look = { ground, lines: wornLines(court.mat, ground.uniforms.asphalt.value, day), net: wireNetMaterial(C, day) };
+      roof.look = { ground, lines: wornLines(court.mat, ground.uniforms.asphalt.value, day && roof.ground), net: wireNetMaterial(C, day) };
       roof.deck.material = ground;
       for (const m of court.meshes) m.material = roof.look.lines;
       net.mesh.material = roof.look.net;
       net.tape.color.setRGB(...(day ? [1.25, 1.15, 1.05] : [0.82, 0.86, 0.9]));
-    }
-    if (!posts) {
-      posts = buildMetalPosts(scene, C);
-      for (const p of net.posts) p.visible = false;
+      if (!posts) {
+        posts = buildMetalPosts(scene, C);
+        for (const p of net.posts) p.visible = false;
+      }
+      posts.userData.setDay(day);
     }
     const u = roof.look.ground.uniforms;
     u.camPos.value.copy(cam.position);
@@ -283,6 +284,8 @@ export function create3d(r, R) {
     if (!complete || PLAIN || primed === k) return;
     primed = k;
     const mine = new Set([...ball.parts, ...(r.wet ? storm.parts : [])]), was = [];
+    // (and the sun or the moon, which can be out of view until the camera first turns)
+    (r.wet ? moon : daySky).traverse((o) => mine.add(o));
     const set = (o, on) => { was.push([o, o.visible, o.frustumCulled]); o.visible = on; if (on) o.frustumCulled = false; };
     for (const o of scene.children) if (!mine.has(o)) set(o, o === cam);
     for (const o of mine) set(o, true);
@@ -1171,7 +1174,8 @@ function buildBoard(scene, R) {
   const wetGrp = new THREE.Group();
   wetGrp.visible = false;
   grp.add(wetGrp);
-  let wetBuilt = false, wet = false, day = false, next = null;
+  let wetBuilt = false, wet = false, day = false, next = null, sunny = null;
+  const bars = [];
   const cy = B.z + B.h / 2;
   const glowU = { map: { value: tex }, k: { value: 1 } };
   {
@@ -1185,7 +1189,9 @@ function buildBoard(scene, R) {
       const bar = new THREE.Mesh(new THREE.BoxGeometry(w, h, D * (h < 0.1 ? 2.5 : 1)), m);
       bar.position.set(x, y, -0.06);
       grp.add(bar);
+      bars.push(bar);
     }
+    grp.add(sunny = signSteel(B, T, D, NEXT));
     post.visible = false;   // (the legs hold it now)
     grp.add(next = buildNextDoor(B.w + 8, 14, NEXT));
   }
@@ -1230,7 +1236,7 @@ function buildBoard(scene, R) {
       wet = on;
       wetGrp.visible = on;
     },
-    setDay(on) { day = on; veil.value = on ? 1 : 0; next.userData.setDay(on); },
+    setDay(on) { day = on; veil.value = on ? 1 : 0; next.userData.setDay(on); sunny.visible = on; for (const b of bars) b.visible = !on; },
     update(r, f) {
       grp.position.copy(V(f * B.x, f * B.y, 0));
       // the sign's left end is at (u = 0) and it turns by B.turn, far end to the right
@@ -1610,6 +1616,7 @@ const NET_SUN = (C) => `
 `;
 // The court late in the afternoon: the bake's sunlight, the scan's grit
 // lit from the sun's side, and a little sheen towards it
+const GRIT = (G) => `vec2(${(0.02 / (G.x1 - G.x0)).toFixed(6)}, ${(0.02 / (G.y1 - G.y0)).toFixed(6)})`;
 function dayGround(ground) {
   const G = GROUND, C = CT.R2D.COURT;
   return new THREE.ShaderMaterial({
@@ -1637,8 +1644,9 @@ function dayGround(ground) {
         vec2 aUv = vW.xz / 2.35;
         vec3 as = texture2D(asphalt, aUv).rgb;
         float g0 = texture2D(grain, vUv * vec2(${((G.x1 - G.x0) / 10).toFixed(2)}, ${((G.y1 - G.y0) / 10).toFixed(2)})).r;
-        vec3 base = texture2D(map, vUv).rgb * (1.0 + (as.r / 0.51 - 1.0) * 1.1) * (1.0 + (g0 - 0.5) * 0.5);
         vec3 tn = texture2D(asphaltN, aUv, 1.0).xyz * 2.0 - 1.0, n = normalize(vec3(tn.x * 1.1, tn.z, -tn.y * 1.1));
+        // (looked up a few mm to the side with the grit, so that close up the edges of cracks and paint are gritty, not smooth)
+        vec3 base = texture2D(map, vUv + tn.xy * ${GRIT(G)}).rgb * (1.0 + (as.r / 0.51 - 1.0) * 1.1) * (1.0 + (g0 - 0.5) * 0.5);
         float sun = netSun(vW);
         vec3 col = inShade(base * DAY_GROUND, sun) * (0.6 + 0.4 * clamp(dot(n, SUN) / SUN.y, 0.0, 2.5));
         vec3 v = normalize(camPos - vW), h = normalize(v + SUN);
@@ -1814,19 +1822,25 @@ function groundMaterial(ground, LAMPS, mirror) {
 
 // worn court lines: patchy paint with the asphalt's grit showing through;
 // in the rain they glow pale cyan, by day they are white in a warm light
+// (day: the daytime deck's picture; nothing at night)
 function wornLines(mat, asphalt, day) {
-  const m = mat.clone();
+  const m = mat.clone(), G = GROUND;
   m.color = day ? new THREE.Color(1.75, 1.6, 1.4) : new THREE.Color(0.95, 1.35, 1.5);   // pale cyan, a little above white so the glow pass just catches it
-  m.customProgramCacheKey = () => 'lines' + (day ? ' day' : '');
+  m.customProgramCacheKey = () => 'lines' + (day ? ' day' + day.image.width : '');
   m.onBeforeCompile = (sh) => {
     sh.uniforms.grain = { value: concreteTex() };
     sh.uniforms.asphalt = { value: asphalt };
+    if (day) sh.uniforms.deck = { value: day };
     sh.vertexShader = 'varying vec3 vW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = 'uniform sampler2D grain, asphalt;\nvarying vec3 vW;\n' + (day ? NET_SUN(CT.R2D.COURT) : '') + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+    sh.fragmentShader = 'uniform sampler2D grain, asphalt;\nvarying vec3 vW;\n' + (day ? 'uniform sampler2D deck;\n' + NET_SUN(CT.R2D.COURT) : '') + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
       float patchy = smoothstep(0.38, 0.62, texture2D(grain, vW.xz / 7.0).r);
       // the asphalt's grit shows through the paint
       vec3 as = texture2D(asphalt, vW.xz / 2.35).rgb;
-      diffuseColor.rgb *= mix(0.4, 0.95, patchy) * mix(1.0, as.r / 0.51, 0.7) * smoothstep(0.3, 0.6, as.b + 0.15);${day ? '\n      diffuseColor.rgb = inShade(diffuseColor.rgb, netSun(vW));' : ''}`);
+      diffuseColor.rgb *= mix(0.4, 0.95, patchy) * mix(1.0, as.r / 0.51, 0.7) * smoothstep(0.3, 0.6, as.b + 0.15);${day ? `
+      // near by, the deck's cracks run through the paint (the bake has the lines too, white, so what is dark there is a crack)
+      vec3 under = texture2D(deck, vec2((vW.x - (${G.x0.toFixed(2)})) / ${(G.x1 - G.x0).toFixed(2)}, (-vW.z - (${G.y0.toFixed(2)})) / ${(G.y1 - G.y0).toFixed(2)}), -1.0).rgb;
+      diffuseColor.rgb *= mix(smoothstep(${day.image.width > 3000 ? '0.12, 0.8' : '0.05, 0.4'}, under.r), 1.0, smoothstep(9.0, 20.0, 1.0 / gl_FragCoord.w));
+      diffuseColor.rgb = inShade(diffuseColor.rgb, netSun(vW));` : ''}`);
   };
   return m;
 }
@@ -1877,7 +1891,7 @@ function buildRain(scene) {
 // for the net posts and the billboard's frame. The baked rooftop has no live
 // lights, so the shine is a painted matcap: amber from the lamps above, cyan
 // from the lines below.
-const METAL_NIGHT = 2.6, METAL_DAY = 4;
+const METAL_NIGHT = 2.6;
 let metal = null;
 function metalMat() {
   if (metal) return metal;
@@ -1900,6 +1914,75 @@ function metalMat() {
   return metal;
 }
 
+// By day the sun shows the steel for what it is: pale grey paint, gone to
+// rust at the joints and the feet, with streaks running down from them. The
+// same scan says where the paint has held; `wear` (0..1, worked out per
+// corner from where it is) how much of it is gone.
+let steel = null;
+function steelMat() {
+  if (steel) return steel;
+  const rust = metalMat().map, m = litMat({ color: 0xffffff, roughness: 0.6, metalness: 0 }, { round: 0.2 }), lit = m.onBeforeCompile;
+  m.onBeforeCompile = (s) => {
+    lit(s);
+    s.uniforms.rust = { value: rust };
+    s.vertexShader = 'attribute vec3 aSteel; varying vec3 vSteel;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSteel = aSteel;');
+    s.fragmentShader = 'uniform sampler2D rust; varying vec3 vSteel;\n' + s.fragmentShader
+      .replace('#include <color_fragment>', `
+        vec3 scan = texture2D(rust, vSteel.xy / 1.7).rgb, far = texture2D(rust, vSteel.xy * vec2(0.23, 0.16) + 0.37).rgb;
+        float bare = smoothstep(0.1, 0.75, 1.0 - scan.b / (scan.r + 0.01)) * 0.62 + smoothstep(0.1, 0.75, 1.0 - far.b / (far.r + 0.01)) * 0.38;
+        float run = texture2D(rust, vec2(vSteel.x * 0.9, vSteel.y * 0.045)).r;   // (stretched tall: the streaks)
+        float gone = clamp(vSteel.z * (0.6 + 1.6 * run), 0.0, 1.0), rusty = smoothstep(-0.2, 0.2, bare - 1.0 + gone);
+        float grit = dot(scan, vec3(0.4, 0.4, 0.2));
+        vec3 paint = vec3(0.27, 0.285, 0.28) * (0.75 + 0.9 * grit);
+        paint = mix(paint, vec3(0.2, 0.135, 0.09), 0.7 * smoothstep(0.1, 0.6, gone));   // (stained before it goes)
+        diffuseColor.rgb = mix(paint, mix(vec3(0.075, 0.036, 0.022), vec3(0.23, 0.105, 0.05), smoothstep(0.02, 0.2, grit)), rusty);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.5, 0.95, rusty);');
+  };
+  m.customProgramCacheKey = () => 'real3d-steel';
+  return steel = m;
+}
+// A steel part for steelMat: where each corner is on it, in metres (across
+// and up a flat side, or round and along a pipe), and its wear(x, y, z)
+function steelPart(geo, wear, girth = 0, len = 0) {
+  const { position: p, normal: n, uv } = geo.attributes, a = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)], [nx, ny, nz] = [n.getX(i), n.getY(i), n.getZ(i)].map(Math.abs);
+    a.set(girth ? [uv.getX(i) * girth, uv.getY(i) * len, wear(x, y, z)] : [nx > nz ? z : x, ny > 0.7 ? z : y, wear(x, y, z)], i * 3);
+  }
+  geo.setAttribute('aSteel', new THREE.BufferAttribute(a, 3));
+  return geo;
+}
+// a pipe from a to b, in short lengths so that its wear can change along it
+function pipe(a, b, r, wear, sides = 14) {
+  const d = new THREE.Vector3().subVectors(b, a), len = d.length();
+  const geo = new THREE.CylinderGeometry(r, r, len, sides, Math.max(1, Math.round(len / 0.45)), true)
+    .applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())).translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+  return steelPart(geo, wear, 2 * Math.PI * r, len);
+}
+// The billboard's steel by day, all one mesh: the frame, two stout pipes down
+// to the roof next door (down m below ours), cross pipes and braces between
+// them, with collars where they meet and plates at the feet
+function signSteel(B, T, D, down) {
+  const P = (x, y, z = -0.1) => new THREE.Vector3(x, y, z), top = B.z - T, X = B.w * 0.3, R = 0.21;
+  const hi = B.z - 1.0, lo = 0.35, joints = [top, hi, lo];
+  // (rust starts at a joint and runs down from it; the feet stand in the wet)
+  const legs = (x, y) => Math.max(0.1, 0.62 * Math.exp(-Math.max(0, y + down) / 0.6), ...joints.map((j) => (y > j + 0.12 ? 0 : 0.46 * Math.exp(-(j + 0.12 - y) / 0.8))));
+  const between = (x) => 0.1 + 0.36 * Math.exp(-(X - Math.min(X, Math.abs(x))) / 0.5);
+  const box = (w, h, d, x, y, z = -0.06) => new THREE.BoxGeometry(w, h, d, Math.max(1, Math.round(w / 0.5)), Math.max(1, Math.round(h / 0.5)), 1).translate(x, y, z);
+  const rim = (x, y) => 0.12 + 0.34 * Math.exp(-Math.hypot(B.w / 2 - Math.abs(x), y - B.z) / 1.1) + 0.2 * Math.exp(-Math.max(0, y - B.z) / 0.5) * (0.5 + 0.5 * Math.sin(x * 1.3 + Math.sin(x * 0.7) * 2));
+  const parts = [];
+  for (const [w, h, x, y] of [[B.w + 2 * T, T, 0, B.z + B.h + T / 2], [B.w + 2 * T, T, 0, B.z - T / 2], [T, B.h, -(B.w + T) / 2, B.z + B.h / 2], [T, B.h, (B.w + T) / 2, B.z + B.h / 2]]) parts.push(steelPart(box(w, h, D, x, y), rim));
+  for (const x of [-X, X]) {
+    parts.push(pipe(P(x, -down), P(x, top), R, legs, 18));
+    for (const y of [...joints.map((j) => j - (j === top ? 0.06 : 0)), -down + 0.42]) parts.push(steelPart(new THREE.CylinderGeometry(R + 0.07, R + 0.07, 0.11, 18).translate(x, y, -0.1), () => 0.4, 2 * Math.PI * R, 0.11));
+    parts.push(steelPart(box(1.15, 0.09, 1.15, x, -down + 0.045, -0.1), () => 0.55));
+    for (const [w, d] of [[0.95, 0.05], [0.05, 0.95]]) parts.push(steelPart(box(w, 0.34, d, x, -down + 0.24, -0.1), () => 0.5));
+  }
+  for (const y of [hi, lo]) parts.push(pipe(P(-X, y), P(X, y), 0.1, between));
+  for (const k of [-1, 1]) parts.push(pipe(P(-X * k, lo, -0.1 - 0.07 * k), P(X * k, hi, -0.1 - 0.07 * k), 0.055, between, 10));
+  return new THREE.Mesh(mergeGeometries(parts), steelMat());
+}
+
 // the net posts (both 3D themes): thick steel, a cap, a foot plate and a winder
 function buildMetalPosts(scene, C) {
   const mat = metalMat();
@@ -1915,9 +1998,12 @@ function buildMetalPosts(scene, C) {
     // the winder on the side of the post
     const wind = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 0.08), mat);
     wind.position.set(x + Math.sign(x) * 0.08, h * 0.55, 0);
+    steelPart(pole.geometry, (_, y) => 0.2 + 0.7 * Math.exp(-(y + h / 2) / 0.16), 0.5, h);
+    for (const [m, girth] of [[top, 0.5], [foot, 1.1], [wind, 0]]) steelPart(m.geometry, () => (m === foot ? 0.85 : 0.4), girth, 0.05);
     grp.add(pole, top, foot, wind);
   }
   scene.add(grp);
+  grp.userData.setDay = (day) => { for (const m of grp.children) m.material = day ? steelMat() : mat; };
   return grp;
 }
 

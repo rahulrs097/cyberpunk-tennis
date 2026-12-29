@@ -104,6 +104,8 @@ grain = node(N, L, "ShaderNodeTexNoise", {"Vector": tc, "Scale": 6.0, "Detail": 
 crack = node(N, L, "ShaderNodeTexVoronoi", {"Vector": tc, "Scale": 0.45, "Detail": 0.0}, feature='DISTANCE_TO_EDGE').outputs["Distance"]
 crackm = math_(N, L, 'LESS_THAN', math_(N, L, 'ADD', crack, math_(N, L, 'MULTIPLY', grain, 0.012)), 0.010)
 crackm = math_(N, L, 'MULTIPLY', crackm, math_(N, L, 'GREATER_THAN', node(N, L, "ShaderNodeTexNoise", {"Vector": tc, "Scale": 0.7}).outputs["Fac"], 0.52))
+DAY = bool(os.environ.get("DAY"))
+if DAY: crackm = math_(N, L, 'MULTIPLY', crackm, 0.0)   # (by day cracks.py draws them afterwards: these straight ones look painted on in the sun)
 base = mix(N, L, srgb("#1b1c24"), srgb("#101117"), grain)
 base = mix(N, L, base, (0.008, 0.008, 0.01, 1), math_(N, L, 'MULTIPLY', wet, 0.3))
 base = mix(N, L, base, (0.002, 0.002, 0.002, 1), crackm)
@@ -119,7 +121,6 @@ smear = node(N, L, "ShaderNodeMapRange", {"Value": node(N, L, "ShaderNodeTexNois
              "From Min": 0.58, "From Max": 0.75, "To Min": 0.0, "To Max": 0.35}).outputs[0]
 base = mix(N, L, base, (0.006, 0.006, 0.007, 1), smear)
 # (by day, dry concrete: paler and warmer; day.py)
-DAY = bool(os.environ.get("DAY"))
 if DAY: base = node(N, L, "ShaderNodeMix", {"A": base, "B": (2.6, 2.4, 2.0, 1), "Factor": 1.0}, data_type='RGBA', blend_type='MULTIPLY').outputs[2]
 L.new(base, p.inputs["Base Color"])
 ASPHALT_BASE = base
