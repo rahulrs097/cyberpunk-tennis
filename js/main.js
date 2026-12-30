@@ -1281,7 +1281,7 @@
     let dx, dy;
     if (ghostKind === 'serve') { dx = 0; dy = -1; }
     else {
-      const a = CT.clamp(Math.atan2(p.fwd * (tx - c.x), Math.max(3, p.fwd * (ty - c.y))) / CT.AIM_GAIN, -1.2, 1.2);
+      const a = CT.clamp(Math.atan2(p.fwd * (tx - c.x) / CT.AIM_X, Math.max(3, p.fwd * (ty - c.y))) / CT.AIM_GAIN, -1.2, 1.2);
       dx = Math.sin(a); dy = -Math.cos(a);
     }
     const n = Math.hypot(dx, dy) || 1;

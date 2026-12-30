@@ -1202,7 +1202,7 @@ test('in first person a smash is aimed from the way you look, not from the middl
   const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 0.05, `${msg}: ${a} vs ${b}`);
   // facing straight down the middle it's the old mapping
   near(CT.viewAim({ x: 0, y: -7.5, yaw: 0 }, 1, 0), 0, 'straight from the middle');
-  near(CT.viewAim({ x: 0, y: -7.5, yaw: 0 }, 1, 0.6), Math.tan(0.6 * CT.AIM_GAIN) * (CT.COURT.HL - 2 + 7.5), 'swiped 34° right goes AIM_GAIN times that');
+  near(CT.viewAim({ x: 0, y: -7.5, yaw: 0 }, 1, 0.6), CT.AIM_X * Math.tan(0.6 * CT.AIM_GAIN) * (CT.COURT.HL - 2 + 7.5), 'swiped 34° right goes AIM_GAIN times that');
   // standing out wide, straight goes straight on, not back to the middle
   near(CT.viewAim({ x: -3, y: -7.5, yaw: 0 }, 1, 0), -3, 'straight from the left');
   // head turned right towards the ball: straight goes where the screen faces

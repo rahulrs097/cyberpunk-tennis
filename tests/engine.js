@@ -107,7 +107,7 @@ function makeBot(CT, g, side, skill, rnd, style) {
     // swiped off by a spread of that many degrees (nothing keeps it in).
     if (SWIPE_SD && info && plan.input && Number.isFinite(plan.input.landX) && !plan.swiped) {
       const along = Math.max(3, CT.COURT.HL - 1.2 - p.fwd * info.y);
-      plan.input = { ...plan.input, aim: Math.atan2(p.fwd * (plan.input.landX - info.x), along) / CT.AIM_GAIN + gauss() * SWIPE_SD * Math.PI / 180, landX: undefined };
+      plan.input = { ...plan.input, aim: Math.atan2(p.fwd * (plan.input.landX - info.x) / CT.AIM_X, along) / CT.AIM_GAIN + gauss() * SWIPE_SD * Math.PI / 180, landX: undefined };
       plan.swiped = true;
     }
     if (plan.hitT !== g.lastHitT) { plan = null; return; }

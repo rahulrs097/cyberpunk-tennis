@@ -127,6 +127,10 @@
   // gentler turn (0.28) capped his angles: never scale it down. The court is narrow: from the middle of the baseline the
   // sideline is only about 10° off straight.
   const AIM_GAIN = 1.15;
+  // ...and the ball's sideways speed is then taken down to AIM_X of that
+  // (Rahul, 2026-12-30: "Scale the x direction speed to 0.8"), so it carries
+  // 0.8 as far across as the swipe's line.
+  const AIM_X = 0.8;
   const AIM_MAX = 1.3;   // rad: a swipe flatter than this still goes this way (75°)
   const NET_ZONE = 7.5;
   const NO_NET = { noNet: true };
@@ -636,7 +640,8 @@
     const rel = cam.yaw - (fwd > 0 ? 0 : Math.PI);
     if (Math.cos(rel) < 0.3) return undefined;
     const D = fwd * (fwd * (COURT.HL - 2) - cam.y);
-    return cam.x + fwd * Math.tan(clamp(Math.atan2(Math.sin(rel), Math.cos(rel)) + aim * AIM_GAIN, -AIM_MAX, AIM_MAX)) * D;
+    const ahead = cam.x + fwd * Math.tan(Math.atan2(Math.sin(rel), Math.cos(rel))) * D;
+    return ahead + AIM_X * (cam.x + fwd * Math.tan(clamp(Math.atan2(Math.sin(rel), Math.cos(rel)) + aim * AIM_GAIN, -AIM_MAX, AIM_MAX)) * D - ahead);
   }
 
   // How much p was still on the way in to the net when the opponent hit
@@ -797,7 +802,7 @@
         // (and nothing pulls it back in: swiped too wide, it flies wide.
         // Rahul, 2026-12-30: "If a swipe is angled too wide, fly it to that
         // direction.")
-        : pos.x + fwd * Math.tan(clamp(input.aim * AIM_GAIN, -AIM_MAX, AIM_MAX)) * along;
+        : pos.x + fwd * AIM_X * Math.tan(clamp(input.aim * AIM_GAIN, -AIM_MAX, AIM_MAX)) * along;
       // Solve the well-timed shot first: re-aim for sidespin curl, and when
       // clearing the net would carry it past the baseline, take pace off.
       // (The CPU tries the same shot at several timings in one frame: the
@@ -2442,6 +2447,7 @@
   // (0..air is in the air, then landing and recovering until air +
   // recover), or -1 when not jumping.
   CT.AIM_GAIN = AIM_GAIN;
+  CT.AIM_X = AIM_X;
   CT.predictCross = predictCross;
   CT.JUMP = { air: JUMP_AIR, recover: JUMP_RECOVER };
   CT.jumpPhase = (g, p) => (jumping(g, p) ? g.time - p.jumpAt : -1);
