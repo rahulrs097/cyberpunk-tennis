@@ -121,12 +121,13 @@
   // A swipe is the shot's direction from the hitter (Rahul's rule 6, and
   // 2026-12-30: "I want right swipe to mean right direction"): straight goes
   // straight down the court, parallel to the sidelines, from wherever it's
-  // hit, and a swipe angled right goes right. The court is long and narrow,
-  // so the shot turns AIM_GAIN as far as the swipe: then from the middle of
-  // the baseline a swipe AIM_FULL off straight still reaches the sideline,
-  // as it always has, and from out wide the same swipe goes wide.
-  const AIM_FULL = 0.6;
-  const AIM_GAIN = Math.atan((4.115 - 0.45) / (2 * 11.885 - 2)) / AIM_FULL;
+  // hit, and a swipe angled 20° right goes 20° right (AIM_GAIN 1: near the
+  // player the chase view shows the court about as it is, so the shot looks
+  // the way it was swiped). Rahul found a gentler turn (0.28) capped his
+  // angles. The court is narrow: from the middle of the baseline the
+  // sideline is only about 10° off straight.
+  const AIM_GAIN = 1;
+  const AIM_MAX = 1.3;   // rad: a swipe flatter than this still goes this way (75°)
   const NET_ZONE = 7.5;
   const NO_NET = { noNet: true };
   // A lob is a slow swipe: its timing is judged up to LOB_LEAD seconds before
@@ -627,14 +628,15 @@
 
   // Where a swipe `aim` radians off straight sends the ball across the far
   // court, judged from a first-person view `cam` ({ x, y, yaw }): straight
-  // goes where the middle of the screen looks, not to the middle of the
-  // court, and AIM_FULL off that goes a court's half-width further across.
-  // Undefined if the view isn't facing the far court.
+  // goes where the middle of the screen looks, not down the middle of the
+  // court, and a swipe angled off that goes that much further round, like
+  // any swipe (AIM_GAIN), out if it's too wide. Undefined if the view isn't
+  // facing the far court.
   function viewAim(cam, fwd, aim) {
-    const dy = Math.cos(cam.yaw) * fwd;
-    if (dy < 0.3) return undefined;
-    const ahead = cam.x + Math.sin(cam.yaw) * (fwd * (COURT.HL - 2) - cam.y) / Math.cos(cam.yaw);
-    return ahead + fwd * (COURT.SW - 0.45) * clamp(aim / AIM_FULL, -1, 1);
+    const rel = cam.yaw - (fwd > 0 ? 0 : Math.PI);
+    if (Math.cos(rel) < 0.3) return undefined;
+    const D = fwd * (fwd * (COURT.HL - 2) - cam.y);
+    return cam.x + fwd * Math.tan(clamp(Math.atan2(Math.sin(rel), Math.cos(rel)) + aim * AIM_GAIN, -AIM_MAX, AIM_MAX)) * D;
   }
 
   // How much p was still on the way in to the net when the opponent hit
@@ -791,11 +793,11 @@
       // between the lines. A swipe goes its own way from the hitter (AIM_GAIN).
       const edge = COURT.SW - 0.45;
       const along = target - fwd * pos.y;
-      const landX = Number.isFinite(input.landX) ? clamp(input.landX, -edge, edge)
+      const landX = Number.isFinite(input.landX) ? (input.free ? input.landX : clamp(input.landX, -edge, edge))
         // (and nothing pulls it back in: swiped too wide, it flies wide.
         // Rahul, 2026-12-30: "If a swipe is angled too wide, fly it to that
         // direction.")
-        : pos.x + fwd * Math.tan(input.aim * AIM_GAIN) * along;
+        : pos.x + fwd * Math.tan(clamp(input.aim * AIM_GAIN, -AIM_MAX, AIM_MAX)) * along;
       // Solve the well-timed shot first: re-aim for sidespin curl, and when
       // clearing the net would carry it past the baseline, take pace off.
       // (The CPU tries the same shot at several timings in one frame: the
@@ -2439,7 +2441,6 @@
   // How far into a jumping shot p is, in game seconds since contact
   // (0..air is in the air, then landing and recovering until air +
   // recover), or -1 when not jumping.
-  CT.AIM_FULL = AIM_FULL;
   CT.AIM_GAIN = AIM_GAIN;
   CT.predictCross = predictCross;
   CT.JUMP = { air: JUMP_AIR, recover: JUMP_RECOVER };

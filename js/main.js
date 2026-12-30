@@ -1779,6 +1779,7 @@
   function handleSwipe(pts, dim) {
     const smashAt = (a) => (renderer.view === 'first' ? CT.viewAim(renderer.cam, game.players[me].fwd, a) : undefined);
     const input = CT.Input.swipeToInput(pts, dim, undefined, smashAt);
+    if (input.smash.landX !== undefined) input.smash.free = true;   // (a swipe's spot: not pulled back inside the lines)
     if (SWIPE_READOUT) showSwipeReadout(pts, dim, input);
     playShot(input);
   }

@@ -102,7 +102,7 @@
     if (run !== undefined) input.run = run;
     if (m.smash && typeof m.smash === 'object') {
       const sa = num(m.smash.aim, -Math.PI / 2, Math.PI / 2), sx = num(m.smash.landX, -20, 20);
-      if (sa !== undefined) { input.smash = { aim: sa }; if (sx !== undefined) input.smash.landX = sx; }
+      if (sa !== undefined) { input.smash = { aim: sa }; if (sx !== undefined) { input.smash.landX = sx; if (m.smash.free === true) input.smash.free = true; } }
     }
     return input;
   }
