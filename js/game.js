@@ -1071,9 +1071,12 @@
   function flyOn(g, dt) {
     dt = Math.min(dt, 1);
     for (let t = PHYS.DT; t <= dt + 1e-9 && g.phase === 'rally' && g.ball.active; t += PHYS.DT) {
-      const ev = CT.stepBall(g.ball, PHYS.DT);
+      const b = g.ball, from = { x: b.pos.x, y: b.pos.y, z: b.pos.z };
+      const ev = CT.stepBall(b, PHYS.DT), hit = CT.hitScenery(b, from);
       if (ev === 'net') emit(g, 'net', netAt(g));
       if (ev === 'bounce') onBounce(g);
+      if (hit) onScenery(g, hit);
+      if (offRoof(b, from)) judge(g, false);
     }
   }
 
@@ -1863,11 +1866,29 @@
     const b = g.ball;
     g.marks.push({ x: b.pos.x, y: b.pos.y, age: 0 });
     emit(g, 'bounce', { x: b.pos.x, y: b.pos.y });
+    judge(g, true);
+  }
+
+  // The ball ran into a parked car or the parapet (CT.hitScenery). Mid-rally
+  // that's as good as a bounce out there: out if it hadn't bounced yet, and
+  // a winner if it had.
+  function onScenery(g, hit) {
+    emit(g, 'thud', hit);
+    judge(g, false);
+  }
+
+  // Did that step take the ball down past the deck, over the edge of the
+  // roof? (Then it's gone: out, or a winner if it had bounced in.)
+  const offRoof = (b, from) => b.pos.z < 0 && from.z >= 0;
+
+  // The call when the ball meets the ground (ground) or anything else.
+  function judge(g, ground) {
+    const b = g.ball;
     if (g.phase !== 'rally') { b.bounces++; return; }
     const h = b.lastHitter, r = 1 - h;
     if (b.bounces === 0) {
       const inOppHalf = fwdOf(h) * b.pos.y > 0;
-      if (!b.netted && inOppHalf) {
+      if (ground && !b.netted && inOppHalf) {
         const box = b.isServe ? g.serveBox : null;
         g.lineM = CT.lineMargin(b.pos.x, b.pos.y, box);
         emit(g, 'lineCall', { m: g.lineM, x: b.pos.x, y: b.pos.y, vx: b.vel.x, vy: b.vel.y, box });
@@ -2074,7 +2095,9 @@
     const vz = b.vel.z;
     // this phone's own shot waiting on the racket (SHOT_SHARE)
     if (g.ballWait > 0) { g.ballWait -= dt; return; }
+    const from = { x: b.pos.x, y: b.pos.y, z: b.pos.z };
     const ev = CT.stepBall(b, dt);
+    CT.hitScenery(b, from);   // (the host calls it, and makes the sound: its 'thud')
     if (g.phase === 'toss' && vz > 0 && b.vel.z <= 0) g.peakT = g.time;
     if (ev === 'bounce' && g.phase === 'rally') b.bounces++;
     checkCrossings(g, crossRemote);
@@ -2089,8 +2112,9 @@
     const b = g.ball;
     if (g.ballWait > 0) g.ballWait -= dt;   // the guest's shot waiting on the racket (SHOT_SHARE)
     else if (b.active) {
-      const vzBefore = b.vel.z;
+      const vzBefore = b.vel.z, from = { x: b.pos.x, y: b.pos.y, z: b.pos.z };
       const ev = CT.stepBall(b, dt);
+      const hit = CT.hitScenery(b, from);
       if (g.phase === 'toss') {
         if (vzBefore > 0 && b.vel.z <= 0) {
           g.peakT = g.time;
@@ -2111,8 +2135,11 @@
       }
       if (ev === 'net') { emit(g, 'net', netAt(g)); easeOff(g); }
       if (ev === 'bounce') onBounce(g);
+      if (hit) onScenery(g, hit);
+      if (offRoof(b, from)) judge(g, false);
       if (g.phase === 'rally') checkCrossings(g, crossPlay);
-      if (Math.abs(b.pos.y) > 40 || Math.abs(b.pos.x) > 25) b.active = false;
+      // (off the roof and on its way down to the street)
+      if (b.pos.z < -3) b.active = false;
     }
     if (g.held && g.phase === 'rally' && g.time >= g.held.until) pointTo(g, g.held.w, g.held.text);
     for (const p of g.players) if (g.control[p.side] === 'cpu') cpuThink(g, p);
@@ -2324,6 +2351,7 @@
     parked: (d) => (isSide(d.side) ? { side: d.side } : null),
     matchOver: (d) => (isSide(d.winner) ? { winner: d.winner } : null),
     bounce: flat,
+    thud: (d) => { const at = flat(d); return at && { ...at, z: num(d.z, -FAR, FAR) || 0, what: oneOf(d.what, ['wall'], 'car'), speed: num(d.speed, 0, FAR) || 0 }; },
     net: (d) => Object.assign({ kmh: num(d.kmh, 0, 400) || 0 }, solid(d)),
     fault: (d) => ({ text: oneOf(d.text, ['Net', 'Serve clock'], 'Fault') }),
     whiff: (d) => (isSide(d.side) ? { side: d.side,

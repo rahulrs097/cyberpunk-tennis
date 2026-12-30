@@ -2091,6 +2091,8 @@ test('a jumping shot is faster than a power shot, and leaves the player unable t
   assert.ok(sp(jump.vel) > sp(power.vel) * 1.1, `${sp(jump.vel)} vs ${sp(power.vel)}`);
   CT._applyShot(s.g, s.p, jump);
   assert.ok(CT.jumpPhase(s.g, s.p) >= 0);
+  // (a winner: it would hit the far wall and end the point before the player's run)
+  s.g.ball.active = false;
   s.p.tx = 4; s.p.ty = -10;
   const lock = CT.JUMP.air + CT.JUMP.recover;
   for (let t = 0; t < lock - 0.02; t += 1 / 120) CT.updateGame(s.g, 1 / 120 / s.g.timeScale);
@@ -2192,4 +2194,83 @@ test('nobody lunges at a serve, so a serve past the returner is an ace', () => {
   }
   assert.equal(serveLunges, 0);
   assert.ok(aces >= 2, `${aces} aces in 4 sets`);
+});
+
+// ---------------- the rooftop: parked cars and the parapet ----------------
+// A car side-on at x = 10 (nose to the court), and a ball flown at it.
+const CAR = { x: 10, y: 0, face: 1, len: 4.4, wid: 1.8, prof: [[0, 0.5], [0.3, 0.8], [1.2, 0.9], [2.2, 1.4], [3.4, 1.4], [4.2, 0.95], [4.4, 0.6]] };
+function flyAtScenery(CT, pos, vel, secs = 1.5, cars = [CAR]) {
+  CT.setScenery({ x: 28, cars });
+  const b = CT.makeBall();
+  Object.assign(b, { pos: { ...pos }, vel: { ...vel }, active: true, inFlight: true });
+  const hits = [], path = [];
+  for (let t = 0; t < secs && b.active; t += CT.PHYS.DT) {
+    const from = { ...b.pos };
+    CT.stepBall(b, CT.PHYS.DT);
+    const h = CT.hitScenery(b, from);
+    if (h) hits.push(h);
+    path.push({ ...b.pos });
+  }
+  return { b, hits, path };
+}
+
+test('a parked car swallows the ball, whether it strikes the nose, the flank or the roof', () => {
+  const CT = loadEngine(1);
+  const gone = (r, msg) => {
+    assert.equal(r.hits.length, 1, msg);
+    assert.equal(r.hits[0].what, 'car', msg);
+    assert.equal(r.b.active, false, msg);
+    const p = r.path[r.path.length - 1], h = r.hits[0];
+    assert.ok(Math.hypot(p.x - h.x, p.y - h.y, p.z - h.z) < 1e-9, msg + ': stays where it went in');
+  };
+  // low, at the car's nose
+  const nose = flyAtScenery(CT, { x: 5, y: 0, z: 0.5 }, { x: 15, y: 0, z: 1 });
+  gone(nose, 'nose');
+  assert.ok(nose.hits[0].x < CAR.x - CAR.len / 2, 'at the nose: ' + nose.hits[0].x);
+  // along the bay, into its flank
+  const flank = flyAtScenery(CT, { x: 10, y: -5, z: 0.4 }, { x: 0, y: 10, z: 1.5 });
+  gone(flank, 'flank');
+  assert.ok(flank.hits[0].y < -CAR.wid / 2, 'at the side');
+  // dropped on the roof
+  const roof = flyAtScenery(CT, { x: 10.5, y: 0, z: 4 }, { x: 0, y: 0, z: 0 }, 1.2);
+  gone(roof, 'roof');
+  assert.ok(Math.abs(roof.hits[0].z - (1.4 + CT.PHYS.R)) < 0.02, 'on the roof: ' + roof.hits[0].z);
+  // and a ball that misses it flies on
+  assert.equal(flyAtScenery(CT, { x: 5, y: 3, z: 0.5 }, { x: 15, y: 0, z: 1 }).hits.length, 0);
+});
+
+test('the parapet stops a low ball, a ball over it falls off the roof, and the deck stops at the edge', () => {
+  const CT = loadEngine(1);
+  const E = CT.ROOF.EDGE;
+  const low = flyAtScenery(CT, { x: 0, y: 14, z: 0.4 }, { x: 0, y: 18, z: 1 }, 1);
+  assert.equal(low.hits[0].what, 'wall');
+  assert.ok(low.path.every((p) => p.y <= E - CT.PHYS.R + 1e-6), 'stays on the roof');
+  assert.ok(low.b.vel.y < 0, 'comes back');
+  const high = flyAtScenery(CT, { x: 0, y: 14, z: 1.8 }, { x: 0, y: 18, z: 1 }, 3);
+  assert.equal(high.hits.length, 0);
+  assert.ok(high.b.pos.y > E + 1 && high.b.pos.z < -3, 'gone over the edge: ' + JSON.stringify(high.b.pos));
+  assert.ok(CT.onDeck(0, E - 0.1) && !CT.onDeck(0, E + 1) && !CT.onDeck(30, 0) && CT.onDeck(0, CT.ROOF.BACK + 0.1));
+});
+
+test('mid-rally, a ball into a car or over the edge is called like a bounce there: out before it bounced, a winner after', () => {
+  const CT = loadEngine(1);
+  CT.setScenery({ x: 28, cars: [] });
+  const call = (ball, secs = 2) => {
+    const pts = [];
+    const g = CT.createGame({ p0: 'octopus', p1: 'philosopher', control: ['human', 'human'], autoMove: [false, false], onEvent: (t, d) => { if (t === 'point') pts.push(d); } });
+    g.phase = 'rally';
+    Object.assign(g.ball, { active: true, inFlight: true, lastHitter: 0, isServe: false, netted: false, ...ball });
+    for (let t = 0; t < secs && !pts.length; t += 1 / 120) CT.updateGame(g, 1 / 120 / g.timeScale);
+    return pts[0];
+  };
+  // hit long over everything, no bounce: out (it was off the roof before it came down)
+  const out = call({ bounces: 0, pos: { x: 0, y: 5, z: 3 }, vel: { x: 0, y: 25, z: 4 } });
+  assert.equal(out.text, 'Out'); assert.equal(out.winner, 1);
+  // bounced in, then carried over the parapet: a winner
+  const over = call({ bounces: 1, pos: { x: 0, y: 12, z: 1.6 }, vel: { x: 0, y: 25, z: 4 } });
+  assert.equal(over.text, 'Winner'); assert.equal(over.winner, 0);
+  // bounced in, then into a car in the bays before it could bounce again: a winner
+  CT.setScenery({ x: 28, cars: [{ ...CAR, x: 10.8, y: 8 }] });
+  const car = call({ bounces: 1, pos: { x: 4, y: 8, z: 0.6 }, vel: { x: 20, y: 0, z: 0.5 } });
+  assert.equal(car.text, 'Winner'); assert.equal(car.winner, 0);
 });
