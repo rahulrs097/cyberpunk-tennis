@@ -1158,6 +1158,22 @@
         if (rec) { playSample(t, rec, 0.12 * v, 1, bus); return; }
         noisy(t, 0.03, 0.06 * v, 'lowpass', 1400, 0.8, bus);
         thump(t, 170, 90, 0.05, 0.08 * v, bus);
+      } else if (kind === 'thud') {
+        // into a parked car (a dull knock on sheet metal) or the parapet (a bounce off concrete)
+        const s = placeAt(t, soundAt(d));
+        const dist = s ? s.dist : distFrom(d.y);
+        const v = (1 - dist * 0.6) * Math.min(1, 0.35 + (d.speed || 0) / 20);
+        const bus = s ? s.dest : distBus(t, dist);
+        if (d.what === 'wall') {
+          const rec = realSounds && nextTake('bounce');
+          if (rec) { playSample(t, rec, 0.12 * v, 1.1, bus); return; }
+          noisy(t, 0.025, 0.06 * v, 'lowpass', 1800, 0.8, bus);
+          thump(t, 210, 120, 0.04, 0.07 * v, bus);
+          return;
+        }
+        noisy(t, 0.05, 0.05 * v, 'bandpass', 900, 2.5, bus);
+        thump(t, 140, 95, 0.12, 0.1 * v, bus);
+        thump(t, 410, 380, 0.09, 0.025 * v, bus);
       } else if (kind === 'net') {
         const s = placeAt(t, soundAt(d));
         const dist = s ? s.dist : 0.5;
@@ -1543,6 +1559,8 @@
     } else if (type === 'bounce') {
       realSfx('bounce', d);
       if (net && net.role === 'guest') game.marks.push({ x: d.x, y: d.y, age: 0 });
+    } else if (type === 'thud') {
+      realSfx('thud', d);
     } else if (type === 'lineCall') {
       if (d.m > CLOSE_OUT || d.m < -CLOSE_IN) return;
       CT.showLineCall(renderer, d, 3);

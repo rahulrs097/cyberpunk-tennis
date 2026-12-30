@@ -137,6 +137,20 @@
     for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU; pts.push([X(u + Math.cos(a) * rad), v, z + Math.sin(a) * rad]); }
     face(s, pts, col, { n: [0, side, 0], lit: 1, detail });
   }
+  // A kind's outline from the side, for the ball to bounce off (CT.setScenery):
+  // [[u, z], ...] from the nose, the body's beltline with the cabin over it.
+  function carProfile(K) {
+    const side = K.side, [c0, c1, c2, c3, top] = K.cab;
+    const at = (P, u) => { for (let i = 1; i < P.length; i++) if (u <= P[i][0]) { const [a, b] = [P[i - 1], P[i]]; return a[1] + ((b[1] - a[1]) * (u - a[0])) / (b[0] - a[0] || 1); } return P[P.length - 1][1]; };
+    const cab = [[c0, at(side, c0)], [c1, top], [c2, top], [c3, at(side, c3)]];
+    const us = [...new Set([...side.map((q) => q[0]), c0, c1, c2, c3])].sort((a, b) => a - b);
+    return us.map((u) => [u, u > c0 && u < c3 ? Math.max(at(side, u), at(cab, u)) : at(side, u)]);
+  }
+  // the flat court's cars and walls, for the physics
+  function scenery() {
+    for (const q of CARS) if (!q.kind) buildCar(q);
+    return { x: LOT_X, cars: CARS.map((q) => { const K = KINDS[q.kind]; return { x: q.x, y: q.y, face: q.sx, len: K.len, wid: K.wid, prof: carProfile(K) }; }) };
+  }
   function buildCar(q) {
     const near = CARS.filter((o) => o.kind && Math.hypot(o.x - q.x, o.y - q.y) < 6);
     const pick = (list, h, key) => { const left = list.filter((v) => !near.some((o) => o[key] === v)), from = left.length ? left : list; return from[Math.floor(hash(h) * from.length)]; };
@@ -982,5 +996,5 @@
     for (const [col, k] of [['rgba(255,63,180,0.25)', 2.6], [PAL.net, 1.25], ['#ffc4e8', 0.35]]) { ctx.strokeStyle = col; ctx.lineWidth = w * k; ctx.stroke(); }
   }
 
-  CT.scene2d = { THINGS, PAINT, buildSky, drawSky, drawLot, drawCourt, drawNet, drawCar, drawLamp, drawProp, drawNextDoor, drawBoardFrame, drawBoardTube };
+  CT.scene2d = { THINGS, PAINT, KINDS, carProfile, scenery, buildSky, drawSky, drawLot, drawCourt, drawNet, drawCar, drawLamp, drawProp, drawNextDoor, drawBoardFrame, drawBoardTube };
 })();

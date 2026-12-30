@@ -15,7 +15,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildPerson, loadPeople, personReady } from './people3d.js';
-import { buildRealCars, carFrame, carsReady, loadRealCars } from './cars3d.js';
+import { buildRealCars, carFrame, carsReady, deal, loadRealCars } from './cars3d.js';
 import { CONE, lampPower, LampShadows, lightAt, lightFrame, litMat, NLIGHT, setLamps, SUN, SUN_GLSL } from './real3d.js';
 import { Picture } from './glow3d.js';
 import { MIRRORED, PuddleMirror } from './mirror3d.js';
@@ -298,7 +298,7 @@ export function create3d(r, R) {
   let level = null, levelKey = '';
   const key = (r) => `${r.quality}|${r.max}|${r.W}x${r.H}`;
   const self = {
-    ready: true, canvas, refresh,
+    ready: true, canvas, refresh, scenery: () => scenery3d(R),
     // everything loaded, and drawn once out of sight (so the shaders are
     // built before it is seen): render.js shows the view only then
     loaded: () => complete && warm && (PLAIN || asked === !r.wet),
@@ -796,6 +796,20 @@ function parkedCars(R) {
   return cars;
 }
 const openCars = (R) => parkedCars(R).filter((c) => !c.covered);
+
+// The 3D roof's cars and walls, for the ball to bounce off (CT.setScenery).
+// Each kind's size (models/cars: length, height) on the flat court's outline
+// of the nearest kind; the covered scan is about a sedan under its sheet.
+const BODY = { sedan: [4.6, 1.45, 'sedan'], hatch: [4.0, 1.49, 'hatch'], suv: [4.53, 1.65, 'suv'], coupe: [4.4, 1.27, 'coupe'],
+  city: [3.47, 1.53, 'hatch'], van: [4.43, 1.9, 'van'], pickup: [4.55, 1.82, 'pickup'], covered: [4.7, 1.5, 'sedan'] };
+export function scenery3d(R) {
+  const S = CT.scene2d, all = parkedCars(R), kinds = deal(all.filter((c) => !c.covered), R.hash);
+  const cars = all.filter((c) => c.covered).map((c) => ({ ...c, kind: 'covered' })).concat(kinds).map((c) => {
+    const [len, h, like] = BODY[c.kind], K = S.KINDS[like], P = S.carProfile(K), zTop = Math.max(...P.map((q) => q[1]));
+    return { x: c.x, y: c.y, face: c.face, len, wid: K.wid, prof: P.map(([u, z]) => [(u * len) / K.len, (z * h) / zTop]) };
+  });
+  return { x: 44.7, cars };   // (tools/rooftop-bake/scene.py: LOT_X 45, a 0.3 m wall)
+}
 
 // Poly Haven's scanned covered car (CC0, tools/rooftop-bake/README.md) in a
 // third of the bays (js/cars3d.js fills the rest). One instanced draw. The roof has no live lights, so its
@@ -1524,7 +1538,7 @@ function buildBall(scene) {
       // the blob texture fades out before its edge, hence the 1.4
       const sh = CT.ballShadow(ball.position.y, 0.09);
       shadow.scale.setScalar(2 * sh.rad * 1.4);
-      shadow.material.opacity = sh.alpha;
+      shadow.material.opacity = CT.onDeck(ball.position.x, -ball.position.z) ? sh.alpha : 0;
       // a fast shot's trail burns longer and hotter (render.js trailHeat)
       const heat = CT.trailHeat ? CT.trailHeat(r) : 0;
       const T = g.trail, n = Math.min(T.length, heat > 0 ? TRAIL_MAX : 10);
