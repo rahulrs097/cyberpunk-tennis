@@ -697,13 +697,13 @@ function lobLate(CT, input, late) {
   return hit;
 }
 
-test('a lob is timed from the middle of the slow swipe, so lifting the finger after contact is on time', () => {
-  const CT = loadEngine();
-  const lob = { aim: 0, pace: 0.2, spinDir: 1, curve: 0, depth: 1, lob: true };
-  const timed = lobLate(CT, { ...lob, lead: 0.15 }, 0.15);
+test('a lob is timed from when the finger lifts, like any other shot', () => {
+  const CT = loadEngine(), swipe = CT.Input.swipeToInput([{ x: 0, y: 140, t: 0 }, { x: 0, y: 0, t: 400 }], 400);
+  assert.equal(swipe.lob, true);
+  const timed = lobLate(CT, swipe, 0);
   assert.ok(timed && timed.spin === 'Lob' && timed.perfect, JSON.stringify(timed));
-  const noLead = lobLate(CT, lob, 0.15);
-  assert.ok(!noLead || !noLead.perfect, 'without the lead the same swipe is late');
+  const late = lobLate(CT, swipe, 0.15);
+  assert.ok(!late || !late.perfect, 'lifting well after the ball arrives is late');
 });
 
 // The ball machine's first feed, then a swipe `at` seconds after the ball

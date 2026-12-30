@@ -85,7 +85,7 @@ function makeBot(CT, g, side, skill, rnd, style) {
         input: { aim: 0, landX, pace: 0.55 + rnd() * 0.4, spinDir: rnd() < 0.85 ? 1 : -1, curve: 0, depth: 0.85 + rnd() * 0.15 },
       };
       // moonballer: every rally ball is a high, deep topspin lob
-      if (style === 'moonball') plan.input = { aim: 0, landX: landX * 0.7, pace: 0.5, spinDir: 1, curve: 0, depth: 1, lob: true, lead: 0.1 };
+      if (style === 'moonball') plan.input = { aim: 0, landX: landX * 0.7, pace: 0.5, spinDir: 1, curve: 0, depth: 1, lob: true };
       // pusher: every rally ball goes back slow and deep down the middle
       if (style === 'push') plan.input = { aim: 0, landX: 0, pace: 0.3, spinDir: 1, curve: 0, depth: 1 };
       // looper: every rally ball slow, high and deep with topspin, near the middle
@@ -104,10 +104,8 @@ function makeBot(CT, g, side, skill, rnd, style) {
     if (plan.hitT !== g.lastHitT) { plan = null; return; }
     const crossed = p.cross && p.cross.t >= g.lastHitT;
     // (an early swipe whose moment fell between two frames goes as soon as it can)
-    // (a lob is judged `lead` seconds before the finger lifts, so it lifts that much later)
-    const at = plan.e + (plan.input.lead || 0);
-    const fire = at < 0 ? crossed || (info && info.t / g.timeScale <= -at)
-      : crossed && (g.time - p.cross.t) / g.timeScale >= at;
+    const fire = plan.e < 0 ? crossed || (info && info.t / g.timeScale <= -plan.e)
+      : crossed && (g.time - p.cross.t) / g.timeScale >= plan.e;
     if (fire) { CT.requestSwipe(g, side, plan.input); lastHit = g.lastHitT; plan = null; }
   };
 }

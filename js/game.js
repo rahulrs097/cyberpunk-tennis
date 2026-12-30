@@ -122,11 +122,9 @@
   const AIM_FULL = 0.6;         // a swipe this many radians off straight aims at the sideline
   const NET_ZONE = 7.5;
   const NO_NET = { noNet: true };
-  // A lob is a slow swipe: its timing is judged up to LOB_LEAD seconds before
-  // the finger lifts (input.lead). Otherwise it's timed like any other shot
-  // (Rahul, 2026-12-30: "Don't make it harder than other shots, don't make it
+  // A lob is timed like any other shot, from when the finger lifts (Rahul,
+  // 2026-12-30: "Don't make it harder than other shots, don't make it
   // easier"); only a lesson forgives LOB_EASE times as much mistiming.
-  const LOB_LEAD = 0.18;
   const LOB_EASE = 1.5;
   const LOB_ANGLE = 35 * Math.PI / 180;    // how steeply a lob leaves the racket: a topspin lob just over a net player
   const FEED_ANGLE = 52 * Math.PI / 180;   // and the ball machine's, which hangs up there to be smashed
@@ -565,10 +563,6 @@
     return b ? Math.hypot(b.vel.x, b.vel.y) : NaN;
   }
 
-  // How much earlier than the finger lifted a swipe's timing counts from.
-  function swingLead(input) {
-    return input && input.lob && Number.isFinite(input.lead) ? clamp(input.lead, 0, LOB_LEAD) : 0;
-  }
   // The widest timing window p has for this swipe, for a ball going at `v`
   // m/s where it's met (unknown: as for a typical one).
   function outerWindow(p, input, v) {
@@ -1007,13 +1001,11 @@
       return;
     }
     if (!swingable(g, p)) return;
-    const lead = swingLead(input) * g.timeScale;
     // (the ball as it reaches them, or as it will: how fast it is there sets the window)
     const crossed = p.cross && p.cross.t >= g.lastHitT;
     const ahead = crossed ? null : predictCross(g, p, 3);
     const Wout = outerWindow(p, input, crossed ? ballSpeed(p.cross.ball) : ahead && ahead.v);
     if (given) {
-      errOverride -= lead;
       if (errOverride > Wout) { swingMiss(g, p, 'Too late', p.cross); return; }
       if (errOverride < -Wout) { swingMiss(g, p, 'Too early', ahead); return; }
       // the ball may already have reached them here while the swipe was in flight
@@ -1022,16 +1014,15 @@
       return;
     }
     if (crossed) {
-      const err = g.time - p.cross.t - lead;
+      const err = g.time - p.cross.t;
       if (err <= Wout) { tryHit(g, p, input, err, p.cross); return; }
       swingMiss(g, p, 'Too late', p.cross);
       return;
     }
     const c = ahead;
     if (!c) { emit(g, 'whiff', { side, reason: 'Nothing to hit' }); return; }
-    if (c.t + lead > Wout) { swingMiss(g, p, 'Too early', c); return; }
-    // (timed from `lead` before now, so the lateness worked out at contact counts from then)
-    p.pending = { t: g.time - lead, input };
+    if (c.t > Wout) { swingMiss(g, p, 'Too early', c); return; }
+    p.pending = { t: g.time, input };
   }
 
   // The ball `dt` seconds of game time after state `b`, or null if it bounces
@@ -1103,7 +1094,6 @@
     const crossed = p.cross && p.cross.t >= g.lastHitT;
     const ahead = crossed ? null : predictCross(g, p, 3);
     const Wout = outerWindow(p, input, crossed ? ballSpeed(p.cross.ball) : ahead && ahead.v);
-    err -= swingLead(input) * g.timeScale;
     if (Math.abs(err) > Wout) return;
     if (p.cross && p.cross.t >= g.lastHitT) predictHit(g, p, input, err);
     else p.pending = { t: g.time, input, err };   // hit it as it reaches them (stepRemote)
@@ -2545,7 +2535,6 @@
   CT.requestToss = requestToss;
   CT.requestSwipe = requestSwipe;
   CT.incomingInfo = incomingInfo;
-  CT.swingLead = swingLead;
   CT.landingFor = landingFor;
   CT.fwdOf = fwdOf;
   CT.viewAim = viewAim;

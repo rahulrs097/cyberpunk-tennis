@@ -25,7 +25,7 @@ makes a GitHub release from the same notes.
 
 ## 1.18.2 - 2026-12-30
 
-- A lob over a player at the net gets no extra timing leeway: it's timed like any other shot.
+- Lobs are timed like any other shot: finish the slow swipe as the ball reaches you.
 - Lobs fly lower and faster.
 - Swipe a lob early and it flies long; late and it drops short, easy to smash.
 

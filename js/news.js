@@ -8,7 +8,7 @@
       "v": "1.18.2",
       "date": "2026-12-30",
       "notes": [
-        "A lob over a player at the net gets no extra timing leeway: it's timed like any other shot.",
+        "Lobs are timed like any other shot: finish the slow swipe as the ball reaches you.",
         "Lobs fly lower and faster.",
         "Swipe a lob early and it flies long; late and it drops short, easy to smash."
       ]
