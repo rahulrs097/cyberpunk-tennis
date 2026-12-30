@@ -885,7 +885,7 @@ test('a CPU-vs-CPU set finishes with a valid score, and stamina runs down', () =
   const [a, b] = r.games;
   const hi = Math.max(a, b), lo = Math.min(a, b);
   assert.ok((hi === 6 && lo <= 4) || (hi === 7 && (lo === 5 || lo === 6)), `score ${a}-${b}`);
-  assert.ok(Math.min(...r.stats.minStamina) < 50, `lowest stamina ${r.stats.minStamina}`);
+  assert.ok(Math.min(...r.stats.minStamina) < 70, `lowest stamina ${r.stats.minStamina}`);
 });
 
 test('a match saved between points resumes at the same score, server and stamina, and plays on to the end', () => {

@@ -155,7 +155,11 @@
   const CHASE_OUT = 1;
   // Between points you get back this share of what you're missing (more at a
   // changeover), so long rallies leave you tired for the next few points.
-  const STAMINA_POINT = 0.3;
+  // (0.3 until 1.18.2, with capDrain 3x what it is now: by the end of a set
+  // players started points at ~30% and the ball slowed ~15%, so a set felt
+  // like a slog next to a tiebreak. The CPU's err went down with it to keep
+  // each level as hard. Rahul, 2026-12-30)
+  const STAMINA_POINT = 0.5;
   const STAMINA_CHANGEOVER = 0.6;
   const SET_BREAK_REST = 0.5;   // share of the hard spend a set break gives back
   const STAMINA_STILL = 0.4;     // per second standing still mid-rally
@@ -2415,9 +2419,9 @@
   // clock is full speed at Club and 90% at Chill (Rahul, 2026-12-17: it was
   // 75% / 88%, and Club's CPU also hit at 86% pace, 88% depth).
   CT.CPU_LEVELS = {
-    chill: { timeScale: 0.9, err: 1.24, errFast: 0.75, react: 0.36, cover: 0.1, speed: 0.8, pace: 1, depth: 1, attack: 0, smart: 0.15 },
-    club: { timeScale: 1, err: 1.07, errFast: 0.55, react: 0.26, cover: 0.2, speed: 0.9, pace: 1, depth: 1, attack: 0.25, smart: 0.55 },
-    pro: { timeScale: 1, err: 0.93, errFast: 0.48, react: 0.14, cover: 0.38, speed: 1, pace: 1, depth: 1, attack: 0.5, smart: 1 },
+    chill: { timeScale: 0.9, err: 1.05, errFast: 0.64, react: 0.36, cover: 0.1, speed: 0.8, pace: 1, depth: 1, attack: 0, smart: 0.15 },
+    club: { timeScale: 1, err: 0.94, errFast: 0.48, react: 0.26, cover: 0.2, speed: 0.9, pace: 1, depth: 1, attack: 0.25, smart: 0.55 },
+    pro: { timeScale: 1, err: 0.84, errFast: 0.43, react: 0.14, cover: 0.38, speed: 1, pace: 1, depth: 1, attack: 0.5, smart: 1 },
   };
   CT.levelOpts = (level) => {
     const L = CT.CPU_LEVELS[level];

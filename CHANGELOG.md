@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.18.2 - 2026-12-30
+
+- Players tire more slowly over a long set, so late games stay quick.
+
 ## 1.18.1 - 2026-12-29
 
 - Aces are back: players no longer lunge at a serve.
