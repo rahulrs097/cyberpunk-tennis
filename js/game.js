@@ -122,7 +122,9 @@
   const NET_ZONE = 7.5;
   const NO_NET = { noNet: true };
   // A lob is a slow swipe: its timing is judged up to LOB_LEAD seconds before
-  // the finger lifts (input.lead), and it forgives LOB_EASE times as much mistiming.
+  // the finger lifts (input.lead). Otherwise it's timed like any other shot
+  // (Rahul, 2026-12-30: "Don't make it harder than other shots, don't make it
+  // easier"); only a lesson forgives LOB_EASE times as much mistiming.
   const LOB_LEAD = 0.18;
   const LOB_EASE = 1.5;
   const OVERHIT = 0.3;          // input.over from which the shot callout says Overhit
@@ -570,10 +572,10 @@
   function swingLead(input) {
     return input && input.lob && Number.isFinite(input.lead) ? clamp(input.lead, 0, LOB_LEAD) : 0;
   }
-  // The widest timing window p has for this swipe (more for a lob), for a
-  // ball going at `v` m/s where it's met (unknown: as for a typical one).
+  // The widest timing window p has for this swipe, for a ball going at `v`
+  // m/s where it's met (unknown: as for a typical one).
   function outerWindow(p, input, v) {
-    return OUTER * Math.max(windowFor(p, 'fh'), windowFor(p, 'bh')) * (input && input.lob ? LOB_EASE : 1) * speedWindow(v);
+    return OUTER * Math.max(windowFor(p, 'fh'), windowFor(p, 'bh')) * speedWindow(v);
   }
 
   function canReach(g, p) {
@@ -666,11 +668,8 @@
     if (kind === 'overhead' && input.smash) input = { ...input, ...input.smash };
     if (kind === 'serve' && input.smash && Number.isFinite(input.smash.aim)) input = { ...input, aim: input.smash.aim };
     const isLob = !!input.lob && kind !== 'serve' && kind !== 'overhead';
-    // (the lob's extra forgiveness is for lobbing over someone at the net,
-    // and for learning it in the tutorial, not for looping every ball high
-    // over a baseliner)
-    const opp = g.players[1 - p.side];
-    const easeLob = isLob && (!!g.drill || -opp.fwd * opp.y < NET_ZONE);
+    // (the lob's extra forgiveness is only for learning it in a lesson)
+    const easeLob = isLob && !!g.drill;
     // (low, 0..1: a shoelace volley, which leaves less time to get it right)
     const low = kind === 'volley' ? comingIn(p) * clamp((0.8 - pos.z) / 0.4, 0, 1) : 0;
     const W = windowFor(p, wing) * (easeLob ? LOB_EASE : 1) * lerp(1, LOW_WINDOW, low) * (kind === 'jump' ? JUMP_WINDOW : 1) *
