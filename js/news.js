@@ -2,13 +2,21 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.18.2";
+  CT.VERSION = "1.18.3";
   CT.NEWS = [
     {
-      "v": "1.18.2",
+      "v": "1.18.3",
       "date": "2026-12-30",
       "notes": [
         "Tired players lose less pace and running speed, so long sets stay quick."
+      ]
+    },
+    {
+      "v": "1.18.2",
+      "date": "2026-12-29",
+      "notes": [
+        "The ball no longer passes through parked cars: a car stops it dead. It bounces off the low wall round the roof.",
+        "A ball that clears the wall drops off the roof instead of bouncing on thin air."
       ]
     },
     {

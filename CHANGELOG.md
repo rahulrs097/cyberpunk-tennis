@@ -23,9 +23,14 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
-## 1.18.2 - 2026-12-30
+## 1.18.3 - 2026-12-30
 
 - Tired players lose less pace and running speed, so long sets stay quick.
+
+## 1.18.2 - 2026-12-29
+
+- The ball no longer passes through parked cars: a car stops it dead. It bounces off the low wall round the roof.
+- A ball that clears the wall drops off the roof instead of bouncing on thin air.
 
 ## 1.18.1 - 2026-12-29
 
