@@ -2,8 +2,15 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.18.1";
+  CT.VERSION = "1.19.0";
   CT.NEWS = [
+    {
+      "v": "1.19.0",
+      "date": "2026-12-30",
+      "notes": [
+        "The ball goes the way you swipe, from wherever you hit it: straight up goes straight, and a swipe angled too wide goes wide."
+      ]
+    },
     {
       "v": "1.18.1",
       "date": "2026-12-29",

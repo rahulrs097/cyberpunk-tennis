@@ -1168,11 +1168,33 @@ test('a smash swiped down aims the way it was swiped, a slice is mirrored', () =
     return ends.map((e) => e.x);
   };
   const smashUp = xs({ feed: 'smash', wing: 'fh' }, up), smashDown = xs({ feed: 'smash', wing: 'fh' }, down);
-  assert.ok(smashUp.every((x) => x > 1), JSON.stringify(smashUp));
-  assert.ok(smashDown.every((x) => x > 1), 'down-right smash goes right ' + JSON.stringify(smashDown));
+  // (a swipe is a direction from the hitter: a smash near the net has little
+  // court left to go across, so these land only a little right)
+  assert.ok(smashUp.every((x) => x > 0.4), JSON.stringify(smashUp));
+  assert.ok(smashDown.every((x) => x > 0.4), 'down-right smash goes right ' + JSON.stringify(smashDown));
   // the same swipe on a groundstroke is a slice, mirrored: it goes left
   const slice = xs({ wing: 'fh' }, down);
-  assert.ok(slice.every((x) => x < -1), 'down-right slice goes left ' + JSON.stringify(slice));
+  assert.ok(slice.every((x) => x < -0.4), 'down-right slice goes left ' + JSON.stringify(slice));
+});
+
+test('a swipe is the shot\'s direction from the hitter: straight goes straight, angled goes wide', () => {
+  // Rahul's rule 6: from out on the right, straight up goes straight down
+  // the court, a swipe right goes further right and may land out, nothing
+  // pulls it back to the line.
+  const CT = loadEngine();
+  const g = CT.createGame({ p0: 'philosopher', p1: 'octopus', control: ['human', 'cpu'] });
+  const p = g.players[0];
+  g.phase = 'rally';
+  Object.assign(g.ball, { active: true, bounces: 1, pos: { x: 3, y: -11, z: 0.9 }, vel: { x: 0, y: -12, z: -1 } });
+  p.x = 2.4; p.y = -11.5;
+  const land = (aim) => {
+    const s = CT._computeShot(g, p, { aim, pace: 0.6, spinDir: 1, curve: 0, depth: 1 }, 0);
+    return CT.flight(s.pos, s.vel, s.spin, s.side).land;
+  };
+  const straight = land(0), right = land(0.6), left = land(-0.6);
+  assert.ok(Math.abs(straight.x - 3) < 0.5, 'straight from x 3 lands near x 3: ' + straight.x);
+  assert.ok(right.x > CT.COURT.SW + 1, 'a 34° swipe right from out wide lands out wide: ' + right.x);
+  assert.ok(left.x < 0, 'and left goes cross court: ' + left.x);
 });
 
 test('in first person a smash is aimed from the way you look, not from the middle of the court', () => {
@@ -1180,7 +1202,7 @@ test('in first person a smash is aimed from the way you look, not from the middl
   const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 0.05, `${msg}: ${a} vs ${b}`);
   // facing straight down the middle it's the old mapping
   near(CT.viewAim({ x: 0, y: -7.5, yaw: 0 }, 1, 0), 0, 'straight from the middle');
-  near(CT.viewAim({ x: 0, y: -7.5, yaw: 0 }, 1, 0.6), 3.665, 'full right');
+  near(CT.viewAim({ x: 0, y: -7.5, yaw: 0 }, 1, 0.6), CT.AIM_X * Math.tan(0.6 * CT.AIM_GAIN) * (CT.COURT.HL - 2 + 7.5), 'swiped 34° right goes AIM_GAIN times that');
   // standing out wide, straight goes straight on, not back to the middle
   near(CT.viewAim({ x: -3, y: -7.5, yaw: 0 }, 1, 0), -3, 'straight from the left');
   // head turned right towards the ball: straight goes where the screen faces

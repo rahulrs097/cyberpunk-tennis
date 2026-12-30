@@ -118,7 +118,21 @@
   // aggressive).
   const ATTACK_GUARD = 0.1;
   const ACCEL = 8;              // m/s² from a standstill to top speed
-  const AIM_FULL = 0.6;         // a swipe this many radians off straight aims at the sideline
+  // A swipe is the shot's direction from the hitter (Rahul's rule 6, and
+  // 2026-12-30: "I want right swipe to mean right direction"): straight goes
+  // straight down the court, parallel to the sidelines, from wherever it's
+  // hit, and a swipe angled right goes right, a little further round than
+  // the swipe (AIM_GAIN: Rahul, 2026-12-30, "Scale the angle 1.15"; near the
+  // player the chase view shows the court about as it is). Rahul found a
+  // gentler turn (0.28) capped his angles: never scale it down. The court is narrow: from the middle of the baseline the
+  // sideline is only about 10° off straight.
+  const AIM_GAIN = 1.15;
+  // ...and the ball's sideways speed is then taken down to AIM_X of that
+  // (Rahul, 2026-12-30: "Scale the x direction speed to 0.8", then "scale
+  // sideways speed to 0.5", since the court is ~2.9x as long as it's wide),
+  // so it carries half as far across as the swipe's line.
+  const AIM_X = 0.5;
+  const AIM_MAX = 1.3;   // rad: a swipe flatter than this still goes this way (75°)
   const NET_ZONE = 7.5;
   const NO_NET = { noNet: true };
   // A lob is a slow swipe: its timing is judged up to LOB_LEAD seconds before
@@ -619,14 +633,16 @@
 
   // Where a swipe `aim` radians off straight sends the ball across the far
   // court, judged from a first-person view `cam` ({ x, y, yaw }): straight
-  // goes where the middle of the screen looks, not to the middle of the
-  // court, and AIM_FULL off that goes a court's half-width further across.
-  // Undefined if the view isn't facing the far court.
+  // goes where the middle of the screen looks, not down the middle of the
+  // court, and a swipe angled off that goes that much further round, like
+  // any swipe (AIM_GAIN), out if it's too wide. Undefined if the view isn't
+  // facing the far court.
   function viewAim(cam, fwd, aim) {
-    const dy = Math.cos(cam.yaw) * fwd;
-    if (dy < 0.3) return undefined;
-    const ahead = cam.x + Math.sin(cam.yaw) * (fwd * (COURT.HL - 2) - cam.y) / Math.cos(cam.yaw);
-    return ahead + fwd * (COURT.SW - 0.45) * clamp(aim / AIM_FULL, -1, 1);
+    const rel = cam.yaw - (fwd > 0 ? 0 : Math.PI);
+    if (Math.cos(rel) < 0.3) return undefined;
+    const D = fwd * (fwd * (COURT.HL - 2) - cam.y);
+    const ahead = cam.x + fwd * Math.tan(Math.atan2(Math.sin(rel), Math.cos(rel))) * D;
+    return ahead + AIM_X * (cam.x + fwd * Math.tan(clamp(Math.atan2(Math.sin(rel), Math.cos(rel)) + aim * AIM_GAIN, -AIM_MAX, AIM_MAX)) * D - ahead);
   }
 
   // How much p was still on the way in to the net when the opponent hit
@@ -779,12 +795,15 @@
         const room = CARRY * toNet - (COURT.NET_C + minClear - pos.z);
         if (!isLob && toNet > 2.5 && room > 0.5) speed = Math.max(speed, CARRY_SPARE * toNet * Math.sqrt(CT.PHYS.G / (2 * room)));
       }
-      // The swipe angle picks a spot between the sidelines (straight = the
-      // middle), so a well-timed angled shot stays in wherever it's hit from.
+      // Aimed at a spot (the CPU, drills, a first-person smash), it's kept
+      // between the lines. A swipe goes its own way from the hitter (AIM_GAIN).
       const edge = COURT.SW - 0.45;
-      const landX = Number.isFinite(input.landX) ? clamp(input.landX, -edge, edge)
-        : fwd * edge * clamp(input.aim / AIM_FULL, -1, 1);
       const along = target - fwd * pos.y;
+      const landX = Number.isFinite(input.landX) ? (input.free ? input.landX : clamp(input.landX, -edge, edge))
+        // (and nothing pulls it back in: swiped too wide, it flies wide.
+        // Rahul, 2026-12-30: "If a swipe is angled too wide, fly it to that
+        // direction.")
+        : pos.x + fwd * AIM_X * Math.tan(clamp(input.aim * AIM_GAIN, -AIM_MAX, AIM_MAX)) * along;
       // Solve the well-timed shot first: re-aim for sidespin curl, and when
       // clearing the net would carry it past the baseline, take pace off.
       // (The CPU tries the same shot at several timings in one frame: the
@@ -2428,7 +2447,8 @@
   // How far into a jumping shot p is, in game seconds since contact
   // (0..air is in the air, then landing and recovering until air +
   // recover), or -1 when not jumping.
-  CT.AIM_FULL = AIM_FULL;
+  CT.AIM_GAIN = AIM_GAIN;
+  CT.AIM_X = AIM_X;
   CT.predictCross = predictCross;
   CT.JUMP = { air: JUMP_AIR, recover: JUMP_RECOVER };
   CT.jumpPhase = (g, p) => (jumping(g, p) ? g.time - p.jumpAt : -1);

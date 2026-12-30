@@ -54,6 +54,7 @@ function levelOpts(CT, level) {
 // the opponent, like a person would. A style plays one shot on every rally
 // ball: 'moonball', 'push', 'loop', 'middle', 'power', 'corner', 'setup' or 'short'. 'sameserve' serves the
 // same serve every time and rallies normally.
+const SWIPE_SD = +process.env.SIM_SWIPE || 0;
 function makeBot(CT, g, side, skill, rnd, style) {
   const gauss = () => { let u = 0; for (let i = 0; i < 6; i++) u += rnd(); return (u - 3) / Math.sqrt(0.5); };
   const p = g.players[side], opp = g.players[1 - side];
@@ -100,6 +101,14 @@ function makeBot(CT, g, side, skill, rnd, style) {
       if (style === 'setup') plan.input = { aim: 0, landX: (setups++ % 4 === 3 ? -1 : 1) * edge * 0.8, pace: 0.9, spinDir: 1, curve: 0, depth: 1 };
       // every rally ball short into the open court
       if (style === 'short') plan.input = { aim: 0, landX: away * edge * 0.8, pace: 0.4, spinDir: 1, curve: 0, depth: 0.4 };
+    }
+    // SIM_SWIPE=<degrees>: aim by swipe angle, as a person does, not at a
+    // spot: the angle that sends the ball to landX from where it's met,
+    // swiped off by a spread of that many degrees (nothing keeps it in).
+    if (SWIPE_SD && info && plan.input && Number.isFinite(plan.input.landX) && !plan.swiped) {
+      const along = Math.max(3, CT.COURT.HL - 1.2 - p.fwd * info.y);
+      plan.input = { ...plan.input, aim: Math.atan2(p.fwd * (plan.input.landX - info.x) / CT.AIM_X, along) / CT.AIM_GAIN + gauss() * SWIPE_SD * Math.PI / 180, landX: undefined };
+      plan.swiped = true;
     }
     if (plan.hitT !== g.lastHitT) { plan = null; return; }
     const crossed = p.cross && p.cross.t >= g.lastHitT;
