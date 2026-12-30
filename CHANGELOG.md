@@ -25,7 +25,7 @@ makes a GitHub release from the same notes.
 
 ## 1.18.2 - 2026-12-30
 
-- Players tire more slowly over a long set, so late games stay quick.
+- Tired players lose less pace and running speed, so long sets stay quick.
 
 ## 1.18.1 - 2026-12-29
 

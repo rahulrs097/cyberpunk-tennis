@@ -885,7 +885,7 @@ test('a CPU-vs-CPU set finishes with a valid score, and stamina runs down', () =
   const [a, b] = r.games;
   const hi = Math.max(a, b), lo = Math.min(a, b);
   assert.ok((hi === 6 && lo <= 4) || (hi === 7 && (lo === 5 || lo === 6)), `score ${a}-${b}`);
-  assert.ok(Math.min(...r.stats.minStamina) < 70, `lowest stamina ${r.stats.minStamina}`);
+  assert.ok(Math.min(...r.stats.minStamina) < 50, `lowest stamina ${r.stats.minStamina}`);
 });
 
 test('a match saved between points resumes at the same score, server and stamina, and plays on to the end', () => {
@@ -1069,7 +1069,11 @@ test('the two characters are a fair match as CPU opponents: each wins a fair sha
       for (const k in r.stats.endings) points[chars[+k.split(':')[1]]] += r.stats.endings[k];
     }
     const share = points.octopus / (points.octopus + points.philosopher);
-    assert.ok(share > 0.4 && share < 0.6, level + ' ' + JSON.stringify(points));
+    // (Pro Octopus is allowed ahead: with tiredness costing half the speed it
+    // did, his retrieving holds up in long Pro rallies and he wins ~60% of
+    // the points. Rahul, 2026-12-30: "Keep octopus strong".)
+    const hi = level === 'pro' ? 0.66 : 0.6;
+    assert.ok(share > 0.4 && share < hi, level + ' ' + JSON.stringify(points));
   }
 });
 

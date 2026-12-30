@@ -21,7 +21,7 @@
       serve: 58,
       window: { fh: 0.075, bh: 0.10 }, // timing windows, seconds of real time
       drain: 0.5,          // stamina per metre run
-      capDrain: 0.01,      // hard-cap loss per metre run
+      capDrain: 0.03,      // hard-cap loss per metre run
       home: 14.4,          // rally depth (distance from the net): 2.5 m behind the baseline
       returnDepth: 15.2,
       returnX: 3.3,        // from the centre: this deep, a wide serve has swung well past the sideline (halfway between its line and a T serve's)
@@ -65,7 +65,7 @@
       serve: 56,
       window: { fh: 0.10, bh: 0.065 },
       drain: 0.6,
-      capDrain: 0.012,
+      capDrain: 0.036,
       home: 12.9,          // 1 m behind the baseline
       returnDepth: 13.5,
       returnX: 2.5,

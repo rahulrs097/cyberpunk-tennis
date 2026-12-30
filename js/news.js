@@ -8,7 +8,7 @@
       "v": "1.18.2",
       "date": "2026-12-30",
       "notes": [
-        "Players tire more slowly over a long set, so late games stay quick."
+        "Tired players lose less pace and running speed, so long sets stay quick."
       ]
     },
     {
