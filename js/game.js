@@ -128,9 +128,10 @@
   // sideline is only about 10° off straight.
   const AIM_GAIN = 1.15;
   // ...and the ball's sideways speed is then taken down to AIM_X of that
-  // (Rahul, 2026-12-30: "Scale the x direction speed to 0.8"), so it carries
-  // 0.8 as far across as the swipe's line.
-  const AIM_X = 0.8;
+  // (Rahul, 2026-12-30: "Scale the x direction speed to 0.8", then "scale
+  // sideways speed to 0.5", since the court is ~2.9x as long as it's wide),
+  // so it carries half as far across as the swipe's line.
+  const AIM_X = 0.5;
   const AIM_MAX = 1.3;   // rad: a swipe flatter than this still goes this way (75°)
   const NET_ZONE = 7.5;
   const NO_NET = { noNet: true };
