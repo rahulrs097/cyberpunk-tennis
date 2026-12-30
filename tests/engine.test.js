@@ -659,21 +659,26 @@ test('a slow upward swipe lobs high and deep, and lands in', () => {
   assert.ok(Math.abs(rise - 35) < 0.5, `it leaves at ${rise} degrees`);
 });
 
-test('a mistimed lob is tilted, slowed and turned exactly as much as a mistimed drive', () => {
-  const CT = loadEngine();
-  const { g, p } = atContact(CT, 'philosopher', 0, -11.6, 1.0);
-  const spoil = (lob, err) => {
-    const at = (e) => {
-      const { vel: v } = CT._computeShot(g, p, { aim: 0, landX: 0, pace: 0.5, spinDir: 1, curve: 0, depth: 1, lob }, e);
-      return { up: Math.atan2(v.z, Math.hypot(v.x, v.y)), turn: Math.atan2(v.x, v.y), spd: Math.hypot(v.x, v.y, v.z) };
+test('an early lob flies long and a late one drops short, about as far off as a full-pace drive', () => {
+  for (const id of ['octopus', 'philosopher']) {
+    const CT = loadEngine();
+    const { g, p } = atContact(CT, id, 0, -11.6, 1.0);
+    const shot = (lob, w) => {
+      const input = { aim: 0, landX: 0, pace: lob ? 0.5 : 1, spinDir: 1, curve: 0, depth: 1, lob };
+      let lo = -1, hi = 1, s;   // the swipe time that is `w` windows off
+      for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; s = CT._computeShot(g, p, input, m); if (s.e < w) lo = m; else hi = m; }
+      const { x, y } = CT.flight(s.pos, s.vel, s.spin, s.side).land;
+      return { x, y };
     };
-    const good = at(0), bad = at(err);
-    return [bad.up - good.up, bad.turn - good.turn, bad.spd / good.spd];
-  };
-  for (const err of [-0.12, -0.05, 0.05, 0.12]) {
-    const lob = spoil(true, err), drive = spoil(false, err);
-    lob.forEach((v, i) => assert.ok(Math.abs(v - drive[i]) < 1e-6, JSON.stringify({ err, lob, drive })));
-    assert.ok(lob[0] * err < 0, 'up when early, down when late');
+    const [early2, early, good, late, late2] = [-2, -1, 0, 1, 2].map((w) => shot(true, w));
+    assert.ok(early.y > CT.COURT.HL && early2.y > early.y + 2, `${id} early: ${early.y}, ${early2.y}`);
+    assert.ok(good.y < CT.COURT.HL - 1, `${id} clean: ${good.y}`);
+    assert.ok(late.y < good.y - 1 && late2.y < late.y - 3 && late2.y > 1, `${id} late: ${late.y}, ${late2.y}`);
+    for (const w of [-1, 1]) {
+      const lob = shot(true, w), drive = shot(false, w);
+      assert.ok(Math.abs(lob.y - drive.y) < 1.5, `${id} ${w}: lob ${lob.y}, drive ${drive.y}`);
+      assert.ok(Math.abs(Math.abs(lob.x) - Math.abs(drive.x)) < 0.3 && lob.x * drive.x > 0, `${id} ${w}: drifts ${lob.x}, drive ${drive.x}`);
+    }
   }
 });
 

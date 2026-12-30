@@ -41,6 +41,7 @@
   const SWING_RISE = 6.6;       // m/s: how fast a racket is rising as it meets the ball (measured: jssm.org, 16, 505)
   const MISS_DRIFT = 0.5;       // share of a serve's or a lob's sideways drift
   const MISS_PACE = 0.2;        // share of their loss of pace
+  const LOB_PACE = 0.05;        // a lob instead: this much faster (early) or slower (late) at one window off
   const OUTER = 2.5;            // a swipe more than this many windows off whiffs
   // Mistiming is judged by how far the ball is from where it should be met,
   // not by the time: the same 50 ms off is a short way from a slow ball and
@@ -128,7 +129,7 @@
   const LOB_LEAD = 0.18;
   const LOB_EASE = 1.5;
   const LOB_ANGLE = 35 * Math.PI / 180;    // how steeply a lob leaves the racket: a topspin lob just over a net player
-  const FEED_ANGLE = 50 * Math.PI / 180;   // and the ball machine's, which hangs up there to be smashed
+  const FEED_ANGLE = 52 * Math.PI / 180;   // and the ball machine's, which hangs up there to be smashed
   const OVERHIT = 0.3;          // input.over from which the shot callout says Overhit
   const EASY = 0.6;             // share of the CPU's mistiming that an easy ball takes away
   // A smart CPU only follows a ball in when it had this much more time (s) to set up for it.
@@ -477,7 +478,7 @@
       // (drill.far: out wide, past the player's reach, to run for)
       const landX = g.drill.far ? side * 3.3 : clamp(P.x + side * 0.9, -3, 3);
       input = feed === 'volley' ? { aim: 0, landX, pace: 0.2, spinDir: 1, curve: 0, depth: 0.45, clear: 0.6 }
-        : feed === 'smash' ? { aim: 0, landX: P.x, pace: 0, spinDir: 1, curve: 0, depth: 0.32, lob: true, steep: true }
+        : feed === 'smash' ? { aim: 0, landX: P.x, pace: 0, spinDir: 1, curve: 0, depth: 0.32, lob: true, steep: true, seen: 0 }
         // a high, slow, deep looper that kicks up to shoulder height: one
         // to jump into (the tutorial feeds it to the player's jumping wing)
         : feed === 'jump' ? { aim: 0, landX, pace: 0.1, spinDir: 1, curve: 0, depth: 0.9, clear: 3 }
@@ -486,7 +487,7 @@
       input = { aim: 0, landX: clamp(P.x + side * rand(0.4, 2.2), -3.4, 3.4), pace: rand(0.15, 0.55), spinDir: Math.random() < 0.7 ? 1 : -1,
         curve: rand(-0.2, 0.2), depth: rand(0.4, 0.5), clear: rand(0.4, 0.8) };
     } else if (feed === 'smash') {
-      input = { aim: 0, landX: clamp(P.x + rand(-1.6, 1.6), -3, 3), pace: 0, spinDir: 1, curve: 0, depth: rand(0.26, 0.42), lob: true, steep: true };
+      input = { aim: 0, landX: clamp(P.x + rand(-1.6, 1.6), -3, 3), pace: 0, spinDir: 1, curve: 0, depth: rand(0.26, 0.42), lob: true, steep: true, seen: 0 };
     } else if (feed === 'jump') {
       input = { aim: 0, landX: clamp(P.x + side * rand(0.4, 2.6), -3.6, 3.6), pace: rand(0, 0.25), spinDir: 1,
         curve: rand(-0.2, 0.2), depth: rand(0.82, 0.95), clear: rand(2.6, 3.8) };
@@ -816,9 +817,12 @@
       // height, pace and spin need nothing here: a low or a fast flat ball
       // has little room between the net and the baseline, and topspin more.
       // A lob is spoiled the same way as any other shot (Rahul, 2026-12-30:
-      // "the same pace and angle penalties like normal shots").
+      // "the same pace and angle penalties like normal shots"), but it leaves
+      // too near the angle that carries furthest for the tilt to send it
+      // long. So an early one comes off faster and a late one slower
+      // (LOB_PACE), which puts it as far off as a full-pace drive.
       if (kind !== 'overhead') {
-        const v = sol.vel, flat = Math.hypot(v.x, v.y), spd1 = Math.hypot(flat, v.z) * (1 - (1 - powerF) * MISS_PACE);
+        const v = sol.vel, flat = Math.hypot(v.x, v.y), spd1 = Math.hypot(flat, v.z) * (1 - (isLob ? LOB_PACE * e * Math.abs(e) : (1 - powerF) * MISS_PACE));
         const pass = clamp(1 - b.vel.z / SWING_RISE, 0.3, 2), share = dropped ? DROP_TILT : /volley/i.test(kind) ? lerp(VOLLEY_TILT, LOW_TILT, low) : input.float ? 1 : kind === 'jump' ? JUMP_TILT * p.ch.missTilt : p.ch.missTilt;
         const up = Math.atan2(v.z, flat) - e * Math.abs(e) * MISS_TILT * pass * share, turn = Math.atan2(v.x, v.y) + drift * MISS_DRIFT;
         const vel = { x: Math.sin(turn) * Math.cos(up) * spd1, y: Math.cos(turn) * Math.cos(up) * spd1, z: Math.sin(up) * spd1 };

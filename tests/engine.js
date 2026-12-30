@@ -104,8 +104,10 @@ function makeBot(CT, g, side, skill, rnd, style) {
     if (plan.hitT !== g.lastHitT) { plan = null; return; }
     const crossed = p.cross && p.cross.t >= g.lastHitT;
     // (an early swipe whose moment fell between two frames goes as soon as it can)
-    const fire = plan.e < 0 ? crossed || (info && info.t / g.timeScale <= -plan.e)
-      : crossed && (g.time - p.cross.t) / g.timeScale >= plan.e;
+    // (a lob is judged `lead` seconds before the finger lifts, so it lifts that much later)
+    const at = plan.e + (plan.input.lead || 0);
+    const fire = at < 0 ? crossed || (info && info.t / g.timeScale <= -at)
+      : crossed && (g.time - p.cross.t) / g.timeScale >= at;
     if (fire) { CT.requestSwipe(g, side, plan.input); lastHit = g.lastHitT; plan = null; }
   };
 }

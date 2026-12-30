@@ -10,7 +10,7 @@
       "notes": [
         "A lob over a player at the net gets no extra timing leeway: it's timed like any other shot.",
         "Lobs fly lower and faster.",
-        "A mistimed lob goes wrong by the same amount as a mistimed drive."
+        "Swipe a lob early and it flies long; late and it drops short, easy to smash."
       ]
     },
     {
