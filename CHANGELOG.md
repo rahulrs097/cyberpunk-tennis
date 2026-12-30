@@ -26,6 +26,8 @@ makes a GitHub release from the same notes.
 ## 1.18.2 - 2026-12-30
 
 - A lob over a player at the net gets no extra timing leeway: it's timed like any other shot.
+- Lobs fly lower and faster.
+- A mistimed lob goes wrong by the same amount as a mistimed drive.
 
 ## 1.18.1 - 2026-12-29
 

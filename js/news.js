@@ -8,7 +8,9 @@
       "v": "1.18.2",
       "date": "2026-12-30",
       "notes": [
-        "A lob over a player at the net gets no extra timing leeway: it's timed like any other shot."
+        "A lob over a player at the net gets no extra timing leeway: it's timed like any other shot.",
+        "Lobs fly lower and faster.",
+        "A mistimed lob goes wrong by the same amount as a mistimed drive."
       ]
     },
     {

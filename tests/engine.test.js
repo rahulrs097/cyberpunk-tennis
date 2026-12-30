@@ -655,6 +655,26 @@ test('a slow upward swipe lobs high and deep, and lands in', () => {
   const peak = shot.pos.z + (shot.vel.z * shot.vel.z) / (2 * 9.81);
   assert.ok(peak > 4.5, `lob peaks at ${peak}`);
   assert.ok(CT.inSingles(fl.land.x, fl.land.y) && fl.land.y > CT.COURT.SL, 'deep and in');
+  const rise = Math.atan2(shot.vel.z, Math.hypot(shot.vel.x, shot.vel.y)) * 180 / Math.PI;
+  assert.ok(Math.abs(rise - 35) < 0.5, `it leaves at ${rise} degrees`);
+});
+
+test('a mistimed lob is tilted, slowed and turned exactly as much as a mistimed drive', () => {
+  const CT = loadEngine();
+  const { g, p } = atContact(CT, 'philosopher', 0, -11.6, 1.0);
+  const spoil = (lob, err) => {
+    const at = (e) => {
+      const { vel: v } = CT._computeShot(g, p, { aim: 0, landX: 0, pace: 0.5, spinDir: 1, curve: 0, depth: 1, lob }, e);
+      return { up: Math.atan2(v.z, Math.hypot(v.x, v.y)), turn: Math.atan2(v.x, v.y), spd: Math.hypot(v.x, v.y, v.z) };
+    };
+    const good = at(0), bad = at(err);
+    return [bad.up - good.up, bad.turn - good.turn, bad.spd / good.spd];
+  };
+  for (const err of [-0.12, -0.05, 0.05, 0.12]) {
+    const lob = spoil(true, err), drive = spoil(false, err);
+    lob.forEach((v, i) => assert.ok(Math.abs(v - drive[i]) < 1e-6, JSON.stringify({ err, lob, drive })));
+    assert.ok(lob[0] * err < 0, 'up when early, down when late');
+  }
 });
 
 // Swipe a lob `late` seconds after the ball reaches the contact plane.
