@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.19.0 - 2026-12-30
+
+- The ball goes the way you swipe, from wherever you hit it: straight up goes straight, and a swipe angled too wide goes wide.
+
 ## 1.18.1 - 2026-12-29
 
 - Aces are back: players no longer lunge at a serve.

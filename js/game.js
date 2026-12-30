@@ -118,7 +118,15 @@
   // aggressive).
   const ATTACK_GUARD = 0.1;
   const ACCEL = 8;              // m/s² from a standstill to top speed
-  const AIM_FULL = 0.6;         // a swipe this many radians off straight aims at the sideline
+  // A swipe is the shot's direction from the hitter (Rahul's rule 6, and
+  // 2026-12-30: "I want right swipe to mean right direction"): straight goes
+  // straight down the court, parallel to the sidelines, from wherever it's
+  // hit, and a swipe angled right goes right. The court is long and narrow,
+  // so the shot turns AIM_GAIN as far as the swipe: then from the middle of
+  // the baseline a swipe AIM_FULL off straight still reaches the sideline,
+  // as it always has, and from out wide the same swipe goes wide.
+  const AIM_FULL = 0.6;
+  const AIM_GAIN = Math.atan((4.115 - 0.45) / (2 * 11.885 - 2)) / AIM_FULL;
   const NET_ZONE = 7.5;
   const NO_NET = { noNet: true };
   // A lob is a slow swipe: its timing is judged up to LOB_LEAD seconds before
@@ -779,12 +787,15 @@
         const room = CARRY * toNet - (COURT.NET_C + minClear - pos.z);
         if (!isLob && toNet > 2.5 && room > 0.5) speed = Math.max(speed, CARRY_SPARE * toNet * Math.sqrt(CT.PHYS.G / (2 * room)));
       }
-      // The swipe angle picks a spot between the sidelines (straight = the
-      // middle), so a well-timed angled shot stays in wherever it's hit from.
+      // Aimed at a spot (the CPU, drills, a first-person smash), it's kept
+      // between the lines. A swipe goes its own way from the hitter (AIM_GAIN).
       const edge = COURT.SW - 0.45;
-      const landX = Number.isFinite(input.landX) ? clamp(input.landX, -edge, edge)
-        : fwd * edge * clamp(input.aim / AIM_FULL, -1, 1);
       const along = target - fwd * pos.y;
+      const landX = Number.isFinite(input.landX) ? clamp(input.landX, -edge, edge)
+        // (and nothing pulls it back in: swiped too wide, it flies wide.
+        // Rahul, 2026-12-30: "If a swipe is angled too wide, fly it to that
+        // direction.")
+        : pos.x + fwd * Math.tan(input.aim * AIM_GAIN) * along;
       // Solve the well-timed shot first: re-aim for sidespin curl, and when
       // clearing the net would carry it past the baseline, take pace off.
       // (The CPU tries the same shot at several timings in one frame: the
@@ -2429,6 +2440,7 @@
   // (0..air is in the air, then landing and recovering until air +
   // recover), or -1 when not jumping.
   CT.AIM_FULL = AIM_FULL;
+  CT.AIM_GAIN = AIM_GAIN;
   CT.predictCross = predictCross;
   CT.JUMP = { air: JUMP_AIR, recover: JUMP_RECOVER };
   CT.jumpPhase = (g, p) => (jumping(g, p) ? g.time - p.jumpAt : -1);

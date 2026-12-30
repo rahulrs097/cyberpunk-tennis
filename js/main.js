@@ -174,7 +174,7 @@
     $('news').hidden = false;
     $('news').scrollTop = 0;
   }
-  const TIPS = ['Swipe down to slice', 'A short swipe is a drop shot', 'Swipe towards a corner to aim there', 'A slow, long swipe up is a lob',
+  const TIPS = ['Swipe down to slice', 'A short swipe is a drop shot', 'The ball goes the way you swipe: straight up goes straight', 'A slow, long swipe up is a lob',
     'Flick fast for pace. Too hard and it flies long', 'Tap the court to run there yourself', 'At the net, swipe before the ball bounces',
     'The bar under your name is stamina: running and power shots drain it'];
   let tipNo = 0;
@@ -1273,19 +1273,17 @@
     // the net to the far baseline
     const go = GHOST_GO[ghostKind] || GHOST_GO.up;
     const tx = go[0] * C.SW, ty = p.fwd * go[1] * C.HL;
-    const A = CT.project(renderer, p.x, p.y, 0), B = CT.project(renderer, tx, ty, 0);
-    // (aimed from where the ball will be met, as the swipe is: from the
-    // player's feet, a forehand's finger pointed straight went to the sideline)
-    const c = ghostMeet(), M = c ? CT.project(renderer, c.x, c.y, 0) : A;
+    const A = CT.project(renderer, p.x, p.y, 0);
+    // The finger swipes at the angle that sends the ball there: a swipe is
+    // the shot's direction from where the ball is met (AIM_GAIN in game.js),
+    // not a line drawn on screen to the target.
+    const c = ghostMeet() || p;
     let dx, dy;
     if (ghostKind === 'serve') { dx = 0; dy = -1; }
-    else if (M.behind || B.behind) {
-      // (first person: the player's feet are below the screen, and the game
-      // reads a swipe's angle there: straight up is the middle, AIM_FULL off
-      // it the sideline, as computeShot takes it)
-      const a = CT.AIM_FULL * CT.clamp(p.fwd * tx / (C.SW - 0.45), -1, 1);
+    else {
+      const a = CT.clamp(Math.atan2(p.fwd * (tx - c.x), Math.max(3, p.fwd * (ty - c.y))) / CT.AIM_GAIN, -1.2, 1.2);
       dx = Math.sin(a); dy = -Math.cos(a);
-    } else { dx = B.x - M.x; dy = B.y - M.y; }
+    }
     const n = Math.hypot(dx, dy) || 1;
     dx /= n; dy /= n;
     if (ghostKind === 'down') { dx = -dx; dy = -dy; }
@@ -1770,36 +1768,17 @@
     if (isGuest()) send({ t: 'in', k: 'move', x: w.x, y: w.y });
   }
 
-  // Where on the far court a swipe points: follow the swipe's direction on
-  // screen from the ball's shadow until it reaches the back of the court, so
-  // a flick towards a corner on screen goes to that corner whatever the
-  // camera's angle. Undefined (fall back to the plain angle) if it can't tell.
-  function pointAt(aim) {
-    const b = game.ball, fwd = game.players[me].fwd;
-    if (!b.active) return undefined;
-    const P = CT.project(renderer, b.pos.x, b.pos.y, 0);
-    if (P.behind) return undefined;
-    const g0 = CT.unproject(renderer, P.x, P.y);
-    const g1 = CT.unproject(renderer, P.x + 40 * Math.sin(aim), P.y - 40 * Math.cos(aim));
-    if (!g0 || !g1 || fwd * (g1.y - g0.y) < 0.05) return undefined;
-    const t = (fwd * (CT.COURT.HL - 2) - g0.y) / (g1.y - g0.y);
-    const x = g0.x + (g1.x - g0.x) * t;
-    return Number.isFinite(x) ? x : undefined;
-  }
-
   // A swipe becomes a shot (CT.Input.swipeToInput). `dim` is the screen's
   // short side in the same units as `pts`.
+  // The swipe's angle is the shot's direction from the hitter, whatever the
+  // camera (computeShot turns it into a spot), so nothing here picks a spot:
+  // straight up goes straight down the court from wherever you are. Only a
+  // smash in first person is aimed from the way you're looking, since the
+  // view may be turned towards the ball: straight goes where the middle of
+  // the screen faces.
   function handleSwipe(pts, dim) {
-    const at = (a) => pointAt(a);
-    // In first person the ball's shadow is under or behind you when you
-    // smash, and the far court is a thin strip under a sky full of ball, so
-    // a smash is aimed from the way you're looking instead: straight goes
-    // where the middle of the screen faces, whichever way it was swiped.
-    const smashAt = (a) => {
-      const x = at(a);
-      return x !== undefined || renderer.view !== 'first' ? x : CT.viewAim(renderer.cam, game.players[me].fwd, a);
-    };
-    const input = CT.Input.swipeToInput(pts, dim, at, smashAt);
+    const smashAt = (a) => (renderer.view === 'first' ? CT.viewAim(renderer.cam, game.players[me].fwd, a) : undefined);
+    const input = CT.Input.swipeToInput(pts, dim, undefined, smashAt);
     if (SWIPE_READOUT) showSwipeReadout(pts, dim, input);
     playShot(input);
   }
