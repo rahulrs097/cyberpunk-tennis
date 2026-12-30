@@ -25,7 +25,7 @@ makes a GitHub release from the same notes.
 
 ## 1.18.2 - 2026-12-29
 
-- Lobbed at the net, players turn and run back, so a lob is no longer a near-sure winner.
+- Lobbed at the net, players turn and sprint back at full speed, so a lob is no longer a near-sure winner.
 - Players chasing a lob turn their whole body and sprint back, then turn side-on to smash it.
 - A lob over a player at the net gets no extra timing leeway: it's timed like any other shot.
 

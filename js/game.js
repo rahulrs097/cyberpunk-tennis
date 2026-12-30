@@ -192,11 +192,13 @@
   }
   // running back towards your own baseline is slower than running forwards
   const backF = (uy, fwd) => 1 - 0.35 * Math.max(0, -uy * fwd);
-  // except chasing down a lob that's going over them: they turn and run,
-  // so only LOB_TURN of that slowdown is left. (Backpedalling the whole
-  // way, a player at the net could almost never get back to a lob, and
-  // lobbing them won ~80% of points against Pro, twice what a pass did.)
-  const LOB_TURN = 0.5;
+  // except chasing down a lob that's going over them: they turn their back
+  // to the net and sprint, so only LOB_TURN of that slowdown is left. (Backpedalling
+  // the whole way, a player at the net almost never got back to a lob:
+  // against Pro, lobbing a net player won 91% of points and passing them
+  // 49%. Sprinting, it's 42% to 45%, and at Club 60% to 59%: a lob is as
+  // good a reply as a pass, no better. Half the slowdown left it 68% to 34%.)
+  const LOB_TURN = 0;
   const backFor = (g, side, uy, fwd) => 1 - 0.35 * (g.ball.lob && g.ball.lastHitter !== side ? LOB_TURN : 1) * Math.max(0, -uy * fwd);
   const fwdOf = (side) => (side === 0 ? 1 : -1);
   const rand = (a, b) => a + Math.random() * (b - a);   // CPU shot selection only
