@@ -104,10 +104,6 @@ const LG_STEP = [0.42, 0.2];       // the stride across, past where he stands as
 const LG_LOW = [0.11, 0.11];       // how much lower
 const LG_SHIFT = [0.2, 0.12];      // how far the hips go out over the front leg
 const LG_LEAN = 0.3, LG_HIPS = 1.05;   // the trunk leans over it, the hips turn
-// Chasing a lob back (Motion.step): side-on (radians) when the smash is
-// LOB_SIDE_AT s off, back to the net before that (radians), once their run
-// takes them LOB_BACK_FROM m back; and which way the racket shoulder goes
-const LOB_SIDE_ON = 1.35, LOB_TURN_BACK = 2.75, LOB_SIDE_AT = 0.85, LOB_BACK_FROM = 0.6, LOB_SIDE_SIGN = -1;
 const LG_ON = [0.06, 0.66];        // the back foot comes through between these shares of the step on,
 const LG_ON_X = 0.36;              // to here, outside him, to push off home from
 const LG_REACH = [0.55, 0.42];     // (the Octopus: how far its tentacles stride out, and trail)
@@ -174,7 +170,7 @@ class Motion {
     this.wing = null; this.over = false; this.vol = false; this.locked = false;
     this.wasSwing = false;
     this.stk = null;   // the stroke being played: { kind, s, tab, phase: 'pre' | 'swing' | 'post', tau, k, hit }
-    this.P = mkStroke(); this.P0 = mkStroke(); this.PL = mkStroke();
+    this.P = mkStroke(); this.P0 = mkStroke();
     this.koC = new THREE.Vector3(); this.koD = new THREE.Vector3();
     this.koTop = 1.55; this.koHalf = 0.38;   // (where the body hides it: up to the shoulders, or a tall mantle's top; and its half width)
     this.cur = mkPose(); this.rdy = mkPose(); this.from = mkPose(); this.o = mkPose(); this.xf = 0;
@@ -187,7 +183,7 @@ class Motion {
     this.ex = new THREE.Vector3(); this.exS = new THREE.Vector3(); this.shiftC = new THREE.Vector3();
     this.spot = { x: 0, y: 0 };
     this.lf = { id: null, from: new THREE.Vector3(), back: new THREE.Vector3(), through: false, to: new THREE.Vector3() };
-    this.hipYaw = 0; this.torsoYaw = 0; this.headYaw = 0; this.runTurn = 0; this.lobT = 0; this.lobDir = 0;
+    this.hipYaw = 0; this.torsoYaw = 0; this.headYaw = 0; this.runTurn = 0;
     this.out = {
       feet: [{ x: 0, z: 0, lift: 0, yaw: 0 }, { x: 0, z: 0, lift: 0, yaw: 0 }],
       hand: new THREE.Vector3(), q: new THREE.Quaternion(), shaft: new THREE.Vector3(), off: new THREE.Vector3(), shift: new THREE.Vector3(), grip: 0,
@@ -451,8 +447,6 @@ class Motion {
   step(pose, root, info, armLen) {
     const { g, p } = info;
     this.armR = armLen || 0.575;
-    // (chasing a lob, the whole player is turned round: see lobT below)
-    root.rotation.y += this.lobT;
     const out = this.out, b = g.ball, scale = root.scale.x, yaw = root.rotation.y;
     let dt = this.lastT == null ? 0 : pose.t - this.lastT;
     this.lastT = pose.t;
@@ -486,13 +480,9 @@ class Motion {
     // ---- the ball coming: where and when it'll be met, which side ----
     const swinging = pose.swing >= 0;
     let tta = Infinity;
-    // (towards him and how soon as he stands square to the net, however
-    // he's turned to chase a lob)
-    const c0 = Math.cos(this.lobT), s0 = Math.sin(this.lobT);
-    const blz = bl.z * c0 - bl.x * s0, bvz = bv.z * c0 - bv.x * s0;
-    let incoming = haveBall && g.phase === 'rally' && b.inFlight && b.lastHitter !== p.side && bvz < -1;
+    let incoming = haveBall && g.phase === 'rally' && b.inFlight && b.lastHitter !== p.side && bv.z < -1;
     if (incoming) {
-      tta = (blz - CONTACT_Z) / -bvz;
+      tta = (bl.z - CONTACT_Z) / -bv.z;
       // a ball that has gone past him (a winner, a miss) isn't chased round
       // behind his back: the racket comes back to the ready position
       if (tta < -0.05) { incoming = false; tta = Infinity; }
@@ -513,7 +503,7 @@ class Motion {
     if (incoming && tta < 1.2) {
       const fwd = p.fwd || 1, at = this.tw;
       const to = spot || plan;
-      if (flown != null && to) this.pc.set(-fwd * (at.x - to.x) / scale, at.y / scale, fwd * (-at.z - to.y) / scale).applyAxisAngle(UPV, -this.lobT);
+      if (flown != null && to) this.pc.set(-fwd * (at.x - to.x) / scale, at.y / scale, fwd * (-at.z - to.y) / scale);
       else {
         if (flown != null) root.worldToLocal(this.pc.copy(at));
         else this.predict(this.pc, bl, bv, Math.max(0, tta), gl);
@@ -702,24 +692,6 @@ class Motion {
     const side = Math.abs(vl.x) > 1.4 && spdN > 0.55 && !(stk && wS > 0.3);
     const want = side ? Math.sign(vl.x) * 0.9 * clamp01((Math.abs(vl.x) - 1.4) / 1.5) : 0;
     this.runTurn += (want - this.runTurn) * (1 - Math.exp(-dt * 8));
-    // Chasing down a lob that's going over them (the game's ball.lob): they
-    // turn their back to the net and sprint, then turn side-on (the racket
-    // shoulder back) for the last steps before a smash, or all the way round
-    // again in time to play one they let bounce.
-    const lobbed = incoming && b.lob && g.phase === 'rally';
-    const goingBack = p.ty != null && (p.ty - p.y) * (p.fwd || 1) < -LOB_BACK_FROM;
-    let lw = 0;
-    if (lobbed && (goingBack || Math.abs(this.lobT) > 0.05)) {
-      const smash = plan ? plan.z >= p.ch.overheadZ - 0.15 : !this.bounced;
-      // (to smash it, turned the way the smash itself coils, so that the
-      // smash takes over from the turn without swinging round)
-      if (!this.lobDir) this.lobDir = smash ? (strokeAt(this.tabs.oh, -0.6, this.PL).sy < 0 ? -1 : 1) : (bl.x < 0 ? 1 : -1) * LOB_SIDE_SIGN;
-      // (for the last steps before a smash, side-on, done turning by the time
-      // the smash starts getting ready; that hands over to its own coil)
-      const k = smash ? smooth(clamp01((tta - LOB_SIDE_AT) / 0.3)) : 1;
-      lw = this.lobDir * lerp(LOB_SIDE_ON * (1 - wS), LOB_TURN_BACK, k) * (smash ? 1 : smooth(clamp01((tta - 0.3) / 0.4)));
-    } else if (Math.abs(this.lobT) < 0.05) this.lobDir = 0;
-    this.lobT += (lw - this.lobT) * (dt > 0 ? 1 - Math.exp(-dt * 7) : 1);
     // the ready position (also running)
     const rdy = this.rdy;
     readyAt(spdE, pose.t, pose.stride != null ? pose.stride : pose.t * 9, A0);

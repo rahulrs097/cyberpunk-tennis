@@ -192,14 +192,6 @@
   }
   // running back towards your own baseline is slower than running forwards
   const backF = (uy, fwd) => 1 - 0.35 * Math.max(0, -uy * fwd);
-  // except chasing down a lob that's going over them: they turn their back
-  // to the net and sprint, so only LOB_TURN of that slowdown is left. (Backpedalling
-  // the whole way, a player at the net almost never got back to a lob:
-  // against Pro, lobbing a net player won 91% of points and passing them
-  // 49%. Sprinting, it's 42% to 45%, and at Club 60% to 59%: a lob is as
-  // good a reply as a pass, no better. Half the slowdown left it 68% to 34%.)
-  const LOB_TURN = 0;
-  const backFor = (g, side, uy, fwd) => 1 - 0.35 * (g.ball.lob && g.ball.lastHitter !== side ? LOB_TURN : 1) * Math.max(0, -uy * fwd);
   const fwdOf = (side) => (side === 0 ? 1 : -1);
   const rand = (a, b) => a + Math.random() * (b - a);   // CPU shot selection only
 
@@ -871,7 +863,6 @@
     b.active = true; b.inFlight = true; b.bounces = 0; b.netted = false;
     b.lastHitter = p.side;
     b.isServe = shot.kind === 'serve';
-    b.lob = !!shot.lob;   // (see backFor)
     g.held = null;
     // once in at the net and volleying, automove covers the passing angle
     // rather than going back to the spot they tapped on the way in
@@ -1339,7 +1330,7 @@
         let py = b.pos.y - fwd * CONTACT_AHEAD;
         if (fwd * py > -0.8 || fwd * py < -16.5) continue;
         const dist = Math.hypot(px - c.x, py - c.y);
-        const slack = t - ((c.reactUntil - g.time) + runTime(dist, speed * backFor(g, c.side, (py - c.y) / Math.max(dist, 1e-6), fwd)) + 0.12);
+        const slack = t - ((c.reactUntil - g.time) + runTime(dist, speed * backF((py - c.y) / Math.max(dist, 1e-6), fwd)) + 0.12);
         let q = -Math.abs(z - 1.0) + (bounced ? 0.4 : 0);
         // at the net: volley it rather than backing up for the bounce
         if (c.atNet) q += bounced ? -1.5 : 0.8;
@@ -1429,7 +1420,7 @@
       const lat = Math.max(0, Math.abs(b.pos.x - o.x) - o.ch.reach - (g.ball.isServe ? 0 : LUNGE_MAX));
       const dep = Math.max(0, Math.abs(b.pos.y - o.y) - 2.8);
       const dist = Math.hypot(lat, dep);
-      const sp = speed * backFor(g, o.side, (b.pos.y - o.y) / Math.max(Math.hypot(b.pos.x - o.x, b.pos.y - o.y), 1e-6), fwd);
+      const sp = speed * backF((b.pos.y - o.y) / Math.max(Math.hypot(b.pos.x - o.x, b.pos.y - o.y), 1e-6), fwd);
       // (someone already running needn't speed up first: count them at top speed)
       const need = react + (o.v > 0.5 ? dist / sp : runTime(dist, sp));
       if (t + 0.06 >= need) return false;
@@ -2012,7 +2003,7 @@
         // turning sharply means slowing down first
         if (ux * p.dirX + uy * p.dirY < 0.3) p.v *= 0.3;
         p.dirX = ux; p.dirY = uy;
-        p.v = Math.min(sp * backFor(g, p.side, uy, p.fwd), p.v + ACCEL * dt);
+        p.v = Math.min(sp * backF(uy, p.fwd), p.v + ACCEL * dt);
         const step = Math.min(d, p.v * dt);
         p.x += ux * step; p.y += uy * step;
         p.moving = true;
@@ -2539,7 +2530,7 @@
     if (held > 0) left -= held;
     const dx = p.tx - p.x, dy = p.ty - p.y, d = Math.hypot(dx, dy);
     if (!(left > 0) || !(d > 0.02) || jumping(g, p)) return out;
-    const ux = dx / d, uy = dy / d, sp = Math.max(0.1, moveSpeed(p) * backFor(g, p.side, uy, p.fwd));
+    const ux = dx / d, uy = dy / d, sp = Math.max(0.1, moveSpeed(p) * backF(uy, p.fwd));
     let v0 = p.moving && held <= 0 ? Math.min(sp, p.v) : 0;
     if (ux * p.dirX + uy * p.dirY < 0.3) v0 *= 0.3;
     const up = Math.min(left, (sp - v0) / ACCEL), run = Math.min(d, v0 * up + ACCEL * up * up / 2 + sp * (left - up));

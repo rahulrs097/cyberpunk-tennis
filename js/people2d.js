@@ -386,11 +386,9 @@ class Person {
     this.t = pose.t; this.dt = dt > 0 && dt < 0.1 ? dt : 0;
     root.position.set(p.x || 0, 0, -(p.y || 0)); root.rotation.y = f > 0 ? Math.PI : 0;
     root.updateMatrixWorld();
-    // (turned round chasing a lob, the rig turns the root itself: its swing is seen that way round too)
-    const lobT = this.rig && this.rig.mo ? this.rig.mo.lobT || 0 : 0;
     // how hard he's being thrown about (in model space, m/s2), for all that swings
     if (this.dt) {
-      va.subVectors(root.position, this.was).divideScalar(this.dt * root.scale.x).applyAxisAngle(UP, -root.rotation.y - lobT);
+      va.subVectors(root.position, this.was).divideScalar(this.dt * root.scale.x).applyAxisAngle(UP, -root.rotation.y);
       this.acc.subVectors(va, this.vel).divideScalar(this.dt);
       if (this.acc.lengthSq() > 450 * 450) this.acc.set(0, 0, 0);   // (put somewhere else)
       this.vel.copy(va);
