@@ -103,11 +103,11 @@ const JUMP_CROSS = 0.17, JUMP_AIM = 0.65;   // up to this share more for a shot 
 const LG_STEP = [0.42, 0.2];       // the stride across, past where he stands as he meets it (+ [1] * q)
 const LG_LOW = [0.11, 0.11];       // how much lower
 const LG_SHIFT = [0.2, 0.12];      // how far the hips go out over the front leg
-const LG_LEAN = 0.3, LG_HIPS = 1.05;
-// Chasing a lob back (Motion.step): side-on to smash, or back to the net to
-// sprint (radians), once their run takes them this far back (m); and which
-// way round is the racket shoulder going back
-const LOB_SIDE_ON = 1.35, LOB_TURN_BACK = 2.75, LOB_BACK_FROM = 0.6, LOB_SIDE_SIGN = -1;   // the trunk leans over it, the hips turn
+const LG_LEAN = 0.3, LG_HIPS = 1.05;   // the trunk leans over it, the hips turn
+// Chasing a lob back (Motion.step): side-on (radians) when the smash is
+// LOB_SIDE_AT s off, back to the net before that (radians), once their run
+// takes them LOB_BACK_FROM m back; and which way the racket shoulder goes
+const LOB_SIDE_ON = 1.35, LOB_TURN_BACK = 2.75, LOB_SIDE_AT = 0.55, LOB_BACK_FROM = 0.6, LOB_SIDE_SIGN = -1;
 const LG_ON = [0.06, 0.66];        // the back foot comes through between these shares of the step on,
 const LG_ON_X = 0.36;              // to here, outside him, to push off home from
 const LG_REACH = [0.55, 0.42];     // (the Octopus: how far its tentacles stride out, and trail)
@@ -696,10 +696,10 @@ class Motion {
     const side = Math.abs(vl.x) > 1.4 && spdN > 0.55 && !(stk && wS > 0.3);
     const want = side ? Math.sign(vl.x) * 0.9 * clamp01((Math.abs(vl.x) - 1.4) / 1.5) : 0;
     this.runTurn += (want - this.runTurn) * (1 - Math.exp(-dt * 8));
-    // Chasing down a lob that's going over them (the game's ball.lob): to
-    // smash it, they turn side-on (the racket shoulder back) and go back
-    // that way; one they'll let bounce, they turn their back to the net and
-    // sprint, then turn round again in time to play it.
+    // Chasing down a lob that's going over them (the game's ball.lob): they
+    // turn their back to the net and sprint, then turn side-on (the racket
+    // shoulder back) for the last steps before a smash, or all the way round
+    // again in time to play one they let bounce.
     const lobbed = incoming && b.lob && g.phase === 'rally';
     const goingBack = p.ty != null && (p.ty - p.y) * (p.fwd || 1) < -LOB_BACK_FROM;
     let lw = 0;
@@ -707,7 +707,9 @@ class Motion {
       const smash = plan ? plan.z >= p.ch.overheadZ - 0.15 : !this.bounced;
       if (!this.lobDir) this.lobDir = smash ? (plan && plan.wing === 'bh' ? -1 : 1) * LOB_SIDE_SIGN : (bl.x < 0 ? 1 : -1) * LOB_SIDE_SIGN;
       // (side-on hands over to the smash's own coil as that begins)
-      lw = this.lobDir * (smash ? LOB_SIDE_ON * (1 - wS) : LOB_TURN_BACK) * smooth(clamp01((tta - (smash ? 0.15 : 0.3)) / 0.4));
+      // (to smash it: the sprint back turns side-on for the last steps)
+      const k = smash ? smooth(clamp01((tta - LOB_SIDE_AT) / 0.3)) : 1;
+      lw = this.lobDir * lerp(LOB_SIDE_ON * (1 - wS), LOB_TURN_BACK, k) * (smash ? 1 : smooth(clamp01((tta - 0.3) / 0.4)));
     } else if (Math.abs(this.lobT) < 0.05) this.lobDir = 0;
     this.lobT += (lw - this.lobT) * (dt > 0 ? 1 - Math.exp(-dt * 7) : 1);
     const lobT = this.lobT, lc = Math.cos(lobT), ls = Math.sin(lobT);
