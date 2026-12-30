@@ -121,12 +121,12 @@
   // A swipe is the shot's direction from the hitter (Rahul's rule 6, and
   // 2026-12-30: "I want right swipe to mean right direction"): straight goes
   // straight down the court, parallel to the sidelines, from wherever it's
-  // hit, and a swipe angled 20° right goes 20° right (AIM_GAIN 1: near the
-  // player the chase view shows the court about as it is, so the shot looks
-  // the way it was swiped). Rahul found a gentler turn (0.28) capped his
-  // angles. The court is narrow: from the middle of the baseline the
+  // hit, and a swipe angled right goes right, a little further round than
+  // the swipe (AIM_GAIN: Rahul, 2026-12-30, "Scale the angle 1.15"; near the
+  // player the chase view shows the court about as it is). Rahul found a
+  // gentler turn (0.28) capped his angles: never scale it down. The court is narrow: from the middle of the baseline the
   // sideline is only about 10° off straight.
-  const AIM_GAIN = 1;
+  const AIM_GAIN = 1.15;
   const AIM_MAX = 1.3;   // rad: a swipe flatter than this still goes this way (75°)
   const NET_ZONE = 7.5;
   const NO_NET = { noNet: true };
