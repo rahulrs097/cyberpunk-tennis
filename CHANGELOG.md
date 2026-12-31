@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.18.3 - 2026-12-30
+
+- The CPU Philosopher no longer plays drop shots from the baseline: he steps into the court for them.
+
 ## 1.18.2 - 2026-12-29
 
 - The ball no longer passes through parked cars: a car stops it dead. It bounces off the low wall round the roof.
