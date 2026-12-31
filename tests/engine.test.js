@@ -680,6 +680,31 @@ test('a slow upward swipe lobs high and deep, and lands in', () => {
   const peak = shot.pos.z + (shot.vel.z * shot.vel.z) / (2 * 9.81);
   assert.ok(peak > 4.5, `lob peaks at ${peak}`);
   assert.ok(CT.inSingles(fl.land.x, fl.land.y) && fl.land.y > CT.COURT.SL, 'deep and in');
+  const rise = Math.atan2(shot.vel.z, Math.hypot(shot.vel.x, shot.vel.y)) * 180 / Math.PI;
+  assert.ok(Math.abs(rise - 35) < 0.5, `it leaves at ${rise} degrees`);
+});
+
+test('an early lob flies long and a late one drops short, about as far off as a full-pace drive', () => {
+  for (const id of ['octopus', 'philosopher']) {
+    const CT = loadEngine();
+    const { g, p } = atContact(CT, id, 0, -11.6, 1.0);
+    const shot = (lob, w) => {
+      const input = { aim: 0, landX: 0, pace: lob ? 0.5 : 1, spinDir: 1, curve: 0, depth: 1, lob };
+      let lo = -1, hi = 1, s;   // the swipe time that is `w` windows off
+      for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; s = CT._computeShot(g, p, input, m); if (s.e < w) lo = m; else hi = m; }
+      const { x, y } = CT.flight(s.pos, s.vel, s.spin, s.side).land;
+      return { x, y };
+    };
+    const [early2, early, good, late, late2] = [-2, -1, 0, 1, 2].map((w) => shot(true, w));
+    assert.ok(early.y > CT.COURT.HL && early2.y > early.y + 2, `${id} early: ${early.y}, ${early2.y}`);
+    assert.ok(good.y < CT.COURT.HL - 1, `${id} clean: ${good.y}`);
+    assert.ok(late.y < good.y - 1 && late2.y < late.y - 3 && late2.y > 1, `${id} late: ${late.y}, ${late2.y}`);
+    for (const w of [-1, 1]) {
+      const lob = shot(true, w), drive = shot(false, w);
+      assert.ok(Math.abs(lob.y - drive.y) < 1.5, `${id} ${w}: lob ${lob.y}, drive ${drive.y}`);
+      assert.ok(Math.abs(Math.abs(lob.x) - Math.abs(drive.x)) < 0.3 && lob.x * drive.x > 0, `${id} ${w}: drifts ${lob.x}, drive ${drive.x}`);
+    }
+  }
 });
 
 // Swipe a lob `late` seconds after the ball reaches the contact plane.
@@ -697,13 +722,13 @@ function lobLate(CT, input, late) {
   return hit;
 }
 
-test('a lob is timed from the middle of the slow swipe, so lifting the finger after contact is on time', () => {
-  const CT = loadEngine();
-  const lob = { aim: 0, pace: 0.2, spinDir: 1, curve: 0, depth: 1, lob: true };
-  const timed = lobLate(CT, { ...lob, lead: 0.15 }, 0.15);
+test('a lob is timed from when the finger lifts, like any other shot', () => {
+  const CT = loadEngine(), swipe = CT.Input.swipeToInput([{ x: 0, y: 140, t: 0 }, { x: 0, y: 0, t: 400 }], 400);
+  assert.equal(swipe.lob, true);
+  const timed = lobLate(CT, swipe, 0);
   assert.ok(timed && timed.spin === 'Lob' && timed.perfect, JSON.stringify(timed));
-  const noLead = lobLate(CT, lob, 0.15);
-  assert.ok(!noLead || !noLead.perfect, 'without the lead the same swipe is late');
+  const late = lobLate(CT, swipe, 0.15);
+  assert.ok(!late || !late.perfect, 'lifting well after the ball arrives is late');
 });
 
 // The ball machine's first feed, then a swipe `at` seconds after the ball
@@ -2185,9 +2210,11 @@ test('at the end of a point both players slow to a stop instead of heading home'
 });
 
 test('nobody lunges at a serve, so a serve past the returner is an ace', () => {
-  let aces = 0, serveLunges = 0;
-  for (let i = 0; i < 4; i++) {
-    const CT = loadEngine(200 + i);
+  // (about one every other set, so four sets can be unlucky: play on, up to
+  // 12, until there are two. With lunges at serves there were none in 12.)
+  let aces = 0, serveLunges = 0, sets = 0;
+  for (; sets < 4 || (aces < 2 && sets < 12); sets++) {
+    const CT = loadEngine(200 + sets);
     const ug = CT.updateGame;
     CT.updateGame = (g, dt) => {
       const was = g.players.map((p) => p.lungeFrom);
@@ -2198,7 +2225,7 @@ test('nobody lunges at a serve, so a serve past the returner is an ace', () => {
     aces += (r.stats.endings['Ace:0'] || 0) + (r.stats.endings['Ace:1'] || 0);
   }
   assert.equal(serveLunges, 0);
-  assert.ok(aces >= 2, `${aces} aces in 4 sets`);
+  assert.ok(aces >= 2, `${aces} aces in ${sets} sets`);
 });
 
 // ---------------- the rooftop: parked cars and the parapet ----------------

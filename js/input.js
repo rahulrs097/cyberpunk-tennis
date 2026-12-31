@@ -70,11 +70,9 @@
     const smash = { aim, landX: (smashAt || spot)(aim) };
     if (spinDir < 0) aim = -aim;
     const input = { aim, pace, over, spinDir, curve, depth, landX: spot(aim), lob, smash };
-    // A slow swipe is still going when the ball arrives: its timing counts
-    // from partway through, not from when the finger lifts.
-    // And it always goes deep, however long the swipe: a short lob is just a
-    // smash for them.
-    if (lob) { input.lead = dur / 2000; input.depth = 1; }
+    // (a lob always goes deep, however long the swipe: a short one is just a
+    // smash for them)
+    if (lob) input.depth = 1;
     return input;
   }
 
@@ -95,10 +93,9 @@
       curve: num(m.curve, -1, 1) || 0,
       lob: m.lob === true,
     };
-    const depth = num(m.depth, 0, 1), landX = num(m.landX, -20, 20), lead = num(m.lead, 0, 1), run = num(m.run, 0, 1);
+    const depth = num(m.depth, 0, 1), landX = num(m.landX, -20, 20), run = num(m.run, 0, 1);
     if (depth !== undefined) input.depth = depth;
     if (landX !== undefined) input.landX = landX;
-    if (lead !== undefined) input.lead = lead;
     if (run !== undefined) input.run = run;
     if (m.smash && typeof m.smash === 'object') {
       const sa = num(m.smash.aim, -Math.PI / 2, Math.PI / 2), sx = num(m.smash.landX, -20, 20);

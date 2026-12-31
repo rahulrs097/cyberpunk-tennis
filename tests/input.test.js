@@ -54,7 +54,6 @@ test('input: a slow long upward swipe is a lob that always goes deep; a bowed pa
   const lob = Input.swipeToInput(path(0, -140, 400), 400);
   assert.equal(lob.lob, true);
   assert.equal(lob.depth, 1);
-  assert.ok(Math.abs(lob.lead - 0.2) < 1e-9);
   assert.equal(Input.swipeToInput(path(0, 140, 400), 400).lob, false, 'downward is never a lob');
   assert.equal(Input.swipeToInput(path(0, -140, 150), 400).lob, false, 'too fast');
   assert.equal(Math.abs(Input.swipeToInput(path(0, -200, 150), 400).curve), 0);
@@ -75,9 +74,9 @@ test('input: a guest shot is checked: numbers are clamped and nonsense is droppe
   assert.equal(Input.cleanInput('swipe'), null);
   assert.equal(Input.cleanInput({ aim: 0, pace: 'fast' }), null);
   assert.equal(Input.cleanInput({ aim: NaN, pace: 1 }), null);
-  const c = Input.cleanInput({ aim: 9, pace: 50, over: -3, spinDir: -7, curve: 4, depth: 2, landX: 1e9, lob: 'yes', lead: 5, run: 9,
+  const c = Input.cleanInput({ aim: 9, pace: 50, over: -3, spinDir: -7, curve: 4, depth: 2, landX: 1e9, lob: 'yes', run: 9,
     smash: { aim: -9, landX: 'x' }, roll: true, clear: -5, err: 0 });
-  assert.deepEqual(JSON.parse(JSON.stringify(c)), { aim: Math.PI / 2, pace: 1, over: 0, spinDir: -1, curve: 1, lob: false, depth: 1, landX: 20, lead: 1, run: 1,
+  assert.deepEqual(JSON.parse(JSON.stringify(c)), { aim: Math.PI / 2, pace: 1, over: 0, spinDir: -1, curve: 1, lob: false, depth: 1, landX: 20, run: 1,
     smash: { aim: -Math.PI / 2 } });
   const ok = Input.swipeToInput(path(60, -200, 150), 400, () => 2.5);
   assert.deepEqual(JSON.parse(JSON.stringify(Input.cleanInput(ok))), JSON.parse(JSON.stringify(ok)), 'a real swipe passes unchanged');

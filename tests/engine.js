@@ -85,7 +85,7 @@ function makeBot(CT, g, side, skill, rnd, style) {
         input: { aim: 0, landX, pace: 0.55 + rnd() * 0.4, spinDir: rnd() < 0.85 ? 1 : -1, curve: 0, depth: 0.85 + rnd() * 0.15 },
       };
       // moonballer: every rally ball is a high, deep topspin lob
-      if (style === 'moonball') plan.input = { aim: 0, landX: landX * 0.7, pace: 0.5, spinDir: 1, curve: 0, depth: 1, lob: true, lead: 0.1 };
+      if (style === 'moonball') plan.input = { aim: 0, landX: landX * 0.7, pace: 0.5, spinDir: 1, curve: 0, depth: 1, lob: true };
       // pusher: every rally ball goes back slow and deep down the middle
       if (style === 'push') plan.input = { aim: 0, landX: 0, pace: 0.3, spinDir: 1, curve: 0, depth: 1 };
       // looper: every rally ball slow, high and deep with topspin, near the middle
