@@ -344,8 +344,10 @@
   const noteAim = (a, u) => { a.u += (clamp(u, -1, 1) - a.u) * (a.n ? 0.3 : 1); a.n++; };
   const newServeScout = () => ({ deuce: { n: 0, u: 0 }, ad: { n: 0, u: 0 } });
   function staminaF(p) { return p.stamina / 100; }
-  // Tired legs: top speed falls to 55% on empty.
-  function moveSpeed(p) { return p.ch.speed * p.speedF * (0.55 + 0.45 * staminaF(p)); }
+  // Tired legs: top speed falls to 78% on empty (55% until 1.18.2; Rahul,
+  // 2026-12-30, halved the power and speed lost to tiredness so a long set
+  // doesn't slow to a slog).
+  function moveSpeed(p) { return p.ch.speed * p.speedF * (0.78 + 0.22 * staminaF(p)); }
 
   // ---------------- point setup ----------------
   // keepClock: a re-toss, which doesn't restart the serve clock
@@ -691,7 +693,7 @@
     const drift = e * 0.085 * (wing === 'fh' ? 1 : -1);
     const powerF = Math.max(0.7, 1 - 0.1 * Math.pow(Math.abs(e), 1.5));
     const pace = clamp(input.pace, 0, 1), over = clamp(input.over || 0, 0, 1);
-    const capF = kind === 'jump' ? 1 : 0.68 + 0.32 * f;   // tired arms: up to a third less pace (not jumping into it)
+    const capF = kind === 'jump' ? 1 : 0.84 + 0.16 * f;   // tired arms: up to a sixth less pace (not jumping into it; a third until 1.18.2)
     let speed, spin, margin, minClear = input.clear || 0.12, depthLine = COURT.HL;
     let side = clamp(input.curve || 0, -1, 1), dropped = false;
 
@@ -2451,8 +2453,8 @@
   // 75% / 88%, and Club's CPU also hit at 86% pace, 88% depth).
   CT.CPU_LEVELS = {
     chill: { timeScale: 0.9, err: 1.24, errFast: 0.75, react: 0.36, cover: 0.1, speed: 0.8, pace: 1, depth: 1, attack: 0, smart: 0.15 },
-    club: { timeScale: 1, err: 1.07, errFast: 0.55, react: 0.26, cover: 0.2, speed: 0.9, pace: 1, depth: 1, attack: 0.25, smart: 0.55 },
-    pro: { timeScale: 1, err: 0.93, errFast: 0.48, react: 0.14, cover: 0.38, speed: 1, pace: 1, depth: 1, attack: 0.5, smart: 1 },
+    club: { timeScale: 1, err: 1.0, errFast: 0.51, react: 0.26, cover: 0.2, speed: 0.9, pace: 1, depth: 1, attack: 0.25, smart: 0.55 },
+    pro: { timeScale: 1, err: 0.88, errFast: 0.46, react: 0.14, cover: 0.38, speed: 1, pace: 1, depth: 1, attack: 0.5, smart: 1 },
   };
   CT.levelOpts = (level) => {
     const L = CT.CPU_LEVELS[level];

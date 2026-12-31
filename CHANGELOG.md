@@ -23,6 +23,10 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.18.5 - 2026-12-31
+
+- Tired players lose less pace and running speed, so long sets stay quick.
+
 ## 1.18.4 - 2026-12-31
 
 - Lobs are timed like any other shot: finish the slow swipe as the ball reaches you.
