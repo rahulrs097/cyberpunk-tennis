@@ -1094,11 +1094,12 @@ test('the two characters are a fair match as CPU opponents: each wins a fair sha
       for (const k in r.stats.endings) points[chars[+k.split(':')[1]]] += r.stats.endings[k];
     }
     const share = points.octopus / (points.octopus + points.philosopher);
-    // (Pro Octopus is allowed ahead: with tiredness costing half the speed it
-    // did, his retrieving holds up in long Pro rallies and he wins ~60% of
-    // the points. Rahul, 2026-12-30: "Keep octopus strong".)
-    const hi = level === 'pro' ? 0.66 : 0.6;
-    assert.ok(share > 0.4 && share < hi, level + ' ' + JSON.stringify(points));
+    // (Club Octopus is allowed behind: with tiredness costing half the speed
+    // and pace it did (1.18.4) on top of Philosopher's stepped-in drop shots
+    // (1.18.3), he wins ~38% of the points at Club, while Pro is even.
+    // Rahul, 2026-12-31, chose to merge it like that.)
+    const lo = level === 'club' ? 0.33 : 0.4;
+    assert.ok(share > lo && share < 0.6, level + ' ' + JSON.stringify(points));
   }
 });
 
