@@ -41,6 +41,7 @@
   const SWING_RISE = 6.6;       // m/s: how fast a racket is rising as it meets the ball (measured: jssm.org, 16, 505)
   const MISS_DRIFT = 0.5;       // share of a serve's or a lob's sideways drift
   const MISS_PACE = 0.2;        // share of their loss of pace
+  const LOB_PACE = 0.05;        // a lob instead: this much faster (early) or slower (late) at one window off
   const OUTER = 2.5;            // a swipe more than this many windows off whiffs
   // Mistiming is judged by how far the ball is from where it should be met,
   // not by the time: the same 50 ms off is a short way from a slow ball and
@@ -122,10 +123,12 @@
   const AIM_FULL = 0.6;         // a swipe this many radians off straight aims at the sideline
   const NET_ZONE = 7.5;
   const NO_NET = { noNet: true };
-  // A lob is a slow swipe: its timing is judged up to LOB_LEAD seconds before
-  // the finger lifts (input.lead), and it forgives LOB_EASE times as much mistiming.
-  const LOB_LEAD = 0.18;
+  // A lob is timed like any other shot, from when the finger lifts (Rahul,
+  // 2026-12-30: "Don't make it harder than other shots, don't make it
+  // easier"); only a lesson forgives LOB_EASE times as much mistiming.
   const LOB_EASE = 1.5;
+  const LOB_ANGLE = 35 * Math.PI / 180;    // how steeply a lob leaves the racket: a topspin lob just over a net player
+  const FEED_ANGLE = 52 * Math.PI / 180;   // and the ball machine's, which hangs up there to be smashed
   const OVERHIT = 0.3;          // input.over from which the shot callout says Overhit
   const EASY = 0.6;             // share of the CPU's mistiming that an easy ball takes away
   // A smart CPU only follows a ball in when it had this much more time (s) to set up for it.
@@ -474,7 +477,7 @@
       // (drill.far: out wide, past the player's reach, to run for)
       const landX = g.drill.far ? side * 3.3 : clamp(P.x + side * 0.9, -3, 3);
       input = feed === 'volley' ? { aim: 0, landX, pace: 0.2, spinDir: 1, curve: 0, depth: 0.45, clear: 0.6 }
-        : feed === 'smash' ? { aim: 0, landX: P.x, pace: 0, spinDir: 1, curve: 0, depth: 0.32, lob: true }
+        : feed === 'smash' ? { aim: 0, landX: P.x, pace: 0, spinDir: 1, curve: 0, depth: 0.32, lob: true, steep: true, seen: 0 }
         // a high, slow, deep looper that kicks up to shoulder height: one
         // to jump into (the tutorial feeds it to the player's jumping wing)
         : feed === 'jump' ? { aim: 0, landX, pace: 0.1, spinDir: 1, curve: 0, depth: 0.9, clear: 3 }
@@ -483,7 +486,7 @@
       input = { aim: 0, landX: clamp(P.x + side * rand(0.4, 2.2), -3.4, 3.4), pace: rand(0.15, 0.55), spinDir: Math.random() < 0.7 ? 1 : -1,
         curve: rand(-0.2, 0.2), depth: rand(0.4, 0.5), clear: rand(0.4, 0.8) };
     } else if (feed === 'smash') {
-      input = { aim: 0, landX: clamp(P.x + rand(-1.6, 1.6), -3, 3), pace: 0, spinDir: 1, curve: 0, depth: rand(0.26, 0.42), lob: true };
+      input = { aim: 0, landX: clamp(P.x + rand(-1.6, 1.6), -3, 3), pace: 0, spinDir: 1, curve: 0, depth: rand(0.26, 0.42), lob: true, steep: true, seen: 0 };
     } else if (feed === 'jump') {
       input = { aim: 0, landX: clamp(P.x + side * rand(0.4, 2.6), -3.6, 3.6), pace: rand(0, 0.25), spinDir: 1,
         curve: rand(-0.2, 0.2), depth: rand(0.82, 0.95), clear: rand(2.6, 3.8) };
@@ -561,14 +564,10 @@
     return b ? Math.hypot(b.vel.x, b.vel.y) : NaN;
   }
 
-  // How much earlier than the finger lifted a swipe's timing counts from.
-  function swingLead(input) {
-    return input && input.lob && Number.isFinite(input.lead) ? clamp(input.lead, 0, LOB_LEAD) : 0;
-  }
-  // The widest timing window p has for this swipe (more for a lob), for a
-  // ball going at `v` m/s where it's met (unknown: as for a typical one).
+  // The widest timing window p has for this swipe, for a ball going at `v`
+  // m/s where it's met (unknown: as for a typical one).
   function outerWindow(p, input, v) {
-    return OUTER * Math.max(windowFor(p, 'fh'), windowFor(p, 'bh')) * (input && input.lob ? LOB_EASE : 1) * speedWindow(v);
+    return OUTER * Math.max(windowFor(p, 'fh'), windowFor(p, 'bh')) * speedWindow(v);
   }
 
   function canReach(g, p) {
@@ -661,11 +660,8 @@
     if (kind === 'overhead' && input.smash) input = { ...input, ...input.smash };
     if (kind === 'serve' && input.smash && Number.isFinite(input.smash.aim)) input = { ...input, aim: input.smash.aim };
     const isLob = !!input.lob && kind !== 'serve' && kind !== 'overhead';
-    // (the lob's extra forgiveness is for lobbing over someone at the net,
-    // and for learning it in the tutorial, not for looping every ball high
-    // over a baseliner)
-    const opp = g.players[1 - p.side];
-    const easeLob = isLob && (!!g.drill || -opp.fwd * opp.y < NET_ZONE);
+    // (the lob's extra forgiveness is only for learning it in a lesson)
+    const easeLob = isLob && !!g.drill;
     // (low, 0..1: a shoelace volley, which leaves less time to get it right)
     const low = kind === 'volley' ? comingIn(p) * clamp((0.8 - pos.z) / 0.4, 0, 1) : 0;
     const W = windowFor(p, wing) * (easeLob ? LOB_EASE : 1) * lerp(1, LOW_WINDOW, low) * (kind === 'jump' ? JUMP_WINDOW : 1) *
@@ -734,23 +730,22 @@
       }
       // a volley above power height can be punched down hard
       if (kind === 'powerVolley') { speed *= 1.1; spin *= 0.3; margin *= 0.7; }
-      // a topspin lob: up over a player at the net and down deep
-      if (input.lob) { speed = lerp(18, 20, pace) * capF; spin = 1.3; margin = 1.5; side = 0; }
+      // a topspin lob: up over a player at the net and down deep (solveLob finds its speed)
+      if (input.lob) { spin = 1.3; margin = 1.5; side = 0; }
     }
 
     // launch at angle `ang` to land `along` metres down the court
     const solve = (ang, spd, along, clear) => CT.solveLaunch(pos, { x: fwd * Math.sin(ang), y: fwd * Math.cos(ang) },
       spd, spin, side, Math.max(1.5, along) / Math.cos(ang), clear);
-    // A lob goes up first: fix how hard it's launched upward and find the
-    // forward speed that lands it `along` metres down the court.
-    const lobUp = lerp(13, 15, clamp(input.pace, 0, 1));
-    const solveLob = (ang, along, up) => {
-      const dir = { x: fwd * Math.sin(ang), y: fwd * Math.cos(ang) }, dist = Math.max(1.5, along) / Math.cos(ang);
+    // A lob leaves at LOB_ANGLE (a smash feed steeper): find the speed that lands it `along`
+    // metres down the court.
+    const solveLob = (ang, along) => {
+      const dir = { x: fwd * Math.sin(ang), y: fwd * Math.cos(ang) }, dist = Math.max(1.5, along) / Math.cos(ang), rise = Math.tan(input.steep ? FEED_ANGLE : LOB_ANGLE);
       const s = CT.findRoot((v) => {
-        const r = CT.flight(pos, { x: dir.x * v, y: dir.y * v, z: up }, spin, side);
+        const r = CT.flight(pos, { x: dir.x * v, y: dir.y * v, z: rise * v }, spin, side);
         return { f: (r.land.x - pos.x) * dir.x + (r.land.y - pos.y) * dir.y - dist, r };
       }, 2, 25, 0.01, true);
-      return { vel: { x: dir.x * s.x, y: dir.y * s.x, z: up }, landing: s.r };
+      return { vel: { x: dir.x * s.x, y: dir.y * s.x, z: rise * s.x }, landing: s.r };
     };
     let target = depthLine - margin;
     let sol;
@@ -797,7 +792,7 @@
       else {
         for (let i = 0; i < 12; i++) {
           a = Math.atan2(fwd * (aimX - pos.x), along);
-          sol = isLob ? solveLob(a, along, lobUp) : solve(a, spd, along, minClear);
+          sol = isLob ? solveLob(a, along) : solve(a, spd, along, minClear);
           const land = sol.landing.land;
           let again = false;
           if (Math.abs(land.x - landX) > 0.25) { aimX -= land.x - landX; again = true; }
@@ -816,18 +811,21 @@
       // (float). It also drifts sideways and loses a little pace. Contact
       // height, pace and spin need nothing here: a low or a fast flat ball
       // has little room between the net and the baseline, and topspin more.
-      if (!isLob && kind !== 'overhead') {
-        const v = sol.vel, flat = Math.hypot(v.x, v.y), spd1 = Math.hypot(flat, v.z) * (1 - (1 - powerF) * MISS_PACE);
+      // A lob is spoiled the same way as any other shot (Rahul, 2026-12-30:
+      // "the same pace and angle penalties like normal shots"), but it leaves
+      // too near the angle that carries furthest for the tilt to send it
+      // long. So an early one comes off faster and a late one slower
+      // (LOB_PACE), which puts it as far off as a full-pace drive.
+      if (kind !== 'overhead') {
+        const v = sol.vel, flat = Math.hypot(v.x, v.y), spd1 = Math.hypot(flat, v.z) * (1 - (isLob ? LOB_PACE * e * Math.abs(e) : (1 - powerF) * MISS_PACE));
         const pass = clamp(1 - b.vel.z / SWING_RISE, 0.3, 2), share = dropped ? DROP_TILT : /volley/i.test(kind) ? lerp(VOLLEY_TILT, LOW_TILT, low) : input.float ? 1 : kind === 'jump' ? JUMP_TILT * p.ch.missTilt : p.ch.missTilt;
         const up = Math.atan2(v.z, flat) - e * Math.abs(e) * MISS_TILT * pass * share, turn = Math.atan2(v.x, v.y) + drift * MISS_DRIFT;
         const vel = { x: Math.sin(turn) * Math.cos(up) * spd1, y: Math.cos(turn) * Math.cos(up) * spd1, z: Math.sin(up) * spd1 };
-        return { pos, vel, spin, side, kind, wing, err, e, powerF, lob: false, note, over };
+        return { pos, vel, spin, side, kind, wing, err, e, powerF, lob: isLob, note, over };
       }
-      // (a lob or a smash: slower, shorter and off line)
+      // (a smash: slower, shorter and off line)
       if (Math.abs(drift) > 0.002 || powerF < 0.999) {
-        sol = isLob ? solveLob(a + drift, along - (1 - powerF) * 9, lobUp * powerF)
-          : solve(a + drift, spd * powerF, along - (1 - powerF) * 9, minClear - (1 - powerF) * 0.7);
-        if (isLob) { const vel = sol.vel; return { pos, vel, spin, side, kind, wing, err, e, powerF, lob: true, note }; }
+        sol = solve(a + drift, spd * powerF, along - (1 - powerF) * 9, minClear - (1 - powerF) * 0.7);
         // (a soft ball, like a scoop off a drop shot, dips by less)
         sol.vel.z -= (1 - powerF) * 2 * Math.min(1, spd / 25);
       }
@@ -1004,13 +1002,11 @@
       return;
     }
     if (!swingable(g, p)) return;
-    const lead = swingLead(input) * g.timeScale;
     // (the ball as it reaches them, or as it will: how fast it is there sets the window)
     const crossed = p.cross && p.cross.t >= g.lastHitT;
     const ahead = crossed ? null : predictCross(g, p, 3);
     const Wout = outerWindow(p, input, crossed ? ballSpeed(p.cross.ball) : ahead && ahead.v);
     if (given) {
-      errOverride -= lead;
       if (errOverride > Wout) { swingMiss(g, p, 'Too late', p.cross); return; }
       if (errOverride < -Wout) { swingMiss(g, p, 'Too early', ahead); return; }
       // the ball may already have reached them here while the swipe was in flight
@@ -1019,16 +1015,15 @@
       return;
     }
     if (crossed) {
-      const err = g.time - p.cross.t - lead;
+      const err = g.time - p.cross.t;
       if (err <= Wout) { tryHit(g, p, input, err, p.cross); return; }
       swingMiss(g, p, 'Too late', p.cross);
       return;
     }
     const c = ahead;
     if (!c) { emit(g, 'whiff', { side, reason: 'Nothing to hit' }); return; }
-    if (c.t + lead > Wout) { swingMiss(g, p, 'Too early', c); return; }
-    // (timed from `lead` before now, so the lateness worked out at contact counts from then)
-    p.pending = { t: g.time - lead, input };
+    if (c.t > Wout) { swingMiss(g, p, 'Too early', c); return; }
+    p.pending = { t: g.time, input };
   }
 
   // The ball `dt` seconds of game time after state `b`, or null if it bounces
@@ -1103,7 +1098,6 @@
     const crossed = p.cross && p.cross.t >= g.lastHitT;
     const ahead = crossed ? null : predictCross(g, p, 3);
     const Wout = outerWindow(p, input, crossed ? ballSpeed(p.cross.ball) : ahead && ahead.v);
-    err -= swingLead(input) * g.timeScale;
     if (Math.abs(err) > Wout) return;
     if (p.cross && p.cross.t >= g.lastHitT) predictHit(g, p, input, err);
     else p.pending = { t: g.time, input, err };   // hit it as it reaches them (stepRemote)
@@ -2582,7 +2576,6 @@
   CT.requestToss = requestToss;
   CT.requestSwipe = requestSwipe;
   CT.incomingInfo = incomingInfo;
-  CT.swingLead = swingLead;
   CT.landingFor = landingFor;
   CT.fwdOf = fwdOf;
   CT.viewAim = viewAim;

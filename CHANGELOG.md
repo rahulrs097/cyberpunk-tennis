@@ -23,6 +23,12 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
+## 1.18.4 - 2026-12-31
+
+- Lobs are timed like any other shot: finish the slow swipe as the ball reaches you.
+- Lobs fly lower and faster.
+- Swipe a lob early and it flies long; late and it drops short, easy to smash.
+
 ## 1.18.3 - 2026-12-30
 
 - The CPU Philosopher no longer plays drop shots from the baseline: he steps into the court for them.

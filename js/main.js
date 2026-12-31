@@ -214,7 +214,7 @@
       intro: 'Swipe down to slice', pass: (d) => d.ok && d.shot && d.shot.spin === 'Slice', swipe: 'down', fix: 'Swipe down', not: 'It went in, but a swipe up is a drive, not a slice' },
     { title: 'Drop shot', wing: 'fh', need: 1, hint: 'A short swipe drops the ball short. Land it in front of the service line',
       intro: 'A short swipe drops it short', pass: (d) => d.ok && d.y < CT.COURT.SL, swipe: 'short', fix: 'Shorter swipe', not: 'It went in, but past the service line' },
-    { title: 'Lob', wing: 'fh', need: 1, hint: 'Swipe up slowly over a quarter of the screen or more, as the ball arrives',
+    { title: 'Lob', wing: 'fh', need: 1, hint: 'Swipe up slowly over a quarter of the screen or more. Finish as the ring closes',
       intro: 'A slow, long swipe up lobs', pass: (d) => d.ok && d.shot && d.shot.spin === 'Lob', swipe: 'lob', fix: 'Slower, longer swipe', not: 'It went in, but too quick a swipe for a lob' },
     { title: 'Volley', feed: 'volley', wing: 'fh', need: 2, hint: 'At the net, swipe as the ring closes, before the ball bounces',
       intro: 'You\'re at the net: hit it out of the air', pass: (d) => d.ok && d.shot && /volley/i.test(d.shot.kind), swipe: 'up', fix: 'Hit it before the bounce', not: 'It went in, but it had bounced first' },
@@ -237,7 +237,7 @@
       pass: (d) => d.ok && d.shot && d.shot.spin === 'Slice', not: 'It went in, but a swipe up is a drive', fix: 'Swipe down', swipe: 'down' },
     { id: 'drop', title: 'Drop shot', sub: 'Short swipe', wing: true, hint: 'A short swipe drops the ball short. Land it in front of the service line',
       pass: (d) => d.ok && d.y < CT.COURT.SL, not: 'It went in, but past the service line', fix: 'Shorter swipe', swipe: 'short' },
-    { id: 'lob', title: 'Lob', sub: 'Slow, long swipe', wing: true, hint: 'Swipe up slowly over a quarter of the screen or more, as the ball arrives',
+    { id: 'lob', title: 'Lob', sub: 'Slow, long swipe', wing: true, hint: 'Swipe up slowly over a quarter of the screen or more. Finish as the ring closes',
       pass: (d) => d.ok && d.shot && d.shot.spin === 'Lob', not: 'It went in, but too quick a swipe for a lob', fix: 'Slower, longer swipe', swipe: 'lob' },
     { id: 'volley', title: 'Volley', sub: 'At the net', wing: true, feed: 'volley', hint: 'At the net, swipe as the ring closes, before the ball bounces',
       pass: (d) => d.ok && d.shot && /volley/i.test(d.shot.kind), not: 'It went in, but it had bounced first', fix: 'Hit it before the bounce', swipe: 'up' },
@@ -1846,7 +1846,7 @@
     if (demoFrozen) {
       const was = demoFrozen;
       demoFrozen = null; msgTimer = 0.3; demoGo = game.time + 0.4;
-      if (was === 'hit') { CT.requestSwipe(game, me, input, CT.swingLead(input) * game.timeScale); return; }
+      if (was === 'hit') { CT.requestSwipe(game, me, input, 0); return; }
     }
     if (isGuest()) {
       // judge timing here, against the ball this player saw, play the shot
