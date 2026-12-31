@@ -75,6 +75,7 @@
   const TURN_ROOM = 0.1;        // and how much more than that an attacking guess must leave itself (s)
   const WRONG_FOOT = 0.15;      // time lost turning round after a wrong guess (s)
   const DROP_EDGE = 2;          // see dropRoom
+  const STEP_IN_Q = 1.5;        // how much a CPU that steps in for a drop shot (tactics.stepIn) prefers a ball inside the court: see cpuPlan
   const GUESS_AFTER = 3;        // shots it needs to have seen first
   const HABIT = 0.45;           // how one-sided their hitting has to be to count as a habit
   const STRICT = 0.2;           // and how much more so before a good reader (tactics.read) trusts it
@@ -1292,6 +1293,14 @@
     // only then sets up for it: see JUMP_Q)
     // (not up at the net: there it's volleyed or smashed before it bounces)
     const jumpy = !c.atNet && (g.control[c.side] !== 'cpu' || Math.random() < ch.tactics.jumpGo * g.cpuSmart);
+    // A CPU that steps in for its drop shots (tactics.stepIn: Philosopher),
+    // with them camped deep, makes up its mind to play one, then looks for a
+    // ball it can take inside the court (closer than dropFrom) with time to
+    // set up, and goes forward to meet it there (cpuChooseShot drops it).
+    const opp = g.players[1 - c.side], T = ch.tactics;
+    const dropLook = g.control[c.side] === 'cpu' && T.stepIn && !c.atNet && !g.ball.isServe && -opp.fwd * opp.y > 12.5 &&
+      Math.random() < T.drop * (0.4 + g.cpuSmart);
+    const dropRoom = -opp.fwd * opp.y + 0.8 * Math.abs(opp.x);
     while (t < 4.5) {
       // (read as if it clears the net: nobody knows a ball is netted until it is)
       const ev = CT.stepBall(b, PHYS.DT, NO_NET);
@@ -1343,6 +1352,9 @@
         const jump = jumpy && bounced && wing === ch.jump && z >= JUMP_Z + 0.08 && z < ch.overheadZ - 0.05 && slack >= JUMP_PLAN &&
           Math.hypot(b.vel.x, b.vel.y, b.vel.z) <= JUMP_SLOW;
         if (jump) q += JUMP_Q;
+        const from = -fwd * py;
+        const drop = dropLook && bounced && !jump && z > 0.6 && from < T.dropFrom && dropRoom > from + DROP_EDGE * g.cpuSmart && slack >= 0.3;
+        if (drop) q += STEP_IN_Q;
         q -= Math.max(0, -fwd * py - ch.home) * 0.25;   // don't drift too far back
         // (as the CPU he may take it earlier, to rush you: `early`)
         q += (ch.tactics.late - (g.control[c.side] === 'cpu' ? ch.tactics.early : 0)) * t + (wing === 'fh' ? ch.tactics.fhPref : 0);
@@ -1350,7 +1362,7 @@
         // wing (Octopus would otherwise take a forehand feed on his backhand)
         if (g.drill && c.side === 0 && g.drill.cur && wing === g.drill.cur) q += 3;
         q -= dist * 0.05;
-        cands.push({ t, x: px, y: py, z, slack, q, wing, jump, ball: jump && g.control[c.side] === 'cpu' ? Object.assign(CT.cloneBall(b), { bounces }) : null });
+        cands.push({ t, x: px, y: py, z, slack, q, wing, jump, drop, ball: jump && g.control[c.side] === 'cpu' ? Object.assign(CT.cloneBall(b), { bounces }) : null });
       }
     }
     c.leaving = letGo;
@@ -1520,8 +1532,9 @@
           tx = gap(line) > gap(-line) ? line : -line;
         }
       } else { tx = away * edge * rand(0.75, 1); pace = Math.max(pace, 0.7); }
-    } else if (oppDeep && fromNet < T.dropFrom && dropRoom > fromNet + DROP_EDGE * smart && slack > 0.3 && b.pos.z > 0.6 && Math.random() < T.drop * (0.4 + smart) + 0.12 * drag) {
+    } else if (oppDeep && fromNet < T.dropFrom && dropRoom > fromNet + DROP_EDGE * smart && slack > 0.3 && b.pos.z > 0.6 && (c.plan && c.plan.drop || Math.random() < T.drop * (0.4 + smart) + 0.12 * drag)) {
       // they're camped deep and this ball is close enough in: drop it short
+      // (one he stepped in for, cpuPlan, he always plays)
       touch = dropped = true; depth = 0.12; pace = 0.15; spinDir = -1; tx = away * rand(0.5, 2);
     } else if (Math.abs(c.x) > 2.2 && slack > 0.25 && b.pos.z > 0.5 && Math.random() < T.angle * (0.4 + smart)) {
       // pulled wide: answer with a short cross-court angle

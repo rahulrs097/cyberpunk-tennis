@@ -2,15 +2,22 @@
 // The game's version and what changed in each release, for What's new.
 (function () {
   const CT = (window.CT = window.CT || {});
-  CT.VERSION = "1.18.3";
+  CT.VERSION = "1.18.4";
   CT.NEWS = [
     {
-      "v": "1.18.3",
-      "date": "2026-12-30",
+      "v": "1.18.4",
+      "date": "2026-12-31",
       "notes": [
         "Lobs are timed like any other shot: finish the slow swipe as the ball reaches you.",
         "Lobs fly lower and faster.",
         "Swipe a lob early and it flies long; late and it drops short, easy to smash."
+      ]
+    },
+    {
+      "v": "1.18.3",
+      "date": "2026-12-30",
+      "notes": [
+        "The CPU Philosopher no longer plays drop shots from the baseline: he steps into the court for them."
       ]
     },
     {
