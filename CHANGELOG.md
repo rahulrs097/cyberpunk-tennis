@@ -23,9 +23,13 @@ makes a GitHub release from the same notes.
 
 ## Unreleased
 
-## 1.18.3 - 2026-12-30
+## 1.18.4 - 2026-12-31
 
 - Tired players lose less pace and running speed, so long sets stay quick.
+
+## 1.18.3 - 2026-12-30
+
+- The CPU Philosopher no longer plays drop shots from the baseline: he steps into the court for them.
 
 ## 1.18.2 - 2026-12-29
 

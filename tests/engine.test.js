@@ -377,11 +377,36 @@ function cpuAnswers(CT, id, y, oppX, oppY, n = 120) {
   return shots;
 }
 
-test('the CPU Philosopher drops it short on a deep opponent far more than Octopus', () => {
+test('the CPU Philosopher drops it short on a deep opponent far more than Octopus, from inside the court', () => {
   const CT = loadEngine(4);
-  const drops = (id) => cpuAnswers(CT, id, 12, 0, -14.4).filter((s) => Math.abs(s.y) < 5).length;
-  const ph = drops('philosopher'), oc = drops('octopus');
+  const drops = (id, y) => cpuAnswers(CT, id, y, 0, -14.4).filter((s) => Math.abs(s.y) < 5).length;
+  const ph = drops('philosopher', 9.5), oc = drops('octopus', 9.5);
   assert.ok(ph > 20 && ph > oc * 3, `Philosopher ${ph}, Octopus ${oc} of 120`);
+  // never from the baseline
+  assert.equal(drops('philosopher', 12.9), 0);
+});
+
+test('the CPU Philosopher steps into the court to drop a mid-depth ball; Octopus waits for it', () => {
+  const CT = loadEngine(4);
+  // a ball bouncing 8.5 m from the net with him waiting behind the baseline and them deep
+  const plans = (id) => {
+    let inside = 0, drop = 0;
+    for (let i = 0; i < 60; i++) {
+      const g = CT.createGame({ p0: 'octopus', p1: id, ...levelOpts(CT, 'pro'), control: ['human', 'cpu'] });
+      const [o, c] = g.players;
+      Object.assign(o, { x: 0, y: -13.4, moving: false });
+      Object.assign(c, { x: 0, y: 12.9 });
+      Object.assign(g.ball, { pos: { x: 0, y: -12, z: 1 }, vel: { x: 0, y: 18, z: 6 }, spin: 0, bounces: 0, active: true, inFlight: true, lastHitter: 0, isServe: false });
+      g.phase = 'rally';
+      CT._cpuPlan(g, c);
+      if (c.plan.y < 10.5) inside++;
+      if (c.plan.drop) { drop++; assert.ok(c.plan.y < 10.5); }
+    }
+    return { inside, drop };
+  };
+  const ph = plans('philosopher'), oc = plans('octopus');
+  assert.ok(ph.drop > 25, JSON.stringify(ph));
+  assert.ok(oc.inside < 10 && oc.drop === 0, JSON.stringify(oc));
 });
 
 test('the CPU Octopus passes a net player hard and wide', () => {
